@@ -17,7 +17,7 @@
         "A01",
         "API1"
       ],
-      "kisa": "K3-02",
+      "kisa": "K2-02",
       "confidence": "confirmed",
       "status": "open",
       "description": "GET /api/orders/{id} 는 로그인만 확인하고 주문 주인을 확인하지 않아요. user-a 로 user-b 의 주문 2번을 읽을 수 있어요.",
@@ -85,7 +85,7 @@
         "A01",
         "API1"
       ],
-      "kisa": "K3-02",
+      "kisa": "K2-02",
       "confidence": "confirmed",
       "status": "open",
       "fix": "삭제 전에 주문 주인을 확인하세요.",
@@ -119,7 +119,7 @@
         "A04",
         "API3"
       ],
-      "kisa": "K2-07",
+      "kisa": "-",
       "confidence": "confirmed",
       "status": "open",
       "fix": "응답에는 끝 네 자리만 남기고 가리세요.",

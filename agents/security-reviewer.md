@@ -116,7 +116,7 @@ A script turns it into the terminal table, the report and the curl scenarios, so
       "location": {"file": "src/main/java/com/example/order/OrderController.java", "line": 42},
       "cwe": "CWE-639",
       "owasp": ["A01", "API1"],
-      "kisa": "K3-02",
+      "kisa": "K2-02",
       "confidence": "confirmed",
       "description": "GET /api/orders/{id} loads the order by id and never compares its owner with the caller.",
       "evidence": "return orderService.findById(id);",
@@ -140,7 +140,7 @@ Rules:
 - `id`: F-01, F-02, ... in order of severity. `severity`: high, medium or low. `confidence`: confirmed or suspected.
 - `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each.
 - `location.line`: the line where the flaw is, not the method header.
-- `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is a K-code from `standards-map`, or "-".
+- `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is the K-code whose CWE column in `standards-map` lists your `cwe`, or "-" when no item lists it. Pick the CWE first, then look the code up; merge rejects a K-code that does not list the CWE.
 - Add `repro` only when one HTTP request shows the flaw. `path` is a path, not a URL. `as` is a role name such as `user-a`, `admin` or `anonymous`; never a real token.
 - When the status code does not change after the fix (data exposure, missing masking), add `"vulnerable_if_body": "<regex>"`.
   It is matched with `grep -E` against the response body, so use POSIX classes: `[0-9]{6}-[0-9]{7}`, not `\d`. Without it, the two status lists must not overlap.

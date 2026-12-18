@@ -17,7 +17,7 @@
         "A01",
         "API1"
       ],
-      "kisa": "K3-02",
+      "kisa": "K2-02",
       "confidence": "confirmed",
       "status": "open",
       "description": "GET /api/orders/{id} checks that the caller is logged in but never compares the order's owner with the caller. user-a can read order 2, which belongs to user-b.",
@@ -85,7 +85,7 @@
         "A01",
         "API1"
       ],
-      "kisa": "K3-02",
+      "kisa": "K2-02",
       "confidence": "confirmed",
       "status": "open",
       "fix": "Check the order's owner before deleting.",
@@ -119,7 +119,7 @@
         "A04",
         "API3"
       ],
-      "kisa": "K2-07",
+      "kisa": "-",
       "confidence": "confirmed",
       "status": "open",
       "fix": "Mask everything but the last four digits in responses.",

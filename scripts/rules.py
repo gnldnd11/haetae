@@ -158,7 +158,7 @@ RULES = [
       "Turn it off in production settings.", not_file=LOCAL_CONFIG),
     R("actuator-all", ("include",), CFG, r"management\.endpoints\.web\.exposure\.include\s*[:=]\s*[\"']?\*|include\s*:\s*[\"']?\*[\"']?\s*$", "medium",
       "Actuator 엔드포인트를 모두 공개함", "All actuator endpoints are exposed",
-      "CWE-200", "A02", "K6-02",
+      "CWE-489", "A02", "K6-02",
       "health, info 만 공개하세요.",
       "Expose only health and info.", not_file=LOCAL_CONFIG),
     R("stacktrace", ("printstacktrace",), JAVA, r"\.printStackTrace\s*\(\s*\)", "low",

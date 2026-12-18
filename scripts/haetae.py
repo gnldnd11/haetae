@@ -40,6 +40,7 @@ import audit as cfgaudit  # noqa: E402
 
 OUT = ".haetae"
 FINDINGS = os.path.join(OUT, "findings.json")
+MAPPING = os.path.join(os.path.dirname(HERE), "skills", "standards-map", "mapping.md")
 SEVERITIES = ("high", "medium", "low")
 CONFIDENCE = ("confirmed", "suspected", "pattern")
 STATUS = ("open", "fixed", "accepted", "dismissed")
@@ -115,9 +116,45 @@ def save(data, path=FINDINGS):
         f.write("\n")
 
 
-def validate(data):
-    """Return a list of problems. Empty means valid."""
+def kisa_table(path=MAPPING):
+    """Return {KISA code: set of CWE numbers} from the standards-map skill. Empty if it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return {}
+    return {m.group(1): set(re.findall(r"\d+", m.group(2)))
+            for m in re.finditer(r"^\|\s*(K\d-\d{2})\s*\|[^|\n]*\|[^|\n]*\|([^|\n]*)\|", text, re.M)}
+
+
+def kisa_errors(f, table):
+    """A KISA code must exist and list the finding's CWE, so a report never cites the wrong item."""
+    value = str(f.get("kisa") or "-").strip()
+    if value == "-" or not table:
+        return []
+    codes = re.findall(r"K\d-\d{2}", value)
+    if not codes:
+        return ["kisa must be a code like K2-02, or -"]
+    unknown = [c for c in codes if c not in table]
+    if unknown:
+        return [f"kisa {', '.join(unknown)} is not one of the KISA 49 items in skills/standards-map/mapping.md"]
+    cwe = str(f.get("cwe", "")).replace("CWE-", "")
+    if not cwe or any(cwe in table[c] for c in codes):
+        return []
+    owners = sorted(c for c, cwes in table.items() if cwe in cwes)
+    if owners:
+        return [f"CWE-{cwe} belongs to {' or '.join(owners)}, not {value}"]
+    return [f"CWE-{cwe} is not listed under {value} (CWE {', '.join(sorted(table[codes[0]], key=int))}); "
+            "use - when no KISA item fits"]
+
+
+def validate(data, check_kisa=True):
+    """Return a list of problems. Empty means valid.
+
+    check_kisa=False skips the KISA / CWE match. Saved findings are read that way, so data written
+    by an older version still turns into a report; new review output is always checked."""
     errs = []
+    table = kisa_table() if check_kisa else {}
     if not isinstance(data.get("findings"), list):
         return ["'findings' must be a list"]
     for i, d in enumerate(data.get("dismissed", [])):
@@ -145,6 +182,7 @@ def validate(data):
             errs.append(f"{where}: location.file is required")
         if f.get("cwe") and not re.fullmatch(r"CWE-\d+", str(f["cwe"])):
             errs.append(f"{where}: cwe must look like CWE-639")
+        errs += [f"{where}: {e}" for e in kisa_errors(f, table)]
         rp = f.get("repro")
         if rp:
             if str(rp.get("method", "")).upper() not in ("GET", "HEAD", "OPTIONS") + WRITE_METHODS:
@@ -913,7 +951,7 @@ def main(argv=None):
         return 0
 
     data = load()
-    errs = validate(data)
+    errs = validate(data, check_kisa=False)
     if errs:
         print("\n".join([f"{FINDINGS} is not valid:"] + errs))
         return 1

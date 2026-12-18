@@ -61,6 +61,13 @@ class Rules(unittest.TestCase):
             self.assertRegex(r["cwe"], r"^CWE-\d+$")
             self.assertTrue(r["title"]["ko"] and r["title"]["en"] and r["fix"]["ko"] and r["fix"]["en"])
 
+    def test_kisa_matches_cwe(self):
+        table = haetae.kisa_table()
+        self.assertEqual(len(table), 49)
+        for r in RULES:
+            with self.subTest(r["id"]):
+                self.assertEqual(haetae.kisa_errors(r, table), [])
+
     def test_hints_cover_every_positive_case(self):
         by_id = {r["id"]: r for r in RULES}
         for rid, _, line, want in CASES:
@@ -133,6 +140,19 @@ class Validate(unittest.TestCase):
         data = finding()
         data["findings"].append(dict(data["findings"][0]))
         self.assertTrue(any("duplicate" in e for e in haetae.validate(data)))
+
+    def test_kisa_must_fit_cwe(self):
+        # IDOR was once labeled K3-02 (infinite loop) and the wrong code reached the README.
+        errs = haetae.validate(finding(kisa="K3-02"))
+        self.assertTrue(any("belongs to K2-02" in e for e in errs), errs)
+        self.assertTrue(haetae.validate(finding(kisa="K9-99")))
+        self.assertTrue(haetae.validate(finding(kisa="IDOR")))
+        self.assertTrue(haetae.validate(finding(kisa="K2-07", cwe="CWE-359")))  # 359 is under no KISA item
+        # Saved findings from an older version still turn into a report.
+        self.assertEqual(haetae.validate(finding(kisa="K3-02"), check_kisa=False), [])
+        for ok in ("K2-02", "-", None, "K2-02 부적절한 인가"):
+            with self.subTest(ok):
+                self.assertEqual(haetae.validate(finding(kisa=ok)), [])
 
 
 class Scan(InTempDir):

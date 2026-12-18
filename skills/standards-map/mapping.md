@@ -7,11 +7,11 @@ Reports for Korean audits should cite the Korean item name, e.g. `K1-01 SQL 삽�
 
 | KISA | 항목 | Item | CWE | OWASP 2025 | Also |
 |---|---|---|---|---|---|
-| K1-01 | SQL 삽입 | SQL injection | 89 | A05 | |
-| K1-02 | 코드 삽입 | Code injection | 94, 95 | A05 | LLM05, ASI05 |
-| K1-03 | 경로 조작 및 자원 삽입 | Path traversal / resource injection | 22, 99 | A01 | |
+| K1-01 | SQL 삽입 | SQL injection | 89, 564, 943 | A05 | |
+| K1-02 | 코드 삽입 | Code injection | 94, 95, 1336 | A05 | LLM05, ASI05 |
+| K1-03 | 경로 조작 및 자원 삽입 | Path traversal / resource injection | 22, 23, 36, 73, 99 | A01 | |
 | K1-04 | 크로스사이트 스크립트 | Cross-site scripting | 79 | A05 | LLM05 |
-| K1-05 | 운영체제 명령어 삽입 | OS command injection | 78 | A05 | LLM05, ASI05 |
+| K1-05 | 운영체제 명령어 삽입 | OS command injection | 77, 78 | A05 | LLM05, ASI05 |
 | K1-06 | 위험한 형식 파일 업로드 | Unrestricted file upload | 434 | A06 | |
 | K1-07 | 신뢰되지 않은 URL 주소로 자동접속 연결 | Open redirect | 601 | A01 | |
 | K1-08 | 부적절한 XML 외부 개체 참조 | XML external entity (XXE) | 611 | A02 | |
@@ -29,16 +29,16 @@ Reports for Korean audits should cite the Korean item name, e.g. `K1-01 SQL 삽�
 
 | KISA | 항목 | Item | CWE | OWASP 2025 | Also |
 |---|---|---|---|---|---|
-| K2-01 | 적절한 인증 없는 중요 기능 허용 | Missing authentication for critical function | 306 | A07 | API2, API5 |
-| K2-02 | 부적절한 인가 | Improper authorization (incl. IDOR) | 285, 639, 862, 863 | A01 | API1, API5, ASI03 |
+| K2-01 | 적절한 인증 없는 중요 기능 허용 | Missing authentication for critical function | 287, 288, 306 | A07 | API2, API5 |
+| K2-02 | 부적절한 인가 | Improper authorization (incl. IDOR) | 284, 285, 639, 862, 863 | A01 | API1, API5, ASI03 |
 | K2-03 | 중요한 자원에 대한 잘못된 권한 설정 | Incorrect permission assignment | 732 | A01 | ASI03 |
-| K2-04 | 취약한 암호화 알고리즘 사용 | Broken or risky crypto algorithm | 327 | A04 | |
-| K2-05 | 암호화되지 않은 중요정보 | Cleartext storage / transmission | 311, 312, 319 | A04 | LLM02 |
+| K2-04 | 취약한 암호화 알고리즘 사용 | Broken or risky crypto algorithm | 327, 328 | A04 | |
+| K2-05 | 암호화되지 않은 중요정보 | Cleartext storage / transmission | 256, 311, 312, 319, 522 | A04 | LLM02 |
 | K2-06 | 하드코드된 중요정보 | Hard-coded credentials / keys | 259, 321, 798 | A07 | |
 | K2-07 | 충분하지 않은 키 길이 사용 | Inadequate key size | 326 | A04 | |
 | K2-08 | 적절하지 않은 난수 값 사용 | Insufficiently random values | 330, 338 | A04 | |
 | K2-09 | 취약한 비밀번호 허용 | Weak password requirements | 521 | A07 | |
-| K2-10 | 부적절한 전자서명 확인 | Improper signature verification | 347 | A08 | |
+| K2-10 | 부적절한 전자서명 확인 | Improper signature verification | 345, 347 | A08 | |
 | K2-11 | 부적절한 인증서 유효성 검증 | Improper certificate validation | 295 | A04 | |
 | K2-12 | 쿠키를 통한 정보노출 | Sensitive data in persistent cookie | 539, 614, 1004 | A02 | |
 | K2-13 | 주석문 안에 포함된 시스템 주요정보 | Sensitive info in comments | 615 | A02 | |
@@ -50,7 +50,7 @@ Reports for Korean audits should cite the Korean item name, e.g. `K1-01 SQL 삽�
 
 | KISA | 항목 | Item | CWE | OWASP 2025 | Also |
 |---|---|---|---|---|---|
-| K3-01 | 경쟁조건: 검사 시점과 사용 시점(TOCTOU) | Race condition (TOCTOU) | 367 | A06 | API6 |
+| K3-01 | 경쟁조건: 검사 시점과 사용 시점(TOCTOU) | Race condition (TOCTOU) | 362, 367 | A06 | API6 |
 | K3-02 | 종료되지 않는 반복문 또는 재귀 함수 | Uncontrolled recursion / infinite loop | 674, 835 | A10 | API4, LLM10 |
 
 ## 4. 에러처리 (Error handling)
@@ -85,7 +85,7 @@ Reports for Korean audits should cite the Korean item name, e.g. `K1-01 SQL 삽�
 | KISA | 항목 | Item | CWE | OWASP 2025 | Also |
 |---|---|---|---|---|---|
 | K7-01 | DNS lookup 에 의존한 보안결정 | Reliance on reverse DNS for security | 350 | A06 | |
-| K7-02 | 취약한 API 사용 | Use of dangerous / vulnerable API | 242, 676, 1104 | A03 | LLM03 |
+| K7-02 | 취약한 API 사용 | Use of dangerous / vulnerable API | 242, 676, 1104, 1395 | A03 | LLM03 |
 
 ## Items with no KISA counterpart
 
@@ -97,7 +97,6 @@ These come up often in modern code and AI features. Cite OWASP and CWE only.
 | Missing rate limit / resource exhaustion | 770 | API4, LLM10 |
 | Abuse of business flow (bulk purchase, coupon farming) | 837 | API6 |
 | Missing security logging / alerting | 778 | A09 |
-| Vulnerable or unmaintained dependency | 1104, 1395 | A03 |
 | Prompt injection (direct or indirect) | 77, 1427 | LLM01, ASI01 |
 | System prompt leakage | 200 | LLM07 |
 | Excessive agency / over-privileged tools | 250, 269 | LLM06, ASI02, ASI03 |
