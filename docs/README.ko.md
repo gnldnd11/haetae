@@ -1,8 +1,12 @@
+<p align="center">
+  <a href="README.en.md"><img src="https://flagcdn.com/w40/us.png" width="22" alt="US flag"> English</a>
+  &nbsp;&nbsp;│&nbsp;&nbsp;
+  <img src="https://flagcdn.com/w40/kr.png" width="22" alt="Korean flag"> <b>한국어</b>
+</p>
+
 # ai-secure-dev
 
 AI 로 코딩할 때 보안약점을 작성·실행 단계에서 막는 Claude Code 플러그인
-
-[English](README.en.md)
 
 ## 구성
 

@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="https://flagcdn.com/w40/us.png" width="22" alt="US flag"> <b>English</b>
+  &nbsp;&nbsp;│&nbsp;&nbsp;
+  <a href="README.ko.md"><img src="https://flagcdn.com/w40/kr.png" width="22" alt="Korean flag"> 한국어</a>
+</p>
+
 # ai-secure-dev
 
 A Claude Code plugin that stops vulnerabilities while AI writes and runs code
-
-[한국어](README.ko.md)
 
 ## Components
 
