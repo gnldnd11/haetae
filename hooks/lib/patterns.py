@@ -613,12 +613,129 @@ def _plain_command(m):
     return m.group(1) + m.group(2) + name if name else m.group(0)
 
 
-_SPLICE = re.compile(r"''|\"\"|\\(?=[A-Za-z])|(?<!\$)(['\"])(-{0,2}\w[\w.-]*)\1(?=[\s\w;&|)]|$)")
+# A quoted word joins what is next to it, so the follow set holds what a word goes on with: a dot, = or /
+# (git -c "alias".st=, o"f"=/dev/sda, "."/) and the next quote ('r'"m").
+_SPLICE = re.compile(r"''|\"\"|\\(?=[A-Za-z])|(?<!\$)(['\"])(-{0,2}[\w.][\w.-]*)\1(?=[\s\w;&|).=/:'\"]|$)")
 
 
 def _unspliced(command):
-    """r''m, r\\m, 'r'm, r'm' and git push "--force" as the shell reads them: rm, rm, rm, rm, --force."""
+    """r''m, r\\m, 'r'm, r'm', ".e"nv and git push "--force" as the shell reads them: rm, rm, rm, rm, .env, --force."""
     return _SPLICE.sub(lambda m: m.group(2) or "", command)
+
+
+_WORD_STOP = frozenset(" \t\n|&;<>()")
+_DOUBLE_ESCAPE = re.compile(r'\\([\\"$`\n])')
+_SHELL_SIGNS = frozenset("'\"\\;&|*?<>()`")
+_ASSIGN_NAME = re.compile(r"[\w.-]+=$")
+
+
+def _piece_text(kind, text):
+    """The characters a quoted or escaped piece of a word stands for."""
+    if kind == "esc":
+        return "" if text[1:] == "\n" else text[1:]
+    if kind == "bare":
+        return text
+    body = text[2:] if text.startswith("$'") else text[1:]
+    if body.endswith(text[0] if kind == "double" else "'"):
+        body = body[:-1]
+    return _DOUBLE_ESCAPE.sub(lambda m: "" if m.group(1) == "\n" else m.group(1), body) if kind == "double" else body
+
+
+def _plain_piece(kind, value, first):
+    """A quoted piece whose characters mean the same with the quotes gone: no space, no shell sign, no
+    $ that single quotes keep, no ~ that would expand (X="~/b"), no # that would start the word."""
+    return bool(value) and not ((kind == "single" and "$" in value) or value[0] == "~" or (first and value[0] == "#")
+                                or any(ch.isspace() or ch in _SHELL_SIGNS for ch in value))
+
+
+def _join_word(pieces):
+    """One word put together from quoted and bare pieces, as the shell reads it; None keeps it as written.
+    A quoted piece that means the same bare loses its quotes ("-lc" is -lc, '/e'tc is /etc). If quoted
+    pieces are left, the word goes in one pair of quotes, so text stays text and $(...) still runs, unless
+    a bare * ? or [ would stop expanding there. A key= in front stays outside them
+    (alias.x='!rm -r'f' ~' is alias.x='!rm -rf ~')."""
+    if not any(k in ("single", "double") for k, _ in pieces):
+        return None
+    parts = []
+    for i, (k, t) in enumerate(pieces):
+        if k in ("single", "double"):
+            v = _piece_text(k, t)
+            # "\$(...)" in double quotes is text: undone, the escape would turn it back into a command
+            if _plain_piece(k, v, i == 0) and not (k == "double" and "\\" in t):
+                parts.append(("bare", v))
+                continue
+            if not v and len(pieces) > 1:
+                continue  # '' inside a word is nothing
+        parts.append((k, t))
+    written = "".join(t for _, t in parts)
+    if not written:
+        return None
+    if all(k in ("bare", "esc") for k, _ in parts) or len(parts) < 2 \
+            or any(k == "bare" and t in "*?[" for k, t in parts):
+        return written
+    if any(k == "double" and "\\" in t for k, t in parts):
+        return written
+    value = "".join(_piece_text(k, t) for k, t in parts)
+    # NAME=value stays an assignment, and --opt= or alias.x= stays in front: only the value goes in quotes
+    head = ""
+    for k, t in parts:
+        if k != "bare":
+            break
+        head += t
+        if t.endswith("="):
+            break
+    head = head if _ASSIGN_NAME.match(head) else ""
+    rest = value[len(head):]
+    single_dollar = any(k == "single" and "$" in t for k, t in parts)
+    # a $ that expands, bare or in double quotes, keeps expanding: double quotes then, never single
+    double_dollar = any(k in ("double", "bare") and ("$" in t or "`" in t) for k, t in parts)
+    if "'" not in rest and not double_dollar:
+        return head + "'" + rest + "'"
+    if not any(ch in rest for ch in "\"\\`") and not single_dollar:
+        return head + '"' + rest + '"'
+    return written
+
+
+def _rejoined(command):
+    """The command with each word that is made of quoted and bare pieces written as one piece, as the
+    shell reads it: "-"rf is -rf, '/e'tc is /etc, bas'h' is bash, "-lc" is -lc, 'rm -r'f' ~' is 'rm -rf ~'.
+    Comments and heredoc bodies are copied as they are."""
+    spans = _spans(command)
+    out, i, k, n = [], 0, 0, len(command)
+    while i < n:
+        while k < len(spans) and spans[k][1] < i:
+            k += 1
+        if k < len(spans) and spans[k][1] == i and spans[k][0] in ("comment", "heredoc"):
+            out.append(command[i:spans[k][2]])
+            i = spans[k][2]
+            k += 1
+            continue
+        if command[i] in _WORD_STOP:
+            out.append(command[i])
+            i += 1
+            continue
+        start, pieces = i, []
+        while i < n:
+            if k < len(spans) and spans[k][1] == i:
+                kind, _, end, _ = spans[k]
+                if kind not in ("single", "double"):
+                    break
+                pieces.append((kind, command[i:end]))
+                i = end
+                k += 1
+                continue
+            c = command[i]
+            if c in _WORD_STOP:
+                break
+            if c == "\\" and i + 1 < n:
+                pieces.append(("esc", command[i:i + 2]))
+                i += 2
+                continue
+            pieces.append(("bare", c))
+            i += 1
+        joined = _join_word(pieces)
+        out.append(command[start:i] if joined is None else joined)
+    return "".join(out)
 
 
 def command_variants(command, depth=0):
@@ -629,6 +746,17 @@ def command_variants(command, depth=0):
     decoded = _ANSI_C.sub(lambda m: _unescape(m.group(1)), command)
     if decoded != command:
         yield decoded
+    # a word in pieces ("-"rf, bas'h', 'rm -r'f' ~') read whole, with all that follows from it. Only a
+    # reading more: if it fails, the readings below still run
+    try:
+        rejoined = _rejoined(decoded)
+    except Exception:  # noqa: BLE001
+        rejoined = decoded
+    if rejoined != decoded:
+        if depth < 3:
+            yield from command_variants(rejoined, depth + 1)
+        else:
+            yield rejoined
     joined = _unspliced(decoded)
     if joined != decoded:
         yield joined
@@ -921,6 +1049,10 @@ def check_bash(command):
     if len(command) > MAX_CHECKED:
         return "ask", f"a command this long ({len(command)} characters) cannot be checked in time"
     command = command.replace("\\\n", "")  # a line continuation joins two lines into one command
+    try:
+        rejoined = _rejoined(command)  # cur'l', "-"rf: the words as the shell reads them
+    except Exception:  # noqa: BLE001
+        rejoined = command
     worst = (None, None)
     try:
         for text in command_variants(command):
@@ -940,14 +1072,17 @@ def check_bash(command):
         # substitutions, more than one line) the written command counts, less the heredocs that are plainly
         # text (a commit message, a note written to a file); on one plain line only quoted text in a plainly
         # textual place is left out.
-        try:
-            net = _inert_heredocs(command) if _TRICKY.search(command) else _plainly_text(command)
-        except Exception:  # the net reads the command as written when its own reading fails  # noqa: BLE001
-            net = command
-        raw = _first_rule(net)
-        if raw[0] == "deny":
-            return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
-    if worst[0] is None and downloads_then_runs(command):
+        nets = []
+        for written in (command, rejoined):
+            try:
+                nets.append(_inert_heredocs(written) if _TRICKY.search(written) else _plainly_text(written))
+            except Exception:  # the net reads the command as written when its own reading fails  # noqa: BLE001
+                nets.append(written)
+        for net in dict.fromkeys(nets):
+            raw = _first_rule(net)
+            if raw[0] == "deny":
+                return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
+    if worst[0] is None and (downloads_then_runs(command) or (rejoined != command and downloads_then_runs(rejoined))):
         # Asked, not denied: official installers say "download, read, then run", and the file stays for review.
         worst = ("ask", "run a script that was just downloaded (read it first)")
     return worst

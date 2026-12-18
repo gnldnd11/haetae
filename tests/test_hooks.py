@@ -115,7 +115,9 @@ class LongInputs(unittest.TestCase):
                           ("finds in substitutions", "$(find " * (n // 7)), ("braces", "{" * n),
                           ("find global options", "find" + " -L" * (n // 3)), ("git options with pipes", "git -a|" * (n // 7)),
                           ("git values with pipes", "git --a=|" * (n // 9)), ("dot options", ". " + "-x|. " * (n // 5)),
-                          ("git config parameters", "GIT_CONFIG_PARAMETERS=" * (n // 22)), ("alias keys", "git -c " + "alias." * (n // 6))):
+                          ("git config parameters", "GIT_CONFIG_PARAMETERS=" * (n // 22)), ("alias keys", "git -c " + "alias." * (n // 6)),
+                          ("quoted pieces", '"a"b' * (n // 4)), ("quoted pieces in substitutions", '$(a"b" ' * (n // 7)),
+                          ("quoted dashes", 'rm "-"rf ' * (n // 9))):
             start = time.perf_counter()
             check_bash(cmd)
             self.assertLess(time.perf_counter() - start, 3.0, name)

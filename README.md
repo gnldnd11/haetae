@@ -226,6 +226,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | Quoted text run by a wrapper the check did not know (`bash -lc`, `trap`, `su -c`, `watch`, `tmux`, a git alias) passed once quotes were taken out. Quoted text now counts as text only in a plainly textual place (a `-m` or `--body` message, a search pattern, echo to the screen) | code review |
 | A long command that repeated a word (`docker --context x …`, `grep grep …`) took longer than the hook's time limit, which lets the command through | code review, timing tests |
 | Rules read across line breaks and past `;` after a download (`curl … \| jq .; bash deploy.sh`) | code review |
+| A word split into quoted pieces (`rm "-"rf ~`, `bas'h' -c '…'`, `sh -c "rm -r"f" /"`) got through. Words are now also read whole, as the shell joins them | quote-splitting fuzzing |
 
 To run them yourself:
 
