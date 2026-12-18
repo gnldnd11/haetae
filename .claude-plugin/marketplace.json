@@ -3,6 +3,9 @@
   "owner": {
     "name": "gnldnd11"
   },
+  "metadata": {
+    "description": "Stop the vulnerability before your AI agent writes it."
+  },
   "plugins": [
     {
       "name": "haetae",
