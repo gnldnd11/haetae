@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import haetae  # noqa: E402
-from rules import RULES  # noqa: E402
+from rules import RULES, WORKFLOW_RULE, WORKFLOW_UNSURE_RULE  # noqa: E402
 from rule_corpus import CASES  # noqa: E402
 
 APP = os.path.join(ROOT, "examples", "vulnerable-app")
@@ -64,7 +64,7 @@ class Rules(unittest.TestCase):
     def test_kisa_matches_cwe(self):
         table = haetae.kisa_table()
         self.assertEqual(len(table), 49)
-        for r in RULES:
+        for r in RULES + [WORKFLOW_RULE, WORKFLOW_UNSURE_RULE]:
             with self.subTest(r["id"]):
                 self.assertEqual(haetae.kisa_errors(r, table), [])
 
@@ -208,6 +208,26 @@ class Scan(InTempDir):
             fh.write(b"\0\0eval(s)\n")
         run("scan", ".")
         self.assertEqual(haetae.load()["findings"], [])
+
+    def test_workflows_are_scanned(self):
+        os.makedirs(".github/workflows")
+        os.makedirs(".hidden")
+        risky = 'on: issues\njobs:\n  a:\n    steps:\n      - run: echo "${{ github.event.issue.title }}"\n'
+        for name in ("triage.yml", "unit-test.yml"):
+            with open(".github/workflows/" + name, "w") as fh:
+                fh.write(risky)
+        with open(".github/workflows/ok.yml", "w") as fh:
+            fh.write('on: issues\njobs:\n  a:\n    steps:\n      - env:\n          T: ${{ github.event.issue.title }}\n        run: echo "$T"\n')
+        os.makedirs(".github/scripts")
+        with open(".github/scripts/deploy.py", "w") as fh:
+            fh.write("eval(s)\n")
+        with open(".hidden/a.py", "w") as fh:
+            fh.write("eval(s)\n")
+        run("scan", ".")
+        got = sorted((f["rule"], f["location"]["file"], f["location"]["line"], f["kisa"]) for f in haetae.load()["findings"])
+        self.assertEqual(got, [("code-eval", ".github/scripts/deploy.py", 1, "K1-02"),
+                               ("gha-injection", ".github/workflows/triage.yml", 5, "K1-05"),
+                               ("gha-injection", ".github/workflows/unit-test.yml", 5, "K1-05")])
 
     def test_rescan_keeps_review_findings(self):
         run("merge", REVIEW)
@@ -416,6 +436,15 @@ class Commands(unittest.TestCase):
                 self.assertTrue(text.startswith("---\n"))
                 head = text.split("---\n")[1]
                 self.assertRegex(head, r"(?m)^description: \S")
+                # Claude invokes commands from plain requests too: say when, and give Korean and English examples.
+                desc = re.search(r"(?m)^description: (.*)$", head).group(1)
+                when = re.search(r"(?m)^when_to_use: (.*)$", head)
+                self.assertIn("Use when", desc)
+                self.assertIsNotNone(when)
+                self.assertRegex(when.group(1), r"[가-힣]")
+                self.assertRegex(when.group(1), r"'[A-Za-z][^']+'")
+                self.assertLess(len(desc) + len(when.group(1)), 1536)
+                self.assertNotRegex(head, r"(?m)^disable-model-invocation: true")
                 for sub in re.findall(r'scripts/haetae" (\w+)', text):
                     self.assertIn(sub, ("scan", "show", "validate", "merge", "report", "repro", "verify", "deps", "audit", "mark"))
 

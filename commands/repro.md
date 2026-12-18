@@ -1,5 +1,6 @@
 ---
-description: Generate curl scenarios the user can run themselves for each finding (.haetae/repro/F-xx.sh and .md). Local targets only by default.
+description: "Generate curl scenarios the user can run themselves for each finding (.haetae/repro/F-xx.sh and .md). Local targets only by default. Use when the user wants to reproduce or demonstrate a finding by hand, or needs the scenarios that /haetae:verify runs. Not for checking a fix; use /haetae:verify."
+when_to_use: "Example requests: 'how do I reproduce F-01?', 'give me curl commands to test these', '취약점 직접 재현해 보고 싶어', 'curl 로 확인하는 방법 만들어 줘'. Works on findings from /haetae:review, which carry HTTP requests. Pass --lang ko when the user writes in Korean."
 argument-hint: "[--lang ko|en]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" repro *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" repro)
 ---

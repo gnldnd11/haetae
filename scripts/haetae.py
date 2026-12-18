@@ -33,7 +33,8 @@ import unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks", "lib"))
-from rules import RULES  # noqa: E402
+from rules import RULES, WORKFLOW_RULE, WORKFLOW_UNSURE_RULE  # noqa: E402
+import workflow  # noqa: E402
 from patterns import find_secrets  # noqa: E402
 import deps as depcheck  # noqa: E402
 import audit as cfgaudit  # noqa: E402
@@ -319,11 +320,12 @@ TEST_HINT = re.compile(r"(^|[\\/])([\w-]*[_-]tests?|tests?|__tests__|specs?|test
 
 def iter_files(root, include_tests):
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        # Hidden folders are skipped, except .github: its workflows run with the repository's secrets.
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (not d.startswith(".") or d == ".github")]
         for name in filenames:
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, root).replace("\\", "/")
-            if not include_tests and TEST_HINT.search(rel):
+            if not include_tests and TEST_HINT.search(rel) and not rel.startswith(".github/"):  # unit-test.yml is a workflow
                 continue
             try:
                 if os.path.getsize(path) > 1_000_000:
@@ -387,7 +389,8 @@ def scan(root, lang, include_tests):
         files += 1
         ext = os.path.splitext(rel)[1].lower() or os.path.basename(rel).lower()
         low = text.lower()
-        rules = [r for r in RULES if ext in r["exts"]
+        in_workflow = workflow.is_workflow(rel)  # read whole by the workflow check below, not line by line
+        rules = [r for r in RULES if ext in r["exts"] and not in_workflow
                  and not (r["only_in"] and not r["only_in"].search(text))
                  and not (r["not_file"] and r["not_file"].search(rel))
                  and any(h in low for h in r["hint"])]
@@ -397,6 +400,12 @@ def scan(root, lang, include_tests):
             for rule in rules:
                 if matches(rule, line):
                     hits.append((rule, rel, no, line.strip()))
+        if workflow.is_workflow(rel):
+            lines = text.splitlines()
+            for no, sure in workflow.risky_findings(text):
+                line = lines[no - 1] if 0 < no <= len(lines) else ""
+                if "haetae:ignore" not in line:
+                    hits.append((WORKFLOW_RULE if sure else WORKFLOW_UNSURE_RULE, rel, no, line.strip()))
         for kind, no, snippet in find_secrets(text):
             hits.append(({"id": "secret", "severity": "high",
                           "title": {"ko": f"코드에 비밀값이 들어 있음({kind})", "en": f"Secret in code ({kind})"},

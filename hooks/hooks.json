@@ -1,12 +1,21 @@
 {
-  "description": "haetae: block secrets and dangerous commands, confirm dependency changes, flag prompt injection in fetched content, files and command output.",
+  "description": "haetae: block secrets and dangerous commands, confirm dependency changes and risky GitHub Actions workflows, flag prompt injection in fetched content, files and command output.",
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" session_start.py", "timeout": 30 }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_secrets.py", "timeout": 60 },
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_deps.py", "timeout": 60 }
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_deps.py", "timeout": 60 },
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_workflow.py", "timeout": 60 }
         ]
       },
       {

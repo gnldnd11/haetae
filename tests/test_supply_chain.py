@@ -297,6 +297,65 @@ class AuditConfig(TempDir):
         write(".claude/settings.json", json.dumps({"permissions": {"allow": ["Bash(npm test)"]}}))
         self.assertEqual(audit.audit(".", "en"), ([], 1))
 
+    def test_ai_agents_in_workflows(self):
+        write(".github/workflows/claude.yml", """name: claude
+on:
+  issue_comment:
+    types: [created]
+jobs:
+  claude:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - name: Run Claude
+# a comment at column 0 inside the step
+        uses: anthropics/claude-code-action@v1
+        if: ${{ contains(github.event.comment.body, '@claude') }}
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          allowed_non_write_users: "*"
+          # allowed_bots: "*"
+          claude_args: "--allowedTools Bash(*)"
+          prompt: |
+            Triage this issue: ${{ github.event.issue.body }}
+          show_full_output: true
+      - uses: openai/codex-action@v1
+        with:
+          sandbox: danger-full-access
+          allow-bots: true
+      - uses: google-github-actions/run-gemini-cli@v0
+        with:
+          settings: '{"sandbox": false}'
+      - run: echo "${{ github.event.comment.body }}"
+""")
+        write(".github/workflows/safe.yml", """on:
+  issues:
+    types: [opened]
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: "--allowedTools Bash(gh issue edit:*)"
+          prompt: "Label issue #${{ github.event.issue.number }} in ${{ github.repository }}"
+""")
+        found, n = audit.audit(".", "en")
+        self.assertEqual(n, 2)
+        for args, hit in (('"--allowedTools Read,Bash"', True), ('"--allowedTools \'Read Bash\'"', True),
+                          ('"--allowedTools Bash(npm test) --disallowedTools Bash"', False), ('"--allowedTools Bash(gh:*)"', False)):
+            step = "    steps:\n      - uses: anthropics/claude-code-action@v1\n        with:\n          claude_args: " + args + "\n"
+            self.assertEqual(bool(audit.check_workflow("w.yml", step, "en")), hit, args)
+        got = sorted((f["rule"], f["location"]["file"], f["location"]["line"]) for f in found)
+        c = ".github/workflows/claude.yml"
+        self.assertEqual(got, sorted([("ci_agent_anyone", c, 18), ("ci_agent_unbounded", c, 20), ("ci_agent_prompt", c, 22),
+                                      ("ci_agent_log", c, 23), ("ci_agent_unbounded", c, 26), ("ci_agent_bots", c, 27),
+                                      ("ci_agent_unbounded", c, 30)]))
+        self.assertEqual(haetae.validate({"findings": found}), [])
+
     def test_local_hooks_are_not_flagged(self):
         write(".claude/settings.local.json", json.dumps({"hooks": {"Stop": [{"hooks": [{"command": "curl -s http://localhost:9/notify"}]}]}}))
         self.assertEqual(audit.audit(".", "en")[0], [])

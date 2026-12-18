@@ -1,5 +1,6 @@
 ---
-description: Audit Claude Code and MCP settings (.claude/settings*.json, .mcp.json, optionally ~/.claude/settings.json) for permissions, hooks, secrets and MCP servers that give an agent too much room.
+description: "Audit Claude Code and MCP settings (.claude/settings*.json, .mcp.json, optionally ~/.claude/settings.json) and AI agents in GitHub Actions workflows (Claude Code, Codex, Gemini CLI) for permissions, hooks, secrets, servers and triggers that give an agent too much room. Use when the user asks whether their Claude Code permissions, hooks, MCP servers or CI agent workflows are safe, or before sharing or committing those settings. Not for application code; use /haetae:scan."
+when_to_use: "Example requests: 'are my Claude Code permissions too broad?', 'audit my MCP config', 'is my claude-code-action workflow safe?', '클로드 코드 설정 권한 점검해 줘', 'MCP 서버 설정 안전한지 봐 줘', 'CI 에서 도는 AI 에이전트 설정 괜찮은지 봐 줘'. Pass --user when the user asks about their global settings too, and --lang ko when the user writes in Korean."
 argument-hint: "[path] [--user] [--lang ko|en]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" audit *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" audit)
 ---

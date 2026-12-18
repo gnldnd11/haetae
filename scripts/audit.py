@@ -1,13 +1,16 @@
 """Audit Claude Code and MCP configuration for settings that give an agent too much room.
 
 Reads .claude/settings.json, .claude/settings.local.json, .mcp.json in the project and,
-with include_user, ~/.claude/settings.json. Nothing is sent anywhere.
+with include_user, ~/.claude/settings.json. Also reads .github/workflows for AI agent actions
+(Claude Code, Codex, Gemini CLI, AI Inference) that anyone can start, that run any command,
+or that are handed text an outsider writes. Nothing is sent anywhere.
 """
 import json
 import os
 import re
 
 from patterns import find_secrets
+from workflow import _EXPRESSION, _UNTRUSTED, _one_spelling
 
 BROAD_BASH = {"bash", "bash(*)", "bash(:*)", "bash(*:*)", "*"}
 RUNS_ANYTHING = re.compile(
@@ -49,9 +52,43 @@ T = {
                       "en": "Pin it, e.g. package@1.2.3. Unpinned, the next start runs whatever was published last."}),
     "mcp_http": ({"ko": "MCP 서버를 암호화하지 않은 http 로 연결함 ({v})", "en": "MCP server is reached over plain http ({v})"}, "medium", "CWE-319", "A04",
                  {"ko": "https 주소를 쓰세요.", "en": "Use an https URL."}),
+    "ci_agent_prompt": ({"ko": "CI 의 AI 에이전트에 외부인이 쓴 글을 그대로 넘김 ({v})", "en": "Text an outsider writes goes straight to an AI agent in CI ({v})"},
+                        "high", "CWE-1427", "LLM01",
+                        {"ko": "이슈·PR·댓글 본문을 prompt 나 env 로 넘기지 마세요. 필요하면 앞 단계에서 길이와 형식을 검사하고, 에이전트 도구와 권한을 읽기로 좁히세요.",
+                         "en": "Do not pass issue, PR or comment text in prompt or env. Validate it in an earlier step if you must, and keep the agent's tools and token read-only."}),
+    "ci_agent_anyone": ({"ko": "아무 GitHub 사용자나 CI 의 AI 에이전트를 시작할 수 있음 ({v})", "en": "Any GitHub user can start the AI agent in CI ({v})"},
+                        "medium", "CWE-862", "LLM06",
+                        {"ko": "이 줄을 지워 쓰기 권한이 있는 사람만 시작하게 하세요. 이슈 분류처럼 꼭 열어야 하면 도구를 읽기와 라벨 달기로 좁히고 prompt 에 본문을 넣지 마세요.",
+                         "en": "Remove it so only people with write access can start it. If it must stay open, as for issue triage, keep the tools to reading and labeling and keep issue text out of the prompt."}),
+    "ci_agent_bots": ({"ko": "어떤 봇이든 CI 의 AI 에이전트를 시작할 수 있음 ({v})", "en": "Any bot can start the AI agent in CI ({v})"},
+                      "medium", "CWE-862", "LLM06",
+                      {"ko": "필요한 봇 이름만 적으세요.", "en": "List only the bots you need."}),
+    "ci_agent_unbounded": ({"ko": "CI 의 AI 에이전트가 묻지 않고 아무 명령이나 실행함 ({v})", "en": "The AI agent in CI runs any command without asking ({v})"},
+                           "high", "CWE-250", "LLM06",
+                           {"ko": "Bash(npm test) 처럼 필요한 명령만 허용하고, 샌드박스·승인 단계를 끄지 마세요. 저장소 비밀값을 가진 채 인젝션되면 그대로 실행돼요.",
+                            "en": "Allow only the commands it needs, e.g. Bash(npm test), and keep the sandbox and approvals on. Injected, it runs with the repository's secrets."}),
+    "ci_agent_log": ({"ko": "AI 에이전트의 전체 대화가 워크플로우 로그에 남음", "en": "The AI agent's full conversation goes to the workflow log"},
+                     "low", "CWE-532", "LLM02",
+                     {"ko": "show_full_output 을 지우세요. 공개 저장소 로그는 누구나 읽어요.", "en": "Remove show_full_output. Anyone can read the logs of a public repository."}),
     "mcp_docker": ({"ko": "MCP 서버 도커 이미지에 태그나 다이제스트가 없음 ({v})", "en": "MCP server Docker image has no tag or digest ({v})"}, "low", "CWE-1357", "LLM03",
                    {"ko": "image@sha256:... 처럼 다이제스트로 고정하세요.", "en": "Pin it by digest, e.g. image@sha256:..."}),
 }
+
+
+# The agent actions and their settings, after Trail of Bits' agentic-actions-auditor (action-profiles.md).
+AGENT_ACTION = re.compile(r"^\s*(?:-\s+)?uses\s*:\s*[\"']?(anthropics/claude-code(?:-base)?-action|openai/codex-action|"
+                          r"google-github-actions/run-gemini-cli|google-gemini/gemini-cli-action|actions/ai-inference)(?=[@\"'\s]|$)", re.I)
+AGENT_ANYONE = re.compile(r"^\s*(?:allowed_non_write_users|allow-users)\s*:\s*[\"']?\*[\"']?\s*(?:#.*)?$", re.I)
+AGENT_BOTS = re.compile(r"^\s*(?:allowed_bots\s*:\s*[\"']?\*|allow-bots\s*:\s*[\"']?true)", re.I)
+AGENT_UNBOUNDED = re.compile(
+    r"\bBash\((?:\*|:\*|\*:\*)\)"
+    # plain Bash, without a command in brackets, anywhere in an allowed-tools list
+    r"|--allowed-?tools[= ]+(?:[\"'][^\"'\n]*?|[^\"'\s]*?)(?<![\w(])Bash(?![(\w])|^\s*allowed_tools\s*:\s*[\"']?[^\"'\n]*?(?<![\w(])Bash(?![(\w])"
+    r"|--dangerously-skip-permissions|bypassPermissions|\bsandbox\s*:\s*[\"']?danger-full-access|safety-strategy\s*:\s*[\"']?unsafe"
+    r"|--yolo\b|approval-mode[= ]+[\"']?yolo|[\"']sandbox[\"']\s*:\s*false|[\"']allowed[\"']\s*:\s*\[\s*[\"']\*", re.I)
+AGENT_LOG = re.compile(r"^\s*show_full_output\s*:\s*[\"']?true", re.I)
+# Lines that decide whether the step runs or name it: an expression there reaches no agent.
+NOT_INPUT = re.compile(r"^\s*(?:-\s+)?(?:if|name)\s*:")
 
 
 def _load(path):
@@ -143,6 +180,82 @@ def check_mcp(rel, text, d, lang):
     return out
 
 
+def _indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def _blank(line):
+    return not line.strip() or line.lstrip().startswith("#")
+
+
+def _step(lines, at):
+    """The lines of the workflow step whose `uses:` is on line `at`. Blank and comment lines do not end it."""
+    start = at
+    if not lines[at].lstrip().startswith("-"):
+        key = _indent(lines[at])
+        for i in range(at - 1, -1, -1):
+            if _blank(lines[i]):
+                continue
+            if lines[i].lstrip().startswith("-") and _indent(lines[i]) < key:
+                start = i
+                break
+            if _indent(lines[i]) < key:
+                break
+    dash = _indent(lines[start])
+    end = start + 1
+    while end < len(lines) and (_blank(lines[end]) or _indent(lines[end]) > dash):
+        end += 1
+    return start, end
+
+
+def check_workflow(rel, text, lang):
+    out = []
+    lines = _one_spelling(text.lstrip("\ufeff")).splitlines()
+
+    def hit(key, no, v=""):
+        title, sev, cwe, owasp, fix = T[key]
+        out.append({"key": key, "severity": sev, "title": title[lang].format(v=v), "file": rel, "line": no + 1,
+                    "cwe": cwe, "owasp": owasp, "fix": fix[lang]})
+
+    for at, line in enumerate(lines):
+        action = AGENT_ACTION.match(line)
+        if not action:
+            continue
+        start, end = _step(lines, at)
+        for no in range(start, end):
+            step_line = lines[no]
+            if step_line.lstrip().startswith("#"):
+                continue
+            if AGENT_ANYONE.search(step_line):
+                hit("ci_agent_anyone", no, step_line.strip())
+            if AGENT_BOTS.search(step_line):
+                hit("ci_agent_bots", no, step_line.strip())
+            m = AGENT_UNBOUNDED.search(step_line)
+            if m:
+                hit("ci_agent_unbounded", no, m.group(0).strip())
+            if AGENT_LOG.search(step_line):
+                hit("ci_agent_log", no)
+            bad = [] if NOT_INPUT.match(step_line) else [e for e in _EXPRESSION.findall(step_line) if _UNTRUSTED.search(e)]
+            if bad:
+                hit("ci_agent_prompt", no, "${{" + bad[0] + "}}")
+    return out
+
+
+def workflow_files(root):
+    folder = os.path.join(root, ".github", "workflows")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return
+    for name in names:
+        if name.endswith((".yml", ".yaml")):
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as fh:
+                    yield ".github/workflows/" + name, fh.read(1_000_000)
+            except OSError:
+                continue
+
+
 def audit(root, lang, include_user=False):
     """Return (findings, files_checked)."""
     targets = [(os.path.join(root, ".claude", "settings.json"), ".claude/settings.json", True),
@@ -164,6 +277,9 @@ def audit(root, lang, include_user=False):
                 found.append({"key": "secret", "severity": sev, "title": title[lang].format(v=kind), "file": rel, "line": no,
                               "cwe": cwe, "owasp": owasp, "fix": fix[lang]})
         hits += found
+    for rel, text in workflow_files(root):
+        checked += 1
+        hits += check_workflow(rel, text, lang)
     rank = {"high": 0, "medium": 1, "low": 2}
     out = []
     for h in sorted(hits, key=lambda h: (rank[h["severity"]], h["file"], h["line"])):

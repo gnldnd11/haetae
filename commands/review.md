@@ -1,5 +1,6 @@
 ---
-description: Deep security review by the security-reviewer agent. Traces request values through the code, confirms or drops scan hits, and saves the findings with curl reproduction data.
+description: "Deep security review by the security-reviewer agent. Traces request values through the code, confirms or drops scan hits, and saves the findings with CWE, OWASP and KISA IDs and curl reproduction data. Use when the user asks for a security review of a change, branch, pull request or the whole repository, or asks whether code that touches auth, permissions, files, payments, personal data or outbound calls is safe. Not for a quick pattern pass; use /haetae:scan."
+when_to_use: "Example requests: 'security review my changes', 'is this endpoint safe?', 'check for IDOR or missing authorization', '보안 리뷰해 줘', '이 API 권한 검사 빠진 데 없는지 봐 줘', '이 PR 보안 관점에서 봐 줘', 'KISA 기준으로 점검해 줘'. Pass the path, branch or PR number the user names as the argument."
 argument-hint: "[path | branch | PR number] (default: uncommitted changes, else whole repo)"
 context: fork
 agent: haetae:security-reviewer

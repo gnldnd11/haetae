@@ -1,5 +1,6 @@
 ---
-description: Fix findings from scan, review, deps or audit-config, record what changed, and re-check. Give ids (F-01 S-03 D-02 C-01) or nothing for all open high findings.
+description: "Fix findings from scan, review, deps or audit-config, record what changed, and re-check. Give ids (F-01 S-03 D-02 C-01) or nothing for all open high findings. Use when the user asks to fix, patch or remediate findings that haetae reported. Not for code haetae has not reported on; scan or review it first."
+when_to_use: "Example requests: 'fix F-01 and F-02', 'patch the high findings', 'apply the suggested fix for D-01', 'F-01 고쳐 줘', '높음 등급 취약점 다 조치해 줘', '찾은 거 고쳐 줘'. Pass the ids the user names as arguments, and --lang ko when the user writes in Korean."
 argument-hint: "[ids...] [--lang ko|en]"
 allowed-tools: Read, Grep, Glob, Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" show *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" mark *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" scan *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" audit *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" audit)
 ---

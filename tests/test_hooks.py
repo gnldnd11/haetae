@@ -4,6 +4,7 @@ Secret-looking values are assembled at runtime so this file does not itself trip
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -156,9 +157,51 @@ class HookScripts(unittest.TestCase):
                    "tool_response": {"type": "text", "file": {"filePath": corpus_file, "content": text}}}
         self.assertIsNone(run_hook("flag_injection.py", payload))
 
+    def test_guard_workflow_asks_for_new_injection(self):
+        import shutil
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        wf = os.path.join(d, ".github", "workflows", "triage.yml")
+        os.makedirs(os.path.dirname(wf))
+        risky = 'on: issues\njobs:\n  a:\n    steps:\n      - run: echo "${{ github.event.issue.title }}"\n'
+        out = run_hook("guard_workflow.py", {"tool_name": "Write", "tool_input": {"file_path": wf, "content": risky}})
+        self.assertEqual(out["permissionDecision"], "ask")
+        self.assertIn("line 5", out["permissionDecisionReason"])
+        safe = 'on: issues\njobs:\n  a:\n    steps:\n      - env:\n          T: ${{ github.event.issue.title }}\n        run: echo "$T"\n'
+        self.assertIsNone(run_hook("guard_workflow.py", {"tool_name": "Write", "tool_input": {"file_path": wf, "content": safe}}))
+        # An edit is judged on the whole file: the trigger it adds can be what makes an old line risky.
+        with open(wf, "w") as fh:
+            fh.write("on: pull_request\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n"
+                     "          ref: ${{ github.event.pull_request.head.sha }}\n")
+        out = run_hook("guard_workflow.py", {"tool_name": "Edit", "tool_input": {
+            "file_path": wf, "old_string": "on: pull_request\n", "new_string": "on: pull_request_target\n"}})
+        self.assertEqual(out["permissionDecision"], "ask")
+        # A copy of a risky line in a new job is a new problem.
+        with open(wf, "w") as fh:
+            fh.write(risky)
+        out = run_hook("guard_workflow.py", {"tool_name": "Write", "tool_input": {
+            "file_path": wf, "content": risky + "  b:\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n"}})
+        self.assertEqual(out["permissionDecision"], "ask")
+        self.assertIn("line 8", out["permissionDecisionReason"])
+        # What was already there is not asked about again.
+        with open(wf, "w") as fh:
+            fh.write(risky)
+        self.assertIsNone(run_hook("guard_workflow.py", {"tool_name": "Edit", "tool_input": {
+            "file_path": wf, "old_string": "jobs:", "new_string": "# triage\njobs:"}}))
+        self.assertIsNone(run_hook("guard_workflow.py", {"tool_name": "Write", "tool_input": {
+            "file_path": os.path.join(d, "notes.yml"), "content": risky}}))
+
+    def test_session_start_names_every_command(self):
+        note = run_hook("session_start.py", {"hook_event_name": "SessionStart", "source": "startup"})["additionalContext"]
+        names = sorted(f[:-3] for f in os.listdir(os.path.join(ROOT, "commands")) if f.endswith(".md"))
+        self.assertEqual(sorted(set(re.findall(r"/haetae:([\w-]+)", note))), names)
+        self.assertLess(len(note), 1200)
+
     def test_bad_input_is_silent(self):
-        out = subprocess.run([sys.executable, os.path.join(HOOKS, "guard_bash.py")], input=b"not json", capture_output=True, check=True)
-        self.assertEqual(out.stdout.strip(), b"")
+        for script in ("guard_bash.py", "guard_workflow.py"):
+            out = subprocess.run([sys.executable, os.path.join(HOOKS, script)], input=b"not json", capture_output=True, check=True)
+            self.assertEqual(out.stdout.strip(), b"", script)
 
 
 if __name__ == "__main__":

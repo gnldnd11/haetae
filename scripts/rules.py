@@ -52,6 +52,14 @@ def R(id, hint, exts, regex, severity, title_ko, title_en, cwe, owasp, kisa, fix
 
 SQL_WORDS = r"\b(?:select|insert|update|delete|drop|create|alter|truncate|where|from|into|values|order\s+by)\b"
 LOCAL_CONFIG = r"(?:^|[/_.-])(?:local|dev|develop|test)[._-]|application-(?:local|dev|test)\b"
+# A whole word of the name: TOKEN in GITHUB_TOKEN, not in TIKTOKEN_ENCODING or TOKENIZER.
+SECRET_NAME = r"(?:[A-Za-z0-9]+_)*(?:SECRET|TOKEN|PASSW(?:OR)?D|API_?KEY|APIKEY|PRIVATE_?KEY|JWT|SIGNING_?KEY)(?:_[A-Za-z0-9]+)*"
+# The arguments of a call, with one level of nested calls: torch.load(os.path.join(d, "m.pt"), weights_only=False)
+ARGS = r"(?:[^()\n]|\([^()\n]*\))*"
+# A literal default: not empty, not a number, a switch word, a path, a URL or another variable.
+FALLBACK = r"(?!\d+\W)(?!(?:true|false|none|null|on|off|yes|no)\W)(?![/.$]|https?:)[^\"'`\s}]{3,}"
+# Inside quotes the value can hold spaces: os.getenv("SECRET_KEY", "dev secret key")
+QUOTED_FALLBACK = r"(?!\d+\W)(?!(?:true|false|none|null|on|off|yes|no)\W)(?![/.$\s]|https?:)[^\"'`\n]{3,}"
 
 
 RULES = [
@@ -109,7 +117,7 @@ RULES = [
       "CWE-79", "A05", "K1-04",
       "꼭 필요하면 DOMPurify 로 정화한 뒤 넣으세요.",
       "Sanitize with DOMPurify first if you must render HTML.", code_only=True),
-    R("xss-innerhtml", ("innerhtml", "outerhtml", "v-html", "document.write"), WEB, r"\.(?:innerHTML|outerHTML)\s*\+?=(?!=)|\bv-html\s*=|document\.write\s*\(", "medium",
+    R("xss-innerhtml", ("innerhtml", "outerhtml", "v-html", "document.write", "insertadjacenthtml"), WEB, r"\.(?:innerHTML|outerHTML)\s*\+?=(?!=)|\bv-html\s*=|document\.write\s*\(|\.insertAdjacentHTML\s*\(", "medium",
       "DOM 에 HTML 을 그대로 넣음", "HTML written into the DOM",
       "CWE-79", "A05", "K1-04",
       "textContent 를 쓰거나 정화한 뒤 넣으세요.",
@@ -195,9 +203,53 @@ RULES = [
       "verify 로 서명·만료·알고리즘을 확인하세요.",
       "Verify signature, expiry and algorithm."),
     # ---------------------------------------------------------------- deserialization
-    R("deserialize", ("pickle", "yaml", "objectinputstream", "node-serialize", "unserialize"), PY + JAVA + JS, r"\bpickle\.loads?\s*\(|\byaml\.load\s*\((?![^)]*Loader\s*=\s*yaml\.SafeLoader)|\bnew\s+ObjectInputStream\s*\(|\bnode-serialize\b|\bunserialize\s*\(", "high",
+    R("deserialize", ("pickle", "yaml", "objectinputstream", "node-serialize", "unserialize", "dill", "marshal", "shelve"), PY + JAVA + JS,
+      r"\b(?:c?[Pp]ickle|cloudpickle|dill|marshal)\.loads?\s*\(|\bpickle\.Unpickler\s*\(|\byaml\.unsafe_load\s*\(|\byaml\.load\s*\((?!" + ARGS + r"\bC?SafeLoader\b)|\bshelve\.open\s*\("
+      r"|\bnew\s+ObjectInputStream\s*\(|\bnode-serialize\b|\bunserialize\s*\(", "high",
       "신뢰할 수 없는 데이터를 역직렬화할 수 있음", "Possible deserialization of untrusted data",
       "CWE-502", "A08", "K5-05",
       "JSON 이나 yaml.safe_load 를 쓰세요.",
       "Use JSON or yaml.safe_load."),
+    # Loaders that unpickle without saying pickle. AI projects open model files from hubs and strangers.
+    # A plain torch.load() is safe since torch 2.6 (weights_only defaults to True), so only the explicit opt-out counts.
+    R("deserialize-model", ("weights_only", "joblib.load", "read_pickle", "allow_pickle"), PY,
+      r"\btorch\.load\s*\(" + ARGS + r"weights_only\s*=\s*False|\bjoblib\.load\s*\(|\b(?:pd|pandas)\.read_pickle\s*\(|\b(?:np|numpy)\.load\s*\(" + ARGS + r"allow_pickle\s*=\s*True", "high",
+      "모델이나 데이터 파일을 pickle 방식으로 읽음", "Model or data file loaded through pickle",
+      "CWE-502", "A08", "K5-05",
+      "모델은 safetensors 로 받거나 torch.load(..., weights_only=True) 로 읽으세요(torch 2.6 미만은 기본값이 False). 출처를 모르는 .pkl·.pt·.joblib 파일은 열지 마세요.",
+      "Use safetensors, or torch.load(..., weights_only=True) (the default is False before torch 2.6). Do not open .pkl, .pt or .joblib files from unknown sources."),
+    # ---------------------------------------------------------------- insecure defaults
+    # The app starts with a known secret when the variable is missing, instead of refusing to start.
+    R("secret-fallback", ("secret", "token", "passw", "key", "jwt", "signing"), PY + JS + JAVA + CFG,
+      r"(?:\b(?:os\.getenv|os\.environ\.get|environ\.get|getenv|env\.str|config)\s*\(\s*[\"']" + SECRET_NAME + r"[\"']\s*,\s*(?:default\s*=\s*)?[\"']" + QUOTED_FALLBACK + r"[\"']"
+      r"|\bprocess\.env\." + SECRET_NAME + r"\s*(?:\|\||\?\?)\s*[\"'`]" + QUOTED_FALLBACK + r"[\"'`]"
+      r"|\$\{(?:[A-Za-z0-9]+[._-])*(?:secret|passw(?:or)?d|token|api-?key|apikey|private-?key|jwt|signing)(?:[._-][A-Za-z0-9]+)*:-?(?![-{?])" + FALLBACK + r"\})", "high",
+      "비밀값 환경변수가 없으면 코드에 박힌 기본값으로 돌아감", "A secret falls back to a value written in code when the variable is missing",
+      "CWE-798", "A07", "K2-06",
+      "기본값을 지우고, 값이 없으면 시작하지 않게 하세요. 예: os.environ[\"JWT_SECRET\"], process.env.JWT_SECRET 이 없으면 throw.",
+      "Remove the default and refuse to start without the value, e.g. os.environ[\"JWT_SECRET\"], or throw when process.env.JWT_SECRET is missing.",
+      flags=re.I, not_file=LOCAL_CONFIG,
+      # names that hold a setting about the secret, not the secret: TOKEN_URL, MAX_TOKENS, jwt.expiration
+      skip=r"(?:secret|token|passw|key|jwt|signing)[\w.-]*(?:url|uri|path|file|dir|name|ttl|expir|lifetime|length|header|endpoint|algo|prefix|type|issuer|audience|cookie|field|param|time|size|limit|count|hash|policy|rounds|encoding|model)"
+           r"|\b\w*(?:max|limit)_?tokens?\b|\btokens?_?(?:max|limit|budget)\w*"),
 ]
+
+# Not line patterns: hooks/lib/workflow.py reads the whole workflow file. Used by scan for .github/workflows.
+# WORKFLOW_RULE is text an outsider writes, or an outsider's code checked out with secrets.
+# WORKFLOW_UNSURE_RULE is an earlier step's output in a run that has secrets: often the repository's own data.
+WORKFLOW_RULE = {
+    "id": "gha-injection", "severity": "high",
+    "title": {"ko": "GitHub Actions 워크플로우가 외부인이 쓴 글이나 코드를 그대로 실행함",
+              "en": "GitHub Actions workflow runs text or code an outsider controls"},
+    "cwe": "CWE-78", "owasp": "A05", "kisa": "K1-05",
+    "fix": {"ko": "${{ }} 값은 env: 로 넘기고 스크립트에서는 \"$TITLE\" 처럼 따옴표로 감싸 쓰세요. pull_request_target 에서는 PR 코드를 체크아웃하지 마세요.",
+            "en": "Pass ${{ }} values through env: and quote them in the script, e.g. \"$TITLE\". Do not check out PR code in pull_request_target."},
+}
+WORKFLOW_UNSURE_RULE = {
+    "id": "gha-privileged", "severity": "medium",
+    "title": {"ko": "비밀값을 가진 워크플로우(pull_request_target·workflow_run 등)가 앞 단계 출력을 스크립트에 그대로 넣음",
+              "en": "A workflow with secrets (pull_request_target, workflow_run, ...) pastes an earlier step's output into a script"},
+    "cwe": "CWE-78", "owasp": "A05", "kisa": "K1-05",
+    "fix": {"ko": "그 출력이 PR·이슈 내용에서 온 것인지 확인하세요. 그렇다면 env: 로 넘기고 따옴표로 감싸 쓰세요.",
+            "en": "Check whether that output comes from PR or issue content. If it does, pass it through env: and quote it."},
+}
