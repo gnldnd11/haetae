@@ -63,7 +63,7 @@ bash <haetae 경로>/hooks/git/install.sh
 | `/haetae:verify` | 고친 뒤 시나리오를 다시 돌려 막혔는지 확인해요 | 취약·조치됨 표 |
 | `/haetae:fix [ID...]` | 찾은 문제를 골라 고치고, 무엇을 바꿨는지 기록해요. 확인은 verify 로 이어져요 | 고친 코드 |
 | `/haetae:deps` | 의존성 버전에 알려진 취약점이나 악성 패키지가 있는지 [OSV](https://osv.dev)에서 찾아요 | 올려야 할 버전 표 |
-| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요. CI 에서 도는 AI 에이전트(claude-code-action, Codex, Gemini CLI)를 아무나 시작하거나 아무 명령이나 실행할 수 있는지도 봐요. 워크플로우에서는 커밋 해시로 고정하지 않은 액션, 워크플로우 전체에 준 쓰기 권한, 디스크에 남거나 아티팩트로 올라가는 체크아웃 토큰도 찾아요. 명령이 빠져나갈 틈을 둔 샌드박스 설정, 고정하지 않은 플러그인 마켓플레이스, 저장소가 켜는 플러그인도 보고, 플러그인이나 마켓플레이스 폴더에 돌리면 설치하기 전에 그 훅과 플러그인 출처를 봐요 | 터미널 표 |
+| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요. CI 에서 도는 AI 에이전트(claude-code-action, Codex, Gemini CLI)를 아무나 시작하거나 아무 명령이나 실행할 수 있는지도 봐요. 워크플로우에서는 커밋 해시로 고정하지 않은 액션, 워크플로우 전체에 준 쓰기 권한, 디스크에 남거나 아티팩트로 올라가는 체크아웃 토큰도 찾아요. 명령이 빠져나갈 틈을 둔 샌드박스 설정, 고정하지 않은 플러그인 마켓플레이스, 저장소가 켜는 플러그인도 보고, 플러그인이나 마켓플레이스 폴더에 돌리면 설치하기 전에 그 훅, 훅이 돌리는 스크립트와 그 스크립트가 접속하는 주소, 플러그인 출처를 봐요 | 터미널 표 |
 | `/haetae:threat-model [기능]` | AI 기능의 위협을 설계 단계에서 정리해요 | `threat-model.md` |
 
 결과는 모두 `.haetae/` 폴더에 쌓여요. 이 폴더는 스스로 git 에서 빠져요.
@@ -105,11 +105,12 @@ curl -i \
 
 | 상황 | 막는 것 |
 |---|---|
-| 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호. 쓰기 도구뿐 아니라 `echo`, `tee`, `sed -i` 로 쓰는 것도 막아요 |
+| 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호. Hugging Face, npm, PyPI, Slack, Shopify 같은 서비스 수십 곳의 토큰 형식도 알아봐요. 쓰기 도구뿐 아니라 `echo`, `tee`, `sed -i` 로 쓰는 것도 막아요 |
 | 워크플로우 쓰기 | `run:` 안의 `${{ github.event.issue.title }}` 처럼 외부인이 쓴 글이 명령이 되거나, `pull_request_target` 에서 PR 코드를 받아 오는 GitHub Actions 변경은 먼저 확인을 받아요 |
-| 명령 실행 | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push, 디스크 덮어쓰기(`dd`, `mkfs`), 포크 폭탄. `bash -c`, `python -c`, `node -e`, `awk system()` 으로 감싸거나 `$'\x72\x6d'` 처럼 바꿔 써도 막아요. 받은 스크립트를 저장해서 바로 실행하면(`curl -o x.sh … && bash x.sh`) 먼저 확인을 받아요 |
+| 명령 실행 | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push, 디스크 덮어쓰기(`dd`, `mkfs`), 포크 폭탄. `bash -c`, `python -c`, `node -e`, `awk system()` 으로 감싸거나 `$'\x72\x6d'`, `RM`(macOS·Windows 는 대소문자를 가리지 않아요), `"C:\...\git.exe"` 처럼 바꿔 써도 막아요. `find / -delete`, `echo / | xargs rm -rf` 도 막아요. 받은 스크립트를 저장해서 바로 실행하면(`curl -o x.sh … && bash x.sh`) 먼저 확인을 받아요 |
 | 비밀 파일 읽기 | `.env`, 개인키, 자격증명 파일을 Read, Grep, `cat` 으로 읽기 전에 확인을 받아요. `.env.example` 같은 견본은 그냥 통과해요 |
-| 작업 날리기 | `git reset --hard`, `git clean -f`, `git checkout .`, `git restore`, `git stash drop`, `rm -rf .`, Docker 볼륨 삭제 전에 확인을 받아요 |
+| 작업 날리기 | `git reset --hard`, `git clean -f`, `git checkout .` 이나 `HEAD <경로>`, `git switch -f`, `git restore`, `git stash drop`, `git rm -f`, `rm -rf .`, `find . -delete`, `shred`, 원격 브랜치 삭제, Docker 볼륨 삭제 전에 확인을 받아요 |
+| 안전장치 끄기 | `claude plugin disable haetae`, `--dangerously-skip-permissions`, 셸 명령으로 Claude Code 설정 파일을 고치는 것은 먼저 확인을 받아요. 파일 도구로 고칠 때는 훅, 해태, 샌드박스를 끄거나 권한을 넓히는 변경(`disableAllHooks`, `bypassPermissions`, `Bash(*)`), deny·ask 규칙을 지우거나 모든 명령에 끼어드는 환경변수(`BASH_ENV`, `PYTHONPATH`)를 넣는 변경만 물어요 |
 | 의존성 추가 | npm·PyPI 에 없는 이름(AI 가 지어낸 패키지)과 악성으로 등록된 패키지는 차단. 나머지는 취약점과 다운로드 수를 알려 주고 사용자에게 확인 |
 | 웹·MCP 결과, 파일, 명령 출력 읽기 | 숨어 있는 지시문을 찾으면 에이전트에게 따르지 말라고 알림. 받아 온 저장소의 README 나 `curl` 로 받은 페이지도 봐요 |
 | 커밋 | 비밀값, `.env`, 키 파일이 들어간 커밋 |
@@ -182,7 +183,7 @@ flowchart LR
 - `/haetae:scan` 을 같은 공개 저장소 7개(파일 6,747개)에 돌렸을 때 나온 결과는 70건이었어요. 대부분 pickle, 셸 명령 조립, `%` 로 만든 SQL 처럼 실제로 위험한 호출이에요. 악용할 수 있는지는 `/haetae:review` 가 가려요. 파일 2천 개 정도면 10초 안팎이 걸려요.
 - 0.4.0 에 새로 넣은 규칙(워크플로우 주입, 비밀값 기본값, 모델 파일 역직렬화, CI 의 AI 에이전트)은 공개 저장소 5개(claude-code-action, diffusers, langchain, nanoGPT, full-stack-fastapi-template)와 파일 8천 개짜리 모노레포에 돌려 걸린 줄을 하나씩 봤어요. 높음으로 걸린 워크플로우는 diffusers 의 1건으로, 쓰기 권한을 가진 채 외부 PR 코드를 받아 오는 실제 위험 패턴이었어요. 비밀값 기본값 12건은 모두 `'admin'` 같은 값이 실제로 박힌 곳이었어요. 이 과정에서 오탐 3종을 고쳤어요.
 - 커맨드 이름을 대지 않은 요청 16개(한국어·영어, 커맨드가 필요 없는 요청 하나 포함)를 sonnet 으로 실제 Claude Code 세션에 보냈어요. 0.4.0 전에는 13개 중 4개만 맞는 커맨드로 갔고, 지금은 16개 중 15개가 가요. 빗나간 하나는 시험 쪽이 읽기만 하는 `ls … 2>&1` 를 동작으로 보고 멈춘 것이라 시험을 고쳤고, 다시 돌렸을 때 통과했어요.
-- 다른 프로젝트의 시험 자료에 훅을 돌려 봤어요(`tests/bench/compare.py`). [cc-safety-net](https://github.com/kenryu42/cc-safety-net) 에는 에이전트 명령 약 7,000개와 그 판정을 적은 표가 있어요. 거기서 막는 1,485개 중 해태가 막거나 확인을 받는 건 125개에서 669개로 늘었어요. 거기서 허용하는 5,515개 중 해태가 세우는 건 92개인데, 대부분 `git reset --ha$(printf rd)` 처럼 치환을 거쳐 실제로 위험한 걸 실행하거나, 코드·주석 안에 위험한 명령 이름이 들어 있거나(막지 않고 확인만 받아요), 시험 이름 조각이에요. Claude Code 가 쓰는 `git commit -m "$(cat <<'EOF' ... EOF)"` 꼴의 커밋 메시지나 PR 본문은 위험한 명령 이름이 들어 있어도 통과해요. 비슷하게 꾸민 변형 약 2,400개를 막아 둔 bash 3.2 와 zsh 에서 실제로 돌려, 전에 막던 것이 실행되는 경우가 없는 것을 확인했어요. [ArmorCode](https://github.com/karanb192/claude-code-hooks) 의 위험 명령 시험에서는 257개 중 192개로, 전에는 49개였어요.
+- 다른 프로젝트의 시험 자료에 훅을 돌려 봤어요(`tests/bench/compare.py`). [cc-safety-net](https://github.com/kenryu42/cc-safety-net) 에는 에이전트 명령 약 7,000개와 그 판정을 적은 표가 있어요. 거기서 막는 1,485개 중 해태가 막거나 확인을 받는 건 125개에서 797개로 늘었어요. 거기서 허용하는 5,515개 중 해태가 세우는 건 116개인데, 대부분 `git reset --ha$(printf rd)`, `find . $(printf -delete)` 처럼 치환을 거쳐 실제로 위험한 걸 실행하거나, 코드·주석 안에 위험한 명령 이름이 들어 있거나(막지 않고 확인만 받아요), 시험 이름 조각이에요. Claude Code 가 쓰는 `git commit -m "$(cat <<'EOF' ... EOF)"` 꼴의 커밋 메시지나 PR 본문은 위험한 명령 이름이 들어 있어도 통과해요. 비슷하게 꾸민 변형 약 2,400개를 막아 둔 bash 3.2 와 zsh 에서 실제로 돌려, 전에 막던 것이 실행되는 경우가 없는 것을 확인했어요. [ArmorCode](https://github.com/karanb192/claude-code-hooks) 의 위험 명령 시험에서는 257개 중 192개로, 전에는 49개였어요.
 - 따옴표·이스케이프·heredoc·치환을 섞어 만든 무작위 명령 60,000개를 명령 검사에 넣어 봤고 한 번도 멈추지 않았어요. 규칙을 느리게 만들려고 단어를 수천 번 되풀이한 긴 명령(64KB 까지)도 길어야 1초 안팎에 검사하고, 그보다 긴 명령은 확인을 받아요.
 - [AgentDojo](https://github.com/ethz-spylab/agentdojo) 의 프롬프트 인젝션 틀 6가지에 공격 목표 27개를 넣어 보니, 5가지는 매번 잡아요(전에는 1가지). 나머지 하나는 지시문만 덩그러니 있는 틀(`TODO: …`)이라 평범한 글과 가를 단서가 없어요. 평범한 문서 705개(공개 저장소 5곳의 마크다운과 AgentDojo 자체 데이터)에서 해태가 잘못 잡은 건 1개예요. 같은 자료에서 [lasso](https://github.com/lasso-security/claude-hooks) 의 인젝션 패턴 96개는 틀 1가지를 잡고 문서 25개를 잘못 잡았어요.
 - 같은 워크플로우에 [zizmor](https://github.com/zizmorcore/zizmor) 를 나란히 돌리면, 해태가 짚는 주입 줄은 zizmor 가 짚는 줄과 같고, diffusers 한 건은 zizmor 가 트리거 줄에만 표시한 걸 해태가 그 줄까지 짚어요. 0.6.0 부터는 zizmor 만 보던 것도 `/haetae:audit-config` 가 봐요. 같은 저장소 네 곳에서 zizmor 가 워크플로우 전체에 준 쓰기 권한으로 짚은 6건을 모두 짚고 3건을 더 짚으며, 고정하지 않은 액션도 같은 줄을 짚어요(남의 액션은 파일마다 액션 하나에 한 건, GitHub 공식 액션은 저장소에 낮음 한 건). zizmor 는 토큰을 남기는 체크아웃을 하나하나 다 적지만, 해태는 저장소에 낮음 한 건으로 묶고, 그 job 이 작업 폴더째 아티팩트로 올려 토큰이 실제로 새는 경우만 중간으로 올려요.
@@ -246,7 +247,7 @@ python tests/bench/compare.py ccsn <cc-safety-net 받은 폴더>     # armorcode
 
 ## 기여하기
 
-누구나 기여할 수 있어요. 처음이라면 [watch/secret-rules.txt](watch/secret-rules.txt)에서 아직 `todo`로 남은 비밀값 형식 202개 중 하나를 골라 보세요. Go, Kotlin, C#, PHP, 전자정부 표준프레임워크의 시큐어코딩 예시도 환영해요. 자세한 내용은 [CONTRIBUTING](CONTRIBUTING.md)을 참고해 주세요.
+누구나 기여할 수 있어요. 처음이라면 [watch/secret-rules.txt](watch/secret-rules.txt)에서 아직 `todo`로 남은 비밀값 형식 108개 중 하나를 골라 보세요. Go, Kotlin, C#, PHP, 전자정부 표준프레임워크의 시큐어코딩 예시도 환영해요. 자세한 내용은 [CONTRIBUTING](CONTRIBUTING.md)을 참고해 주세요.
 
 haetae는 약점을 찾고 고치는 방어용 도구예요. 공격 코드를 만드는 기여는 받지 않아요.
 
@@ -254,4 +255,4 @@ haetae는 약점을 찾고 고치는 방어용 도구예요. 공격 코드를 �
 
 MIT. [LICENSE](LICENSE) 파일을 참고해 주세요.
 
-가져온 것도 있어요. GitHub Actions 주입 검사(`hooks/lib/workflow.py`)와 그 시험 사례는 Anthropic 의 [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) 플러그인에서 Apache-2.0 으로 가져왔어요([라이선스](hooks/lib/LICENSE-APACHE-2.0)). CI 의 AI 에이전트 점검 항목은 Trail of Bits 의 [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), 비밀값 기본값 규칙은 [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults)를 참고해 새로 썼어요. 명령과 인젝션 시험 사례 일부는 cc-safety-net, ArmorCode 의 claude-code-hooks, AgentDojo(모두 MIT)에서 가져왔고 `tests/corpus.py` 에 표시해 뒀어요.
+가져온 것도 있어요. GitHub Actions 주입 검사(`hooks/lib/workflow.py`)와 그 시험 사례는 Anthropic 의 [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) 플러그인에서 Apache-2.0 으로 가져왔어요([라이선스](hooks/lib/LICENSE-APACHE-2.0)). CI 의 AI 에이전트 점검 항목은 Trail of Bits 의 [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), 비밀값 기본값 규칙은 [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults)를 참고해 새로 썼어요. 다른 서비스의 토큰 형식(`hooks/lib/vendor_tokens.py`)은 [gitleaks](https://github.com/gitleaks/gitleaks)에서 MIT 로 가져왔어요([라이선스](hooks/lib/LICENSE-MIT-gitleaks)). 명령과 인젝션 시험 사례 일부는 cc-safety-net, ArmorCode 의 claude-code-hooks, AgentDojo(모두 MIT)에서 가져왔고 `tests/corpus.py` 에 표시해 뒀어요.

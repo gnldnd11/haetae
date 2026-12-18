@@ -22,7 +22,7 @@ For LLM, RAG, MCP or agent features also use the `ai-app-security` skill.
 | 7 | **Keep secrets out of code, logs, comments, errors and responses.** Read them from the environment or a secret store. Mask tokens and personal data in logs | Leaks | K2-06, K2-13, K4-01 |
 | 8 | **Use vetted crypto only.** Passwords: bcrypt, scrypt or Argon2. Random: CSPRNG. Encryption: AES-GCM, keys ≥ 128 bit (≥ 256 preferred). TLS verification stays on | Weak crypto | K2-04, K2-07, K2-08, K2-14, K2-11 |
 | 9 | **Fail closed and say little.** Generic error to the client, detail to the log. No empty catch. Deny when the auth check throws | Info leak, bypass | K4-01..03, A10 |
-| 10 | **Limit everything that costs**: login attempts, request rate, upload size, page size, LLM tokens, outbound calls | Brute force, DoS, cost spike | K2-16, API4, LLM10 |
+| 10 | **Limit everything that costs**: login attempts and tries per one-time code (expire the code after a few), request rate, upload size, page size, LLM tokens, outbound calls | Brute force, DoS, cost spike | K2-16, API4, LLM10 |
 
 ## Before you finish a change, ask
 
@@ -32,11 +32,12 @@ For LLM, RAG, MCP or agent features also use the `ai-app-security` skill.
 - Does the response DTO contain anything the caller should not see (password hash, internal IDs of others, allowed IPs, keys)?
 - Did you add a dependency? Is it maintained, pinned, and free of known CVEs?
 - What gets logged? Would that log be safe to show an auditor?
+- Does a dev server, debugger, admin console or local MCP server listen beyond `127.0.0.1`? `--host`, `0.0.0.0` and remote transports without auth let anyone on the network reach code that was never meant to be public.
 
 ## File upload checklist
 
 - Allow-list extensions on the server, and check the content signature (magic bytes), not only the `Content-Type` header.
-- Cap the size before reading the body.
+- Cap the size before reading the body, and cap what it decodes to as well: an image's pixel count, an archive's unpacked size and entry count. A small file can unpack into gigabytes.
 - Store under a random name outside the web root. Keep the original name in the database only.
 - On download, look the file up by ID with an ownership check. Never take a path from the request.
 - Set `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.

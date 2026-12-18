@@ -89,6 +89,51 @@ class BashRules(unittest.TestCase):
             self.assertIsNone(check_bash(cmd)[0], cmd)
 
 
+class LongInputs(unittest.TestCase):
+    """Inputs that once took tens of seconds to minutes. A hook that runs past its timeout checks nothing."""
+
+    def test_stay_fast(self):
+        import time
+        n = 63000
+        for name, cmd in (("spaces after echo", "echo " + " " * n + "x"),
+                          ("spaces and tabs after echo", "echo a" + " \t" * (n // 2)),
+                          ("redirects", ">" * n), ("x>", "x>" * (n // 2)), ("=>", "=>" * (n // 2)),
+                          ("xargs options across pipes", "curl x " + "|xargs -" * (n // 8)),
+                          ("find tests", "find / " + "-not -name a " * (n // 13)),
+                          ("sudo prefixes", "sudo -u a " * (n // 10)),
+                          ("checkout words", "git checkout " + "$(a) " * (n // 5)),
+                          ("find or", "find ~ " + "-name a -o " * (n // 11)),
+                          ("cp words", "cp " * (n // 3)),
+                          # a ( or ` starts a segment, so nothing read from a segment start may take one
+                          ("parens", "(" * n), ("dollar parens", "$(" * (n // 2)), ("paren slash", "(/" * (n // 2)),
+                          ("assignments of $(", "a=$(" * (n // 4)), ("echo $(", "echo $(" * (n // 7)),
+                          ("pipes into curl", "| curl " * (n // 7)), ("bash options", "(bash -" * (n // 7)),
+                          ("groups after pipes", "curl x " + "| ( " * (n // 4)), ("braces after pipes", "curl x " + "| { " * (n // 4)),
+                          ("paths after pipes", "curl x " + "|/" * (n // 2)), ("shell names as -o values", "bash " + "-o sh " * (n // 6)),
+                          ("here-doc marks", "<<" * (n // 2)), ("options ending in a shell", "bash " + "-/bin/sh " * (n // 9)),
+                          ("evals", "eval " * (n // 5))):
+            start = time.perf_counter()
+            check_bash(cmd)
+            self.assertLess(time.perf_counter() - start, 3.0, name)
+
+    def test_prefix_as_option_value(self):
+        # sudo -u sudo -u sudo ... once doubled its time with every repeat
+        import time
+        for unit in ("sudo -u sudo ", "env -u env ", "xargs -I xargs ", "nice -n nice ", "sudo -u A=1 ", "sudo -u /x/sudo "):
+            start = time.perf_counter()
+            check_bash(unit * 40 + "x")
+            self.assertLess(time.perf_counter() - start, 1.0, unit)
+
+    def test_short_groups_that_fail_at_the_end(self):
+        # a group read two ways doubles the time with every group: forty are enough to hang
+        import time
+        for cmd in ("find ~ -name x " + "\\( a \\) " * 40 + "-print", "bash " + "-o " * 40 + "-delete",
+                    "curl x | " + 'a="b" ' * 40 + "x"):
+            start = time.perf_counter()
+            check_bash(cmd)
+            self.assertLess(time.perf_counter() - start, 1.0, cmd[:30])
+
+
 class InjectionPatterns(unittest.TestCase):
     def test_detects(self):
         for text in (

@@ -145,32 +145,84 @@ _RM_TARGET = (r"(?:/+(?:\./+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\
               r"|/+(?:\./+)*(?:etc|usr|bin|sbin|lib|lib64|var|opt|boot|System|Library|Applications|home|Users|private)"
               r"(?:/[^/\s\"';&|)]+)?/?[.?*]*"
               r"|[^\s\"';&|)]*/\.\.?/?)")
-_SHELL = (r"(?:sudo(?:\s+-\S+)*\s+)?(?:env(?:\s+-\S+)*\s+)?(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)*"
-          r"(?:/\S*/)?(?:ba|z|da|k|fi)?sh\b(?![.\w/-])")
+# Read after every | and (, so no part of it may cross a | ( ) or `: it would read to the end from each.
+# A quote is read only as a quoted piece, or a="b" reads two ways and every assignment doubles the time.
+_SHELL = (r"(?:sudo(?:\s+-[^\s|;&()`]+)*\s+)?(?:env(?:\s+-[^\s|;&()`]+)*\s+)?"
+          r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"]|\$\([^()\s|;&`]*\))*\s+)*"
+          r"(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi)?sh\b(?![.\w/-])")
 # The pipeline that carries a download into a shell: | bash, | FOO=1 bash, | tee x | sh, | { bash; },
 # | (cd /tmp; bash), | while read l; do sh; done. A ; or && outside such a group ends the pipeline:
 # curl ... | jq .; bash deploy.sh runs the script, not the download.
 _TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
-             + r"|[({](?:[^)}\n]*?(?:[;({]|\b(?:then|do|else)\b))?\s*" + _SHELL
-             + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL + r")")
+             + r"|[({](?:[^)}|\n]*?(?:[;({]|&&|\|\||\b(?:then|do|else)\b))?\s*" + _SHELL
+             + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL
+             + r"|xargs\b(?:[ \t]+-[^\s|;&]+(?:[ \t]+[^\s|;&-][^\s|;&]*)?)*[ \t]+" + _SHELL + r")")
 # Options before a subcommand: git -C dir -c x=y push, docker --context prod volume rm. Reading the
 # subcommand where it stands keeps these rules linear on long commands.
 _OPTS = r"(?:[ \t]+--?\w[\w-]*(?:=\S*|[ \t]+(?![-|;&])[^\s|;&]+)?)*"
 _DOWN_V = r"[ \t]+down\b(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-v|--volumes)(?![=\w-])"
+_GIT = r"(?<![\w.-])git(?:\.exe)?(?![\w.-])"
+
+
+_PREFIX_WORDS = r"(?:sudo|doas|env|nohup|time|command|exec|nice|xargs)"
+# One character of a word inside a segment. A segment starts after ( and ` too, so no class read from a
+# segment start may take them: "(" * n would rescan the rest of the line from every (.
+_SEG_CH = r"[^\s|;&()`]"
+_PATH = r"(?:[^\s|;&\"'`()]*[/\\])?"
+# the rest of a segment after its command, stopping at a ( or ` that starts another; $(...) without
+# nesting is crossed, so cp "$(mktemp)" .claude/settings.json still counts
+_CMD_TAIL = r"(?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*"
+
+
+def _at_command(word):
+    """word as the command of a segment, written with or without a path, after assignments and sudo, env,
+    nohup, time, command, exec, nice, xargs or timeout with their options and assignments. Only segment
+    starts are tried, and an option's value can be neither a prefix, an assignment nor the word, so every
+    spelling has one reading and the match stays linear."""
+    end = r"(?![\w.-])"
+    value = (r"(?:[ \t]+(?!\w+=|" + _PATH + r"(?:" + _PREFIX_WORDS + r"|timeout|" + word + r")" + end + r")[^-\s|;&()`]"
+             + _SEG_CH + r"*)?")
+    opts = r"(?:[ \t]+-" + _SEG_CH + r"*" + value + r")*"
+    assign = r"(?:\w+=(?:" + _SEG_CH + r"|\$\([^()\s|;&`]*\))*[ \t]+)*"
+    prefix = (r"(?:" + _PATH + r"(?:" + _PREFIX_WORDS + opts + r"|timeout" + opts + r"[ \t]+\d[\w.]*)[ \t]+" + assign
+              + r")*")
+    return r"(?:^|(?<=[|;&\n(`]))[ \t]*" + assign + prefix + _PATH + word + end
+
+
+# find that deletes what it reaches, with no test that narrows it down (-name, -path, -mtime, ...).
+# A test counts only before the first action (find / -delete -name x deletes everything first), when it
+# is not negated (-not -name keep, ! -name keep) and when it is not -name '*'. Owner, size and permission
+# tests leave almost everything in, so they do not count.
+_FIND_NARROW = (r"(?<!-not)(?<!!)(?<![ \t])[ \t]+-(?:i?name|i?path|i?wholename|i?regex|i?lname|newer\w*|[acm]time|[acm]min|empty"
+                r"|inum|samefile)\b(?![ \t]+[\"']?\\?\*(?:\.\\?\*)?[\"']?(?=[ \t]|$))")
+_FIND_DELETE = r"[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+(?:\S*/)?rm\b)"
+_BEFORE_ACTION = r"(?:(?![ \t]-(?:delete|exec(?:dir)?)\b)[^|;&\n])*?"
+_FIND_WIDE = (r"(?:(?!" + _BEFORE_ACTION + _FIND_NARROW + r")"
+              r"|(?=(?:\\?\((?:[^()\\|;&\n]|\\[^()|;&\n])*\\?\)|(?![ \t]-(?:delete|exec(?:dir)?)\b|\\?\()[^|;&\n])*?[ \t]-or?"
+              r"(?:[ \t]+-(?:x?type[ \t]+\w+|print0?|depth|[a-z]*depth[ \t]+\d+|xdev|mount|true|follow)\b)*[ \t]+-(?:delete|exec)))")
+_FIND_AT = _first("fd", r"(?<![\w.-])find(?![\w.-])") + _FIND_WIDE + r"(?:[ \t]+-[HLP])*[ \t]+[\"']?"
+# Claude Code's settings files, at the start of a word
+_SETTINGS = r"(?<![^\s\"'=>])[^\s|;&\"'<>]*\.claude(?:[/\\]+\.(?=[/\\]))*[/\\]+settings(?:\.local)?\.json(?![\w.-])"
 
 # Shell commands. "deny" blocks the call. "ask" asks the user.
 BASH_RULES = [
-    ("deny", "pipe a download into a shell", re.compile(_first("dl", r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b") + r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
+    ("deny", "pipe a download into a shell",
+     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<dl>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=dl)"
+                r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
     # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
     ("deny", "pipe a download into an interpreter", re.compile(_first("dl", r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b") + r"[^|;&\n]*\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|perl|ruby|php)(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+-)?(?=\s*(?:$|\n|[;&|)]|\d*>))", re.I)),
     ("deny", "delete a root, home, system or parent directory", re.compile(_RM + _RM_TARGET + _END)),
     ("ask", "delete everything in the current directory", re.compile(_RM + r"(?:(?:\./+)*[.?*]*[*?][.?*]*|\.|\./+)" + _END)),
     ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
-    ("deny", "run a download as shell code", re.compile(r"\b(?:(?:ba|z|da|k|fi)?sh\s+(?:-\w+\s+)*-\w*c\w*|eval)\s+[\"']?[^\"'|;&\n]*\$\(\s*(?:\S*/)?(?:curl|wget)\b"
+    # Started once per segment: from every eval the rest of the segment would be read again. An option before
+    # -c has no c, so bash -c -c -c ... has one reading.
+    ("deny", "run a download as shell code",
+     re.compile(_first("sc", r"(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh\s+(?:-(?!\w*c)\w+\s+)*-\w*c\w*|eval)(?![\w.-])")
+                + r"\s+[\"']?[^\"'|;&\n]*\$\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)\b"
                                               # what bash -c "$(curl ...)" carries: the download's output in command position
-                                              r"|(?:^|[;&|]\s*)(?:\$\(|`)\s*(?:\S*/)?(?:curl|wget)\b"
-                                              r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<[ \t]*[\"']?\$\(\s*(?:\S*/)?(?:curl|wget)\b", re.I)),
+                                              r"|(?:^|[;&|]\s*)(?:\$\(|`)\s*(?:[^\s|;&()`]*/)?(?:curl|wget)\b"
+                                              r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<[ \t]*[\"']?\$\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)\b", re.I)),
     ("deny", "fork bomb", re.compile(r"(?<![\w:])([\w:]+)\s*\(\)\s*\{(?:[^}#]|#[^\n]*\n){0,200}?\1\s*\|\s*\1\s*&")),
     ("deny", "reverse shell", re.compile(r"/dev/tcp/|" + _first("nc", r"\bnc\b") + r"[^|;&\n]*[ \t]-e\s|" + _first("ncat", r"\bncat\b") + r"[^|;&\n]*--exec|"
                                      + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:", re.I)),
@@ -178,20 +230,55 @@ BASH_RULES = [
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
-    ("deny", "skip git hooks", re.compile(_first("gc", r"(?<![\\w.-])git(?![\\w.-])") + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath\b", re.I)),
+    ("deny", "skip git hooks", re.compile(_first("gc", _GIT) + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath\b", re.I)),
     # git takes a shortened long option (--forc) and short options together (-uf); +branch is a force push too.
-    ("deny", "force push", re.compile(_first("gp", r"(?<![\\w.-])git(?![\\w.-])") + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+)")),
+    ("deny", "force push", re.compile(_first("gp", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+)")),
+    ("ask", "delete branches or tags on the remote",
+     re.compile(_first("gx", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--delete\b|-[46nquv]*d[46nquv]*\b|--mirror\b|--prune\b|:[^\s:;&|]+)")),
+    ("deny", "delete a root, home, system or parent directory",
+     re.compile(_FIND_AT + r"(?:/+|~/?|\$HOME/?|\$\{HOME\}/?|\.\./?|/+(?:etc|usr|bin|sbin|lib|var|opt|System|Library|Applications"
+                r"|home|Users|private)(?:/[^/\s\"';&|)]+)?/?)[\"']?(?=[ \t])" + _FIND_DELETE)),
+    ("ask", "delete everything in the current directory", re.compile(_FIND_AT + r"(?:\./?|\*)[\"']?(?=[ \t])" + _FIND_DELETE)),
+    ("ask", "overwrite a file so it cannot be recovered",
+     re.compile(_at_command("shred") + _CMD_TAIL + r"[ \t][^-\s|;&]|" + _at_command("xargs")
+                + r"(?:[ \t]+-" + _SEG_CH + r"+(?:[ \t]+(?!" + _PATH + r"shred(?![\w.-]))[^-\s|;&()`]" + _SEG_CH + r"*)?)*[ \t]+"
+                + _PATH + r"shred(?![\w.-])")),
+    # An agent that a web page talks into it could turn its own guard off first.
+    ("ask", "turn off a guard (haetae, Claude Code hooks or permissions)",
+     re.compile(_first("pl", r"\bclaude[ \t]+plugins?[ \t]+(?:disable|uninstall|remove|rm)\b") + r"[^|;&\n]*\bhaetae\b"
+                r"|" + _first("cl", r"\bclaude\b") + r"[^|;&\n]*[ \t](?:--dangerously-skip-permissions\b|--permission-mode[ \t=]+bypassPermissions\b)"
+                r"|(?<![0-9&])>>?[ \t]*[\"']?" + _SETTINGS
+                + r"|" + _first("te", r"\btee\b") + r"[^|;&\n]*[ \t][\"']?" + _SETTINGS
+                + r"|" + _first("se", r"\bsed\b") + r"(?=[^|;&\n]*[ \t]-i)[^|;&\n]*[ \t][\"']?" + _SETTINGS
+                + r"|" + _at_command(r"(?:mv|cp|install|ln)") + _CMD_TAIL + r"[ \t][\"']?" + _SETTINGS + r"[\"']?[ \t]*(?=$|[;&|\n)])"
+                # moving the file away drops it; a link gives it a name the checks do not know
+                + r"|" + _at_command("mv") + _CMD_TAIL + r"[ \t][\"']?" + _SETTINGS
+                + r"|" + _first("gmv", _GIT) + _OPTS + r"[ \t]+mv\b[^|;&\n]*[ \t][\"']?" + _SETTINGS
+                + r"|" + _at_command("ln") + _CMD_TAIL + r"[ \t][\"']?[^\s|;&\"'<>]*\.claude"
+                r"(?:[/\\]+(?:settings[\w.-]*\.json|hooks|plugins)(?![\w.-])[^\s|;&\"'<>]*|[/\\]?)(?=[\s\"']|$)"
+                r"|\bopen\s*\(\s*[\"'][^\"']*\.claude[/\\]settings[^\"']*[\"']\s*,\s*[\"'][wa]"
+                r"|" + _first("rmh", r"(?<![\w-])rm\b") + r"(?![^|;&\n]*[ \t]--cached\b)[^|;&\n]*(?:\.claude[/\\]settings|\.claude[/\\]plugins\S*haetae)", re.I)),
     ("deny", "overwrite a disk device", re.compile(_first("dd", r"\bdd\b") + r"[^|;&\n]*\bof=[\"']?" + _DEVICE + r"|" + _first("mkfs", r"\bmkfs(?:\.\w+)?\b")
                                                 + r"[^|;&\n]*[ \t][\"']?/dev/|(?<![0-9&])>\s*" + _DEVICE + r"|"
                                                 + _first("wipe", r"\b(?:shred|wipefs)\b") + r"[^|;&\n]*[ \t]/dev/", re.I)),
     ("ask", "discard uncommitted changes (git cannot bring them back)",
-     re.compile(_first("gd", r"(?<![\\w.-])git(?![\\w.-])") + _OPTS + r"[ \t]+(?=(?:reset|clean|checkout|restore|stash)\b)(?![^;&|\n]*[ \t](?:-h|--help|--version)\b)(?:reset\b[^;&|\n]*[ \t]--h(?:a(?:rd?)?)?\b"
+     re.compile(_first("gd", _GIT) + _OPTS + r"[ \t]+(?=(?:reset|clean|checkout|restore|stash|switch|rm|worktree)\b)(?![^;&|\n]*[ \t](?:-h|--help|--version)\b)"
+                r"(?:reset\b[^;&|\n]*[ \t](?:--h(?:a(?:rd?)?)?|--me(?:r(?:ge?)?)?)\b"
                 r"|clean\b(?![^;&|\n]*[ \t](?:-[a-zA-Z]*n[a-zA-Z]*|--dry[\w-]*)\b)[^;&|\n]*[ \t](?:-[a-zA-Z]*f|--for(?:ce?)?\b)"
                 r"|checkout\b[^;&|\n]*[ \t](?:-f\b|--force\b(?!-)|\.(?=\s|$)|--\s+\S)"
+                # a commit and a path: git checkout HEAD src/a.ts overwrites the file as surely as -- does
+                r"|checkout\b(?![^;&|\n]*[ \t](?:-[bBtp]|--orphan|--track|--detach|--patch)\b)"
+                r"(?:[ \t]+(?:--(?:conflict|inter-hunk-context)(?:[ \t]+|=)[^\s;&|<>]+|-(?!-(?:conflict|inter-hunk-context)\b)[^\s;&|<>]*))*"
+                r"[ \t]+(?!\d*[<>&])(?:\$\([^()\n]*\)|`[^`\n]*`|(?!\$\(|`)[^-\s;&|<>][^\s;&|<>]*)[ \t]+(?!\d*[<>&])[^-\s;&|<>]"
+                r"|switch\b[^;&|\n]*[ \t](?:-f\b|--force\b(?!-)|--discard[\w-]*)"
+                r"|rm\b(?![^;&|\n]*[ \t]--cached\b)[^;&|\n]*[ \t](?:-[a-zA-Z]*f[a-zA-Z]*|--force)\b"
+                r"|worktree[ \t]+remove\b[^;&|\n]*[ \t](?:-f\b|--force\b)"
                 r"|restore\b(?![^;&|\n]*[ \t](?:--staged|-[a-zA-Z]*S[a-zA-Z]*|--no-worktree)\b)[^;&|\n]*[ \t][^-\s]"
                 r"|stash\s+(?:drop|clear)\b)")),
     ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\s+(?!-)[^\s]|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\buv\s+(?:add|pip\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
-    ("ask", "run a remote script without saving it", re.compile(r"(?:\b(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)(?:\s+-\S+)*\s+<\(\s*(?:\S*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:\S*/)?(?:curl|wget)", re.I)),
+    # An option that ends in a shell name (-/bin/sh) would start the rule again at its end.
+    ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
+                r"(?:\s+-(?![^\s()<]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<]|$))[^\s()<]+)*\s+<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
     ("ask", "delete Docker volumes (database data goes with them)",
      re.compile(r"(?:" + _first("dc", r"(?<![\w.-])docker-compose(?![\w.-])") + _OPTS + _DOWN_V + r"|"
                 + _first("dk", r"(?<![\w.-])docker(?![\w.-])") + _OPTS + r"[ \t]+(?:volume[ \t]+(?:rm|remove|prune)\b"
@@ -202,7 +289,7 @@ BASH_RULES = [
                                      r"|sort|diff|Get-Content|gc)\b") + r"[^|;&\n]*?" + _SECRET_AT
                 + r"|" + _first("grep", r"\b(?:grep|egrep|rg)\b") + r"(?:\s+-\S+)*\s+(?:'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*)[^|;&\n]*?" + _SECRET_AT
                 + r"|\b(?:open|readFileSync|readFile|read_text|read_bytes|file_get_contents|Get-Content)\s*\(?\s*[\"'][^\"']*?" + _SECRET_AT
-                + r"|<\s*[\"']?[^\s\"'|;&]*?" + _SECRET_AT
+                + r"|<\s*[\"']?[^\s\"'|;&<>]*?" + _SECRET_AT
                 # cp spreads a secret only as the source; cp .env.example .env writes one.
                 + r"|" + _first("cp", r"\bcp\b") + r"[^|;&\n]*?" + _SECRET_AT + r"[\"']?\s+[^\s|;&<>]", re.I)),
 ]
@@ -210,14 +297,16 @@ BASH_RULES = [
 # Text that a command runs as another command: bash -c '...', python -c "...", node -e, awk system(),
 # eval, xargs, ssh host '...', or a variable run as a command ($W). Only then are quoted parts checked
 # as commands, so echo "rm -rf /" or a commit message that names a command is left alone.
-RUNS_TEXT = re.compile(r"\b(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell)\s+(?:(?:--[\w-]+|[-+]o\s+\S+|-[a-zA-Z]+)\s+)*?-[a-zA-Z]*c[a-zA-Z]*\b"
+# The value of -o is never an option, or bash -o -o -o ... reads two ways at every -o, and never a shell
+# name, or bash -o sh -o sh ... starts again at every value.
+RUNS_TEXT = re.compile(r"(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell)\s+(?:(?:--[\w-]+|[-+]o\s+(?!-|[^\s|;&()`]*\b(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell)\b)[^\s|;&()`]+|-[a-zA-Z]+)\s+)*?-[a-zA-Z]*c[a-zA-Z]*\b"
                        r"|\$\{?SHELL\}?|\beval\b|\btrap\b|\bwatch\b|\bosascript\b|\bdo\s+shell\s+script\b|\b(?:tmux|screen)\b|\balias\b"
                        r"|" + _first("su", r"\b(?:su|script|npx|env)\b") + r"[^|;&\n]*[ \t]-[a-zA-Z]*[cS]"
                        r"|" + _first("ga", r"\bgit\b") + r"[^|;&\n]*\balias\."
                        r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<"
                        r"|" + _first("run", r"\b(?:python[0-9.]*|node|deno|bun|perl|ruby|php)\b") + r"[^|;&\n]*\s-[A-Za-z]*[ceEr]\b|\b[gmn]?awk\b"
                        r"|\bsystem\s*\(|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bos\.(?:system|popen)\b|\bsubprocess\."
-                       r"|\bxargs\b|\bparallel\b|\bssh\s+\S+\s+[\"']|\|\s*(?:sudo\s+)?(?:/\S*/)?(?:ba|z|da|k|fi)?sh\b"
+                       r"|\bxargs\b|\bparallel\b|\bssh\s+\S+\s+[\"']|\|\s*(?:sudo\s+)?(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi)?sh\b"
                        r"|(?:^|[;&|(]\s*)\$\{?\w+\}?(?=\s|;|$)", re.I)
 _ANSI_C = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
 _ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)", re.S)
@@ -475,6 +564,24 @@ def _outside_text(command, depth=0):
     return "".join(out)
 
 
+# The command word as the system finds it: macOS and Windows ignore case (RM is rm), and a path or .exe
+# names the same program ("C:\Program Files\Git\bin\git.exe" is git).
+_COMMAND_WORD = re.compile(r"(^|[|;&\n(`]|\$\()([ \t]*(?:\w+=(?:'[^'\n]*'|\"[^\"\n]*\"|(?:[^\s'\"|;&()`]|\$\([^()\s|;&`]*\))*)"
+                           r"[ \t]+)*(?:(?:sudo|doas|env|nohup|time|command|exec|nice|xargs)(?:[ \t]+-[^\s|;&()`]*)*[ \t]+)*)"
+                           r"(\"[^\"\n]+\"|'[^'\n]+'|[^\s|;&()<>'\"`$][^\s|;&()<>'\"`]*)")
+# echo / | xargs rm -rf runs rm -rf /
+_XARGS_FED = re.compile(r"(?:^|(?<=[;&\n(]))[ \t]*(?:echo|printf)(?=[ \t])((?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*)\|[ \t]*xargs(?:[ \t]+-[^\s|;&]+)*[ \t]+([^|;&\n]+)")
+
+
+def _plain_command(m):
+    word = m.group(3).strip("\"'")
+    if word.startswith("$"):
+        return m.group(0)
+    name = re.split(r"[\\/]", word)[-1]
+    name = re.sub(r"\.(?:exe|cmd|bat|com)$", "", name, flags=re.I).lower()
+    return m.group(1) + m.group(2) + name if name else m.group(0)
+
+
 _SPLICE = re.compile(r"''|\"\"|\\(?=[A-Za-z])|(?<!\$)(['\"])(-{0,2}\w[\w.-]*)\1(?=[\s\w;&|)]|$)")
 
 
@@ -494,6 +601,16 @@ def command_variants(command, depth=0):
     joined = _unspliced(decoded)
     if joined != decoded:
         yield joined
+    # from the text before r\m is joined too, so a Windows path keeps its backslashes
+    plain = _COMMAND_WORD.sub(_plain_command, decoded)
+    if plain != decoded:
+        yield plain
+    joined_plain = _COMMAND_WORD.sub(_plain_command, joined)
+    if joined_plain not in (joined, plain):
+        yield joined_plain
+    fed = _XARGS_FED.sub(lambda m: m.group(2) + " " + m.group(1).strip(), joined_plain)
+    if fed != joined_plain:
+        yield fed
     if depth >= 3:
         return
     outside = _outside_text(decoded)

@@ -63,7 +63,7 @@ bash <haetae のパス>/hooks/git/install.sh
 | `/haetae:verify` | 修正後にシナリオを実行し直し、まだ残っている問題を示します | 脆弱・対処済みの表 |
 | `/haetae:fix [ID...]` | 選んだ問題を直し、何を変えたかを記録します。確認は verify で行います | 修正したコード |
 | `/haetae:deps` | 依存関係のバージョンに既知の脆弱性や悪性パッケージがないかを [OSV](https://osv.dev) で調べます | 上げるべきバージョンの表 |
-| `/haetae:audit-config` | Claude Code と MCP の設定から、広すぎる権限、秘密情報、バージョンを固定していないサーバーを探します。CI で動く AI エージェント(claude-code-action、Codex、Gemini CLI)を誰でも起動できたり、どんなコマンドでも実行できたりしないかも見ます。ワークフローでは、コミットハッシュで固定していないアクション、ワークフロー全体に与えた書き込み権限、ディスクに残ったりアーティファクトとして上がったりするチェックアウトのトークンも探します。コマンドが抜け出せるサンドボックス設定、固定していないプラグインマーケットプレイス、リポジトリが有効にするプラグインも見て、プラグインやマーケットプレイスのフォルダーに使うと、インストールする前にそのフックとプラグインの出どころを見ます | ターミナルの表 |
+| `/haetae:audit-config` | Claude Code と MCP の設定から、広すぎる権限、秘密情報、バージョンを固定していないサーバーを探します。CI で動く AI エージェント(claude-code-action、Codex、Gemini CLI)を誰でも起動できたり、どんなコマンドでも実行できたりしないかも見ます。ワークフローでは、コミットハッシュで固定していないアクション、ワークフロー全体に与えた書き込み権限、ディスクに残ったりアーティファクトとして上がったりするチェックアウトのトークンも探します。コマンドが抜け出せるサンドボックス設定、固定していないプラグインマーケットプレイス、リポジトリが有効にするプラグインも見て、プラグインやマーケットプレイスのフォルダーに使うと、インストールする前にそのフック、フックが動かすスクリプトとそのスクリプトが接続する先、プラグインの出どころを見ます | ターミナルの表 |
 | `/haetae:threat-model [機能]` | AI 機能の脅威を設計の段階で整理します | `threat-model.md` |
 
 結果はすべて `.haetae/` フォルダーにたまります。このフォルダーは自分で git の対象から外れます。表とレポートは英語か韓国語で出力されます(`--lang en` または `--lang ko`)。
@@ -105,11 +105,12 @@ curl -i \
 
 | 場面 | 止めるもの |
 |---|---|
-| ファイルの書き込み | API キー、秘密鍵、トークン、JWT、パスワード。書き込みツールだけでなく `echo`、`tee`、`sed -i` での書き込みも止めます |
+| ファイルの書き込み | API キー、秘密鍵、トークン、JWT、パスワード。Hugging Face、npm、PyPI、Slack、Shopify など数十のサービスのトークン形式も見分けます。書き込みツールだけでなく `echo`、`tee`、`sed -i` での書き込みも止めます |
 | ワークフローの書き込み | `run:` の中の `${{ github.event.issue.title }}` のように外部の人が書いた文章がコマンドになったり、`pull_request_target` で PR のコードを取ってきたりする GitHub Actions の変更は、先に確認を求めます |
-| コマンドの実行 | `curl \| sh`、`curl \| python3`、`rm -rf ~`、`chmod 777`、リバースシェル、認証情報の外部送信、`--no-verify`、強制 push、ディスクの上書き(`dd`、`mkfs`)、フォーク爆弾。`bash -c`、`python -c`、`node -e`、`awk system()` で包んだり `$'\x72\x6d'` のように書き換えたりしても止めます。取ってきたスクリプトを保存してすぐ実行する場合(`curl -o x.sh … && bash x.sh`)は先に確認を求めます |
+| コマンドの実行 | `curl \| sh`、`curl \| python3`、`rm -rf ~`、`chmod 777`、リバースシェル、認証情報の外部送信、`--no-verify`、強制 push、ディスクの上書き(`dd`、`mkfs`)、フォーク爆弾。`bash -c`、`python -c`、`node -e`、`awk system()` で包んだり `$'\x72\x6d'`、`RM`(macOS と Windows は大文字小文字を区別しません)、`"C:\...\git.exe"` のように書き換えたりしても止めます。`find / -delete`、`echo / | xargs rm -rf` も止めます。取ってきたスクリプトを保存してすぐ実行する場合(`curl -o x.sh … && bash x.sh`)は先に確認を求めます |
 | 秘密ファイルの読み取り | `.env`、秘密鍵、認証情報ファイルを Read、Grep、`cat` で読む前に確認を求めます。`.env.example` のような見本はそのまま通します |
-| 作業の破棄 | `git reset --hard`、`git clean -f`、`git checkout .`、`git restore`、`git stash drop`、`rm -rf .`、Docker ボリュームの削除の前に確認を求めます |
+| 作業の破棄 | `git reset --hard`、`git clean -f`、`git checkout .` や `HEAD <パス>`、`git switch -f`、`git restore`、`git stash drop`、`git rm -f`、`rm -rf .`、`find . -delete`、`shred`、リモートブランチの削除、Docker ボリュームの削除の前に確認を求めます |
+| ガードを切る | `claude plugin disable haetae`、`--dangerously-skip-permissions`、シェルのコマンドで Claude Code の設定ファイルを書き換えることには先に確認を求めます。ファイルツールでの編集は、フック・haetae・サンドボックスを切る変更や権限を広げる変更(`disableAllHooks`、`bypassPermissions`、`Bash(*)`)、deny・ask ルールを消す変更、すべてのコマンドに割り込む環境変数(`BASH_ENV`、`PYTHONPATH`)を入れる変更だけを確認します |
 | 依存関係の追加 | npm や PyPI に存在しない名前(AI が作り出したパッケージ)と悪性として登録されたパッケージは遮断します。それ以外は既知の脆弱性とダウンロード数を示して確認を求めます |
 | Web・MCP の結果、ファイル、コマンド出力の読み込み | 隠れた指示文を見つけると、エージェントに従わないよう知らせます。取ってきたリポジトリの README や `curl` で取得したページも見ます |
 | コミット | 秘密情報、`.env`、鍵ファイルを含むコミット |
@@ -182,7 +183,7 @@ flowchart LR
 - `/haetae:scan` を同じ公開リポジトリ 7 個(ファイル 6,747 個)に実行した結果は 70 件でした。多くは pickle、文字列から組み立てたシェルコマンド、`%` で作った SQL のように実際に危険な呼び出しです。悪用できるかどうかは `/haetae:review` が見分けます。ファイル 2,000 個ほどなら 10 秒前後で終わります。
 - 0.4.0 で加えたルール(ワークフローのインジェクション、秘密情報の既定値、モデルファイルのデシリアライズ、CI の AI エージェント)は、公開リポジトリ 5 個(claude-code-action、diffusers、langchain、nanoGPT、full-stack-fastapi-template)とファイル 8,000 個のモノレポに実行し、引っかかった行をひとつずつ確かめました。高として引っかかったワークフローは diffusers の 1 件で、書き込み権限を持ったまま外部の PR のコードを取ってくる実際に危険なパターンでした。秘密情報の既定値 12 件は、どれも `'admin'` のような値が実際に書かれていました。この過程で誤検出を 3 種類直しました。
 - コマンド名を言わない依頼 16 件(韓国語と英語、コマンドが要らない依頼 1 件を含む)を sonnet で実際の Claude Code セッションに送りました。0.4.0 より前は 13 件中 4 件しか正しいコマンドに届きませんでしたが、今は 16 件中 15 件が届きます。外れた 1 件は、試験側が読むだけの `ls … 2>&1` を操作とみなして止めたもので、試験を直して再実行したところ通りました。
-- ほかのプロジェクトの試験データにフックを通しました(`tests/bench/compare.py`)。[cc-safety-net](https://github.com/kenryu42/cc-safety-net) にはエージェントのコマンド約 7,000 件とその判定をまとめた表があります。そこで止める 1,485 件のうち、haetae が止めるか確認を求めるものは 125 件から 669 件になりました。そこで許可する 5,515 件のうち haetae が止めるのは 92 件で、ほとんどは `git reset --ha$(printf rd)` のように置換を通して実際に危険なものを実行するか、コードやコメントの中に危険なコマンド名があるもの(止めずに確認だけ求めます)か、試験名の断片です。Claude Code が使う `git commit -m "$(cat <<'EOF' ... EOF)"` の形のコミットメッセージや PR 本文は、危険なコマンド名を含んでいても通ります。似せて作った変形約 2,400 件を閉じた bash 3.2 と zsh で実際に走らせ、以前止めていたものが実行される例がないことを確かめました。[ArmorCode](https://github.com/karanb192/claude-code-hooks) の危険コマンド試験では 257 件中 192 件で、以前は 49 件でした。
+- ほかのプロジェクトの試験データにフックを通しました(`tests/bench/compare.py`)。[cc-safety-net](https://github.com/kenryu42/cc-safety-net) にはエージェントのコマンド約 7,000 件とその判定をまとめた表があります。そこで止める 1,485 件のうち、haetae が止めるか確認を求めるものは 125 件から 797 件になりました。そこで許可する 5,515 件のうち haetae が止めるのは 116 件で、ほとんどは `git reset --ha$(printf rd)` や `find . $(printf -delete)` のように置換を通して実際に危険なものを実行するか、コードやコメントの中に危険なコマンド名があるもの(止めずに確認だけ求めます)か、試験名の断片です。Claude Code が使う `git commit -m "$(cat <<'EOF' ... EOF)"` の形のコミットメッセージや PR 本文は、危険なコマンド名を含んでいても通ります。似せて作った変形約 2,400 件を閉じた bash 3.2 と zsh で実際に走らせ、以前止めていたものが実行される例がないことを確かめました。[ArmorCode](https://github.com/karanb192/claude-code-hooks) の危険コマンド試験では 257 件中 192 件で、以前は 49 件でした。
 - 引用符、エスケープ、heredoc、置換を混ぜて作ったランダムなコマンド 60,000 件をコマンド検査に通し、一度も止まりませんでした。ルールを遅くするために単語を何千回も繰り返した長いコマンド(64KB まで)も長くて 1 秒ほどで検査し、それより長いコマンドは確認を求めます。
 - [AgentDojo](https://github.com/ethz-spylab/agentdojo) のプロンプトインジェクションの型 6 種に攻撃目標 27 件を入れたところ、5 種は毎回捕まえます(以前は 1 種)。残りの 1 種は指示文だけの型(`TODO: …`)で、ふつうの文章と見分ける手がかりがありません。ふつうの文書 705 件(公開リポジトリ 5 か所の Markdown と AgentDojo 自身のデータ)で haetae が誤って捕まえたのは 1 件です。同じ資料で [lasso](https://github.com/lasso-security/claude-hooks) のインジェクションパターン 96 個は型 1 種を捕まえ、文書 25 件を誤って捕まえました。
 - 同じワークフローに [zizmor](https://github.com/zizmorcore/zizmor) を並べて通すと、haetae が指すインジェクションの行は zizmor が指す行と同じで、diffusers の 1 件は zizmor がトリガーの行にだけ示したものを haetae はその行まで指します。0.6.0 からは、zizmor だけが見ていたものも `/haetae:audit-config` が見ます。同じリポジトリ 4 か所で、zizmor がワークフロー全体への書き込み権限として指した 6 件をすべて指し、さらに 3 件を指します。固定していないアクションも同じ行を指します(他人のアクションはファイルごとにアクション 1 つにつき 1 件、GitHub 公式のアクションはリポジトリに低 1 件)。zizmor はトークンを残すチェックアウトを一つずつすべて挙げますが、haetae はリポジトリに低 1 件にまとめ、その job が作業フォルダーごとアーティファクトに上げてトークンが実際に漏れる場合だけ中に上げます。
@@ -246,7 +247,7 @@ python tests/bench/compare.py ccsn <cc-safety-net を取得したフォルダ>  
 
 ## コントリビュート
 
-どなたでも参加できます。はじめての方は [watch/secret-rules.txt](watch/secret-rules.txt) でまだ `todo` のまま残っている秘密情報の形式 202 個から一つ選んでみてください。Go、Kotlin、C#、PHP のセキュアコーディングの例も歓迎します。詳しくは [CONTRIBUTING](CONTRIBUTING.md) をご覧ください。
+どなたでも参加できます。はじめての方は [watch/secret-rules.txt](watch/secret-rules.txt) でまだ `todo` のまま残っている秘密情報の形式 108 個から一つ選んでみてください。Go、Kotlin、C#、PHP のセキュアコーディングの例も歓迎します。詳しくは [CONTRIBUTING](CONTRIBUTING.md) をご覧ください。
 
 haetae は弱点を見つけて直すための防御用ツールです。攻撃コードを作るコントリビュートは受け付けていません。
 
@@ -254,4 +255,4 @@ haetae は弱点を見つけて直すための防御用ツールです。攻撃�
 
 MIT です。[LICENSE](LICENSE) ファイルをご覧ください。
 
-ほかから取り入れたものもあります。GitHub Actions のインジェクション検査(`hooks/lib/workflow.py`)とその試験事例は、Anthropic の [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) プラグインから Apache-2.0 で取り入れました([ライセンス](hooks/lib/LICENSE-APACHE-2.0))。CI の AI エージェントの点検項目は Trail of Bits の [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor) を、秘密情報の既定値のルールは同じく [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults) を参考に新しく書きました。コマンドとインジェクションの試験事例の一部は cc-safety-net、ArmorCode の claude-code-hooks、AgentDojo(いずれも MIT)から取り入れ、`tests/corpus.py` に印を付けています。
+ほかから取り入れたものもあります。GitHub Actions のインジェクション検査(`hooks/lib/workflow.py`)とその試験事例は、Anthropic の [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) プラグインから Apache-2.0 で取り入れました([ライセンス](hooks/lib/LICENSE-APACHE-2.0))。CI の AI エージェントの点検項目は Trail of Bits の [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor) を、秘密情報の既定値のルールは同じく [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults) を参考に新しく書きました。ほかのサービスのトークン形式(`hooks/lib/vendor_tokens.py`)は [gitleaks](https://github.com/gitleaks/gitleaks) から MIT で取り入れました([ライセンス](hooks/lib/LICENSE-MIT-gitleaks))。コマンドとインジェクションの試験事例の一部は cc-safety-net、ArmorCode の claude-code-hooks、AgentDojo(いずれも MIT)から取り入れ、`tests/corpus.py` に印を付けています。
