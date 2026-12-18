@@ -4,8 +4,8 @@
 # If no Python is found the hook does nothing, so it never blocks work by accident.
 HERE=$(cd "$(dirname "$0")" && pwd)
 for py in python3 python py; do
-  if "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
-    exec "$py" "$HERE/$1"
+  if "$py" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+    exec "$py" -I "$HERE/$1"  # -I: PYTHONPATH and the like cannot swap a module the hook imports
   fi
 done
 exit 0

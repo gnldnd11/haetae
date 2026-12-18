@@ -10,31 +10,8 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-from hookio import pre_tool_decision, read_input  # noqa: E402
+from hookio import file_after, pre_tool_decision, read_file, read_input  # noqa: E402
 from workflow import is_workflow, risky_lines  # noqa: E402
-
-
-def read(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read(1_000_000)
-    except OSError:
-        return ""
-
-
-def after(tool_name, tool_input, before):
-    """The file as it will be once the tool has run."""
-    if tool_name == "Write":
-        return tool_input.get("content", "")
-    edits = tool_input.get("edits") if tool_name == "MultiEdit" else [tool_input]
-    text = before
-    for e in edits or []:
-        old, new = e.get("old_string", ""), e.get("new_string", "")
-        if old and old in text:
-            text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
-        elif not old:
-            text = new + text
-    return text
 
 
 def risky(text):
@@ -49,10 +26,10 @@ def main():
     path = tool_input.get("file_path") or ""
     if tool_name not in ("Write", "Edit", "MultiEdit") or not is_workflow(path):
         return
-    before = read(path)
+    before = read_file(path)
     known = Counter(line for _, line in risky(before))  # counted: a copy of a risky line is a new one
     added = []
-    for no, line in risky(after(tool_name, tool_input, before)):
+    for no, line in risky(file_after(tool_name, tool_input, before)):
         if known[line]:
             known[line] -= 1
         else:

@@ -13,7 +13,9 @@ def read_input():
 
 
 def _emit(obj):
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False))
+    # ASCII with \u escapes: a console code page such as cp1252 cannot fail on a file name in the reason,
+    # and a write that fails is a hook that lets everything through.
+    sys.stdout.write(json.dumps(obj))
     sys.stdout.write("\n")
 
 
@@ -45,3 +47,27 @@ def as_text(value):
     if isinstance(value, (list, tuple)):
         return "\n".join(as_text(v) for v in value)
     return str(value)
+
+
+def read_file(path, limit=1_000_000):
+    """The current text of a file, or "" when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit)
+    except (OSError, ValueError):
+        return ""
+
+
+def file_after(tool_name, tool_input, before):
+    """The file as it will be once Write, Edit or MultiEdit has run."""
+    if tool_name == "Write":
+        return tool_input.get("content", "")
+    edits = tool_input.get("edits") if tool_name == "MultiEdit" else [tool_input]
+    text = before
+    for e in edits or []:
+        old, new = e.get("old_string", ""), e.get("new_string", "")
+        if old and old in text:
+            text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
+        elif not old:
+            text = new + text
+    return text

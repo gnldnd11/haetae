@@ -1,5 +1,5 @@
 {
-  "description": "haetae: block secrets and dangerous commands, ask before secret files are read or uncommitted work is discarded, confirm dependency changes and risky GitHub Actions workflows, flag prompt injection in fetched content, files and command output.",
+  "description": "haetae: block secrets and dangerous commands, ask before secret files are read or uncommitted work is discarded, confirm dependency changes, risky GitHub Actions workflows and settings edits that turn a guard off, flag prompt injection in fetched content, files and command output.",
   "hooks": {
     "SessionStart": [
       {
@@ -21,7 +21,8 @@
         "hooks": [
           { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_secrets.py", "timeout": 60 },
           { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_deps.py", "timeout": 60 },
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_workflow.py", "timeout": 60 }
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_workflow.py", "timeout": 60 },
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" guard_settings.py", "timeout": 60 }
         ]
       },
       {

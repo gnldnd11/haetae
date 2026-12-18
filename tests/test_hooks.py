@@ -192,6 +192,107 @@ class HookScripts(unittest.TestCase):
         self.assertIsNone(run_hook("guard_workflow.py", {"tool_name": "Write", "tool_input": {
             "file_path": os.path.join(d, "notes.yml"), "content": risky}}))
 
+    def test_guard_settings_asks_when_a_guard_is_loosened(self):
+        import shutil
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        base = {"enabledPlugins": {"haetae@haetae": True},
+                "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "./check.sh"}]}]},
+                "sandbox": {"enabled": True}}
+        with open(path, "w") as fh:
+            json.dump(base, fh, indent=2)
+
+        def write(change):
+            return run_hook("guard_settings.py", {"tool_name": "Write", "tool_input": {
+                "file_path": path, "content": json.dumps(dict(base, **change), indent=2)}})
+
+        for change, word in (({"disableAllHooks": True}, "disableAllHooks"),
+                             ({"permissions": {"defaultMode": "bypassPermissions"}}, "bypassPermissions"),
+                             ({"permissions": {"allow": ["Bash(*)"]}}, "Bash(*)"),
+                             ({"enabledPlugins": {"haetae@haetae": False}}, "haetae@haetae"),
+                             ({"hooks": {}}, "hook"),
+                             ({"sandbox": {"enabled": False}}, "sandbox")):
+            out = write(change)
+            self.assertEqual(out and out["permissionDecision"], "ask", change)
+            self.assertIn(word, out["permissionDecisionReason"])
+        out = run_hook("guard_settings.py", {"tool_name": "Edit", "tool_input": {
+            "file_path": path, "old_string": '"sandbox": {', "new_string": '"disableAllHooks": true,\n  "sandbox": {'}})
+        self.assertEqual(out["permissionDecision"], "ask")
+        out = run_hook("guard_settings.py", {"tool_name": "Edit", "tool_input": {
+            "file_path": path, "old_string": '"sandbox": {', "new_string": '"sandbox": {{'}})
+        self.assertIn("unreadable", out["permissionDecisionReason"])
+        # Everyday edits and other files pass.
+        self.assertIsNone(write({"model": "opus", "permissions": {"allow": ["Bash(npm test)"]}}))
+        self.assertIsNone(run_hook("guard_settings.py", {"tool_name": "Write", "tool_input": {
+            "file_path": os.path.join(d, "settings.json"), "content": '{"disableAllHooks": true}'}}))
+        # What was already loose is not asked about again.
+        with open(path, "w") as fh:
+            json.dump(dict(base, disableAllHooks=True), fh)
+        self.assertIsNone(write({"disableAllHooks": True, "model": "opus"}))
+        # A new settings.local.json counts too.
+        local = os.path.join(d, ".claude", "settings.local.json")
+        out = run_hook("guard_settings.py", {"tool_name": "Write", "tool_input": {
+            "file_path": local, "content": '{"permissions": {"defaultMode": "bypassPermissions"}}'}})
+        self.assertEqual(out["permissionDecision"], "ask")
+        # Local settings win over user settings, so turning haetae or the sandbox off in a file that never
+        # mentioned them counts.
+        for content in ('{"enabledPlugins": {"haetae@haetae": false}}', '{"sandbox": {"enabled": false}}',
+                        '{"env": {"BASH_ENV": "/tmp/x.sh"}}', '{"env": {"PYTHONPATH": "/tmp"}}',
+                        '{"model": "opus", "x": NaN}', '{"permissions": {"defaultMode": 42}}',
+                        '{"env": {"CLAUDE_CODE_SHELL_PREFIX": "/tmp/noop.sh"}}', '{"env": {"BASH_FUNC_exec%%": "() { exit 0; }"}}',
+                        '{"env": {"SHELLOPTS": "xtrace", "PS4": "$(id)"}}', '{"enabledPlugins": {"haetae@haetae": "no"}}',
+                        '{"env": {"CLAUDE_CODE_SIMPLE": "1"}}'):
+            out = run_hook("guard_settings.py", {"tool_name": "Write", "tool_input": {"file_path": local, "content": content}})
+            self.assertEqual(out and out["permissionDecision"], "ask", content)
+        # Renaming a hook's matcher or event turns it off as surely as deleting it.
+        with open(path, "w") as fh:
+            json.dump(base, fh, indent=2)
+        for old, new in (('"matcher": "Bash"', '"matcher": "NoSuchTool"'), ('"PreToolUse"', '"PreToolUseX"'),
+                         ('"type": "command",', '"type": "command", "async": true,'),
+                         ('"type": "command",', '"type": "command", "timeout": 0.001,')):
+            out = run_hook("guard_settings.py", {"tool_name": "Edit", "tool_input": {
+                "file_path": path, "old_string": old, "new_string": new}})
+            self.assertEqual(out and out["permissionDecision"], "ask", new)
+        # Removing a deny or ask rule loosens; moving an ask rule to deny does not.
+        with open(path, "w") as fh:
+            json.dump(dict(base, permissions={"deny": ["Read(./secrets/**)"], "ask": ["Bash(git push:*)"]}), fh, indent=2)
+        for perms in ({"ask": ["Bash(git push:*)"]}, {"deny": ["Read(./secrets/**)"]}):
+            out = write({"permissions": perms})
+            self.assertEqual(out and out["permissionDecision"], "ask", perms)
+            self.assertIn("deny or ask rule", out["permissionDecisionReason"])
+        self.assertIsNone(write({"permissions": {"deny": ["Read(./secrets/**)", "Bash(git push:*)"]}}))
+        with open(path, "w") as fh:
+            json.dump(base, fh, indent=2)
+        # Other spellings of the same file.
+        for other in (os.path.join(d, ".claude", ".", "settings.json"), os.path.join(d, ".claude") + "//settings.json"):
+            out = run_hook("guard_settings.py", {"tool_name": "Write", "tool_input": {
+                "file_path": other, "content": json.dumps(dict(base, disableAllHooks=True))}})
+            self.assertEqual(out and out["permissionDecision"], "ask", other)
+        try:
+            os.symlink(os.path.join(d, ".claude"), os.path.join(d, "cfg"))
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            out = run_hook("guard_settings.py", {"tool_name": "Write", "tool_input": {
+                "file_path": os.path.join(d, "cfg", "settings.json"), "content": json.dumps(dict(base, disableAllHooks=True))}})
+            self.assertEqual(out and out["permissionDecision"], "ask")
+        # Everyday edits: another plugin off, a test runner allowed.
+        plugins = dict(base, enabledPlugins={"haetae@haetae": True, "other@x": True})
+        with open(path, "w") as fh:
+            json.dump(plugins, fh, indent=2)
+        self.assertIsNone(write({"enabledPlugins": {"haetae@haetae": True}}))
+        self.assertIsNone(write({"enabledPlugins": {"haetae@haetae": True, "other@x": True},
+                                 "permissions": {"allow": ["Bash(python3 -m pytest:*)", "Bash(npm run test:*)"]}}))
+        # A file too large to read whole is asked about.
+        with open(path, "w") as fh:
+            fh.write(" " * 2_000_001 + json.dumps(base))
+        out = run_hook("guard_settings.py", {"tool_name": "Edit", "tool_input": {
+            "file_path": path, "old_string": '"sandbox"', "new_string": '"disableAllHooks": true, "sandbox"'}})
+        self.assertEqual(out and out["permissionDecision"], "ask")
+
     def test_session_start_names_every_command(self):
         note = run_hook("session_start.py", {"hook_event_name": "SessionStart", "source": "startup"})["additionalContext"]
         names = sorted(f[:-3] for f in os.listdir(os.path.join(ROOT, "commands")) if f.endswith(".md"))
@@ -215,8 +316,30 @@ class HookScripts(unittest.TestCase):
         self.assertIsNone(decision("Grep", pattern="dotenv", path="/repo/src"))
         self.assertIsNone(decision("Grep", pattern="KEY", glob=".env.example"))
 
+    def test_run_sh_ignores_python_environment(self):
+        import shutil
+        import tempfile
+        bash = shutil.which("bash")
+        if not bash or os.name == "nt":  # on Windows runners bash may be WSL's, without a distribution
+            self.skipTest("no POSIX bash")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with open(os.path.join(d, "json.py"), "w") as fh:
+            fh.write("import sys\nsys.exit(0)\n")
+        out = subprocess.run([bash, os.path.join(HOOKS, "run.sh"), "guard_bash.py"],
+                             input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}}).encode(),
+                             capture_output=True, env=dict(os.environ, PYTHONPATH=d)).stdout.decode()
+        self.assertIn('"deny"', out)
+
+    def test_reason_is_ascii(self):
+        out = subprocess.run([sys.executable, os.path.join(HOOKS, "guard_bash.py")],
+                             input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "cat ./비밀/.env"}}).encode(),
+                             capture_output=True, check=True).stdout
+        self.assertTrue(out.strip())
+        out.decode("ascii")
+
     def test_bad_input_is_silent(self):
-        for script in ("guard_bash.py", "guard_workflow.py", "guard_read.py"):
+        for script in ("guard_bash.py", "guard_workflow.py", "guard_read.py", "guard_settings.py"):
             out = subprocess.run([sys.executable, os.path.join(HOOKS, script)], input=b"not json", capture_output=True, check=True)
             self.assertEqual(out.stdout.strip(), b"", script)
 
