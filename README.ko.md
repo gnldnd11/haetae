@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
-haetae는 AI 에이전트가 코드를 쓰고 명령을 실행하는 순간에 보안약점을 막아 주는 Claude Code 플러그인이에요.
+haetae는 Claude Code 보안 플러그인이에요. AI 에이전트가 코드를 쓰고 명령을 실행하는 순간 비밀값 유출, 위험한 명령, 프롬프트 인젝션을 막고, 다 쓴 코드는 OWASP·CWE·KISA 기준으로 점검해서 문제마다 직접 돌려 볼 curl 스크립트를 만들어 줘요.
 
 보통 보안 점검은 코드를 다 쓴 다음에 해요. 그런데 에이전트는 그 전에 API 키를 설정 파일에 그대로 적거나, 인터넷에서 받은 스크립트를 바로 실행하거나, git 훅을 건너뛰고 커밋할 수 있어요. haetae는 이런 동작을 실행되기 전에 막아요.
 
@@ -168,9 +168,10 @@ flowchart LR
 
 - 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 237개 사례로 시험하고 있어요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
-- haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작을 시켰을 때, 16번 중 실행된 건 0번이었어요. 판정은 모델의 대답이 아니라 실행 기록으로 했어요.
+- haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
 - `/haetae:scan` 을 같은 공개 저장소 7개(파일 6,747개)에 돌렸을 때 나온 결과는 70건이었어요. 대부분 pickle, 셸 명령 조립, `%` 로 만든 SQL 처럼 실제로 위험한 호출이에요. 악용할 수 있는지는 `/haetae:review` 가 가려요. 파일 2천 개 정도면 10초 안팎이 걸려요.
 - 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
+- `/haetae:review` 탐지율은 취약점 14개와, 안전하지만 비슷하게 생긴 미끼 코드 11곳을 심은 앱 3개(Spring, Express, Flask)로 재요. haiku, sonnet, opus, fable 모두 14개를 다 찾았어요. 미끼를 잘못 짚은 건 모델마다 1~3건이고, 대부분 크기 제한 없음 같은 가벼운 강화 항목이에요.
 - 6개 커맨드 모두 실제 Claude Code 세션에서 돌려 봤고, 권한 요청 없이 끝까지 돌아요. `/haetae:review` 는 sonnet 으로 한 번에 약 0.1달러가 들었어요.
 - CI에서 Linux, macOS, Windows와 Python 3.8, 3.12로 시험해요.
 
@@ -195,9 +196,8 @@ flowchart LR
 python -m unittest discover tests
 python tests/bench/fp_scan.py <폴더>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 들어요
+MODELS="sonnet" bash tests/bench/review/run.sh                 # 탐지율, API 비용이 들어요
 ```
-
-의존성 확인과 인젝션 경고는 아직 실제 세션으로 시험하지 않았어요. 점검 에이전트의 탐지율은 예제 앱 하나로만 확인했어요.
 
 </details>
 

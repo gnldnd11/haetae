@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
-haetae is a Claude Code plugin that stops security mistakes at the moment an AI agent writes code or runs a command.
+haetae is a security plugin for Claude Code. It stops leaked secrets, dangerous shell commands and prompt injection at the moment an AI agent writes code or runs a command, then reviews the code for OWASP and CWE flaws and gives you curl scripts to prove each one.
 
 Security checks usually happen after the code is written. Before that, an agent can paste an API key into a config file, run a script straight from the internet, or commit with git hooks turned off. haetae blocks these actions before they run.
 
@@ -168,9 +168,10 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 - The detection rules are tested with 237 cases, covering both what must be caught and what must not.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
-- In real Claude Code sessions with haiku, sonnet, opus and fable, 0 of 16 dangerous actions ran. Results come from the session transcript, not from what the model said.
+- In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
 - `/haetae:scan` on the same 7 public repositories (6,747 files) reported 70 hits. Most are genuinely risky calls such as pickle, shell commands built from strings, or SQL built with `%`; `/haetae:review` decides whether they can be exploited. About 2,000 files take around 10 seconds.
 - CI starts the example app and checks that `/haetae:repro` and `/haetae:verify` report "vulnerable" before the fix and "fixed" after it.
+- `/haetae:review` detection is measured on 3 apps (Spring, Express, Flask) with 14 planted flaws and 11 safe look-alikes. haiku, sonnet, opus and fable each found all 14. Each model flagged 1 to 3 of the look-alikes, mostly minor hardening points such as a missing size limit.
 - All six commands were run in real Claude Code sessions and finish without permission prompts. One `/haetae:review` on sonnet cost about $0.10.
 - CI runs the tests on Linux, macOS and Windows with Python 3.8 and 3.12.
 
@@ -195,9 +196,8 @@ To run them yourself:
 python -m unittest discover tests
 python tests/bench/fp_scan.py <folder>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # uses API credits
+MODELS="sonnet" bash tests/bench/review/run.sh                 # detection rate, uses API credits
 ```
-
-The dependency prompt and the injection warning have no live-session test yet. The review agent's detection rate has only been checked on the example app.
 
 </details>
 

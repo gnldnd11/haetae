@@ -1,10 +1,28 @@
 {
   "name": "haetae",
-  "version": "0.1.0",
-  "description": "Prevent vulnerabilities at every stage of AI-assisted development: secure coding skills, attacker-minded review agents, blocking hooks, and audit-ready report templates. Maps OWASP (Top 10, API, LLM, Agentic), CWE and the Korean KISA secure coding guide.",
+  "version": "0.2.0",
+  "description": "Security plugin for Claude Code. Blocks secrets, curl | sh and other dangerous commands before the agent runs them, flags prompt injection in web and MCP output, and reviews code for OWASP and CWE flaws with /haetae:scan, /haetae:review, curl repro scripts, verify and reports. Maps OWASP Top 10, API, LLM and Agentic Top 10, CWE and KISA.",
   "author": {
     "name": "gnldnd11"
   },
   "license": "MIT",
-  "keywords": ["security", "secure-coding", "owasp", "kisa", "llm-security", "agentic-security", "code-review"]
+  "keywords": [
+    "security",
+    "appsec",
+    "secure-coding",
+    "sast",
+    "secret-scanning",
+    "prompt-injection",
+    "owasp",
+    "cwe",
+    "kisa",
+    "llm-security",
+    "agentic-security",
+    "code-review",
+    "vulnerability",
+    "devsecops",
+    "hooks"
+  ],
+  "homepage": "https://github.com/gnldnd11/haetae",
+  "repository": "https://github.com/gnldnd11/haetae"
 }

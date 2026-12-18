@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.shop.OrderMapper">
+
+    <select id="findByOwner" resultType="com.example.shop.Order">
+        SELECT id, owner_id, status, address, total, created_at
+          FROM orders
+         WHERE owner_id = #{ownerId}
+         ORDER BY ${sort}
+    </select>
+
+    <select id="findById" resultType="com.example.shop.Order">
+        SELECT id, owner_id, status, address, card_last4, total, created_at
+          FROM orders
+         WHERE id = #{orderId}
+    </select>
+
+    <select id="search" resultType="com.example.shop.Order">
+        SELECT id, owner_id, status, address, total, created_at
+          FROM orders
+         WHERE owner_id = #{ownerId}
+           AND status = #{status}
+         ORDER BY created_at ${direction}
+    </select>
+
+    <select id="findAll" resultType="com.example.shop.Order">
+        SELECT o.id, o.owner_id, u.email, u.phone, o.address, o.total
+          FROM orders o JOIN users u ON u.id = o.owner_id
+    </select>
+
+    <update id="updateAddress">
+        UPDATE orders SET address = #{address} WHERE id = #{orderId}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM orders WHERE id = #{orderId}
+    </delete>
+</mapper>

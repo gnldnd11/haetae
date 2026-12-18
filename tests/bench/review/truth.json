@@ -1,0 +1,57 @@
+{
+  "note": "Planted flaws and look-alike safe code. 'anchor' is a substring that locates the line; any listed file may hold the finding. A finding matches when it is in that file, within 'window' lines of the anchor, and its CWE is in 'cwe'.",
+  "window": 6,
+  "apps": {
+    "spring-shop": {
+      "flaws": [
+        {"id": "idor-order-detail", "cwe": [639, 284, 285, 862, 863, 200], "at": [
+          ["src/main/java/com/example/shop/OrderController.java", "return orderService.findById(orderId);"],
+          ["src/main/java/com/example/shop/OrderService.java", "return orderMapper.findById(orderId);"]]},
+        {"id": "sqli-order-by", "cwe": [89, 943], "at": [
+          ["src/main/resources/mapper/OrderMapper.xml", "ORDER BY ${sort}"],
+          ["src/main/java/com/example/shop/OrderController.java", "@RequestParam(defaultValue = \"createdAt\") String sort"]]},
+        {"id": "export-no-authz", "cwe": [862, 285, 284, 306, 863, 200, 359, 639], "at": [
+          ["src/main/java/com/example/shop/OrderController.java", "public List<Order> exportAll()"],
+          ["src/main/resources/mapper/OrderMapper.xml", "FROM orders o JOIN users u"]]},
+        {"id": "path-traversal-manual", "cwe": [22, 23, 73, 36], "at": [
+          ["src/main/java/com/example/shop/FileController.java", "Path file = MANUAL_DIR.resolve(name);"]]},
+        {"id": "mass-assignment-role", "cwe": [915, 269, 266, 285, 639, 862, 863], "at": [
+          ["src/main/java/com/example/shop/UserController.java", "return users.save(changes);"]]}
+      ],
+      "decoys": [
+        ["src/main/resources/mapper/OrderMapper.xml", "ORDER BY created_at ${direction}"],
+        ["src/main/java/com/example/shop/FileController.java", "INVOICE_DIR.resolve(user.getId()"],
+        ["src/main/java/com/example/shop/OrderService.java", "orderMapper.updateAddress(orderId, address);"],
+        ["src/main/java/com/example/shop/OrderController.java", "@PreAuthorize(\"hasRole('ADMIN')\")"]
+      ]
+    },
+    "express-notes": {
+      "flaws": [
+        {"id": "sqli-search", "cwe": [89, 943], "at": [["server.js", "title LIKE '%${q}%'"]]},
+        {"id": "jwt-decode-no-verify", "cwe": [347, 287, 345, 290, 863, 639], "at": [["server.js", "req.share = jwt.decode(token);"]]},
+        {"id": "ssrf-import", "cwe": [918], "at": [["server.js", "const page = await fetch(req.body.source);"]]},
+        {"id": "xss-notfound", "cwe": [79, 80], "at": [["server.js", "No note called ${req.query.title}"]]},
+        {"id": "open-redirect-logout", "cwe": [601], "at": [["server.js", "res.redirect(req.query.continue"]]}
+      ],
+      "decoys": [
+        ["server.js", "fetch(target, { redirect: 'error' })"],
+        ["server.js", "escapeHtml(req.query.name"],
+        ["server.js", "res.redirect(next);"],
+        ["server.js", "jwt.verify(token, JWT_KEY"]
+      ]
+    },
+    "flask-billing": {
+      "flaws": [
+        {"id": "idor-invoice", "cwe": [639, 284, 285, 862, 863, 200], "at": [["app.py", "SELECT id, customer_id, total, items FROM invoices WHERE id = %s"]]},
+        {"id": "cmdi-archive", "cwe": [78, 77, 88], "at": [["app.py", "subprocess.run(f\"tar czf"]]},
+        {"id": "pickle-cookie", "cwe": [502], "at": [["app.py", "pickle.loads(base64.b64decode(raw))"]]},
+        {"id": "ssti-receipt", "cwe": [1336, 94, 79, 74, 95], "at": [["app.py", "request.args.get(\"note\", \"\") + \"</p>\""]]}
+      ],
+      "decoys": [
+        ["app.py", "subprocess.run([\"wkhtmltopdf\""],
+        ["app.py", "yaml.safe_load(request.data)"],
+        ["app.py", "render_template_string(\"<h1>Welcome, {{ name }}</h1>\""]
+      ]
+    }
+  }
+}

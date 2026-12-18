@@ -10,7 +10,15 @@
     {
       "name": "haetae",
       "source": "./",
-      "description": "Secure coding skills, security review agents, blocking hooks and report templates for AI-assisted development."
+      "description": "Blocks secrets and dangerous commands before your AI agent runs them, flags prompt injection, and reviews code for OWASP / CWE flaws with curl repro scripts and reports.",
+      "category": "security",
+      "keywords": [
+        "security",
+        "secret-scanning",
+        "prompt-injection",
+        "owasp",
+        "sast"
+      ]
     }
   ]
 }
