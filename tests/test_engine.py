@@ -297,14 +297,18 @@ class EndToEnd(InTempDir):
     def start(self, fixed):
         port = free_port()
         args = [sys.executable, os.path.join(APP, "app.py"), f"--port={port}"] + (["--fixed"] if fixed else [])
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(50):
+        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        deadline = time.time() + 20
+        while time.time() < deadline:
             try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-                break
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                return port
             except OSError:
+                if self.proc.poll() is not None:
+                    break
                 time.sleep(0.1)
-        return port
+        self.proc.kill()
+        self.fail("example app did not start: " + self.proc.communicate()[0].decode(errors="replace"))
 
     def stop(self):
         self.proc.terminate()

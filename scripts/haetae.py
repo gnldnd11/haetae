@@ -528,8 +528,9 @@ haetae_host_ok() {
   local host
   host=$(printf '%s' "$BASE" | sed -E 's#^[a-zA-Z]+://##; s#^[^@]*@##; s#[:/].*$##; s#^\[##; s#\]$##')
   case "$host" in
-    localhost|127.0.0.1|::1|0.0.0.0|host.docker.internal) return 0 ;;
+    localhost|127.0.0.1|::1|0.0.0.0|host.docker.internal) HAETAE_LOCAL=1; return 0 ;;
   esac
+  HAETAE_LOCAL=0
   [ "${HAETAE_ALLOW_REMOTE:-0}" = "1" ]
 }
 
@@ -551,6 +552,8 @@ haetae_request() {
   esac
   out=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/haetae.$$")
   local args=(-s -o "$out" -w '%{http_code}' -X "$method" --connect-timeout 3 --max-time 10)
+  # A local target must not go through an HTTP proxy from the environment.
+  [ "$HAETAE_LOCAL" = "1" ] && args+=(--noproxy '*')
   if [ "$actor" != "anonymous" ]; then
     var="HAETAE_TOKEN_$(printf '%s' "$actor" | tr '[:lower:]-' '[:upper:]_')"
     token="${!var:-}"
