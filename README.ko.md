@@ -5,7 +5,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/logo.svg" width="96" alt="haetae 로고">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" width="120" alt="haetae">
+  </picture>
 </p>
 
 <h1 align="center">haetae</h1>
