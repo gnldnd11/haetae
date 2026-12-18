@@ -562,9 +562,11 @@ haetae_request() {
       echo "  $id: set $var to a token for '$actor'." >&2
       return 0
     fi
-    header="${HAETAE_AUTH_HEADER:-Authorization: Bearer \{token\}}"
-    header="${header//\{token\}/$token}"
-    header="${header//\\/}"
+    # bash 3.2 (macOS) treats escaped braces in ${var//pattern/} differently, so the pattern is a variable.
+    local placeholder='{token}'
+    header="${HAETAE_AUTH_HEADER:-}"
+    [ -n "$header" ] || header='Authorization: Bearer {token}'
+    header="${header//$placeholder/$token}"
     args+=(-H "$header")
   fi
   if [ -n "$body" ]; then

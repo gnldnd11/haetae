@@ -376,7 +376,8 @@ class EndToEnd(InTempDir):
         port = self.start(fixed=False)
         try:
             with open(".haetae/repro/env", "w") as fh:
-                fh.write(f"HAETAE_BASE_URL=http://127.0.0.1:{port}\nHAETAE_TOKEN_USER_A=user-a\n")
+                fh.write(f"HAETAE_BASE_URL=http://127.0.0.1:{port}\nHAETAE_TOKEN_USER_A=user-a\n"
+                         "HAETAE_AUTH_HEADER='Authorization: Bearer {token}'\n")
             rc, out = run("verify", "--lang", "ko")
         finally:
             self.stop()
