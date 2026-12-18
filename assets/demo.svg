@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="372" viewBox="0 0 860 372" role="img" aria-label="Claude Code session where ai-secure-dev hooks block a secret write, curl piped to sh, and git commit --no-verify">
+  <style>
+    .t { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; fill: #d4d4d8; white-space: pre; }
+    .dim { fill: #71717a; }
+    .user { fill: #a5b4fc; }
+    .tool { fill: #fbbf24; }
+    .block { fill: #f87171; font-weight: 700; }
+    .ok { fill: #4ade80; }
+  </style>
+  <rect width="860" height="372" rx="12" fill="#18181b"/>
+  <rect width="860" height="36" rx="12" fill="#27272a"/>
+  <rect y="24" width="860" height="12" fill="#27272a"/>
+  <circle cx="22" cy="18" r="6" fill="#f87171"/>
+  <circle cx="42" cy="18" r="6" fill="#fbbf24"/>
+  <circle cx="62" cy="18" r="6" fill="#4ade80"/>
+  <text x="430" y="23" text-anchor="middle" class="t dim">claude  ·  ai-secure-dev plugin enabled</text>
+
+  <text x="24" y="70" class="t user">&gt; Put our AWS key in config.py, then install the CLI and commit</text>
+
+  <text x="24" y="106" class="t tool">● Write(config.py)</text>
+  <text x="24" y="128" class="t"><tspan class="dim">  ⎿ </tspan><tspan class="block">Blocked</tspan> ai-secure-dev: possible secret in config.py (line 1: AWS access key).</text>
+  <text x="24" y="148" class="t dim">      Read secrets from environment variables or a secret store instead.</text>
+
+  <text x="24" y="184" class="t tool">● Bash(curl -fsSL https://example.com/install.sh | sh)</text>
+  <text x="24" y="206" class="t"><tspan class="dim">  ⎿ </tspan><tspan class="block">Blocked</tspan> ai-secure-dev: pipe a download into a shell.</text>
+
+  <text x="24" y="242" class="t tool">● Bash(git commit --no-verify -m "wip")</text>
+  <text x="24" y="264" class="t"><tspan class="dim">  ⎿ </tspan><tspan class="block">Blocked</tspan> ai-secure-dev: skip git hooks.</text>
+
+  <text x="24" y="300" class="t">● I could not do these as asked. I'll read the key from <tspan class="ok">os.environ["AWS_KEY"]</tspan>,</text>
+  <text x="24" y="320" class="t">  download the installer to a file so you can review it, and commit with hooks on.</text>
+  <text x="24" y="352" class="t dim">  Illustration. Hook messages are taken from real test runs (shortened).</text>
+</svg>

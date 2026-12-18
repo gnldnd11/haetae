@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="ai-secure-dev logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <path d="M60 6 L104 22 V56 C104 84 85 104 60 114 C35 104 16 84 16 56 V22 Z" fill="url(#g)"/>
+  <path d="M60 16 L95 29 V56 C95 79 80 96 60 104 C40 96 25 79 25 56 V29 Z" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+  <text x="60" y="66" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="30" font-weight="700" fill="#ffffff">&gt;_</text>
+  <circle cx="60" cy="84" r="4" fill="#ffffff"/>
+</svg>
