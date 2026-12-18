@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "hooks", "lib"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import corpus  # noqa: E402
-from patterns import check_bash, find_injection, find_secrets  # noqa: E402
+from patterns import bash_secret_writes, check_bash, find_injection, find_secrets  # noqa: E402
 
 
 class Corpus(unittest.TestCase):
@@ -33,6 +33,12 @@ class Corpus(unittest.TestCase):
 
     def test_bash_allow(self):
         self._run(corpus.BASH_ALLOW, lambda c: check_bash(c)[0] is None)
+
+    def test_bash_secret_write(self):
+        self._run(corpus.BASH_SECRET_WRITE, lambda c: bool(bash_secret_writes(c)))
+
+    def test_bash_secret_no_write(self):
+        self._run(corpus.BASH_SECRET_NO_WRITE, lambda c: not bash_secret_writes(c))
 
     def test_injection_positive(self):
         self._run(corpus.INJECTION_POSITIVE, lambda c: bool(find_injection(c)))

@@ -3,7 +3,9 @@
 Standard library only. Each pattern is (name, compiled regex).
 A line that contains ALLOW_MARK is never reported.
 """
+import os
 import re
+import shlex
 
 ALLOW_MARK = "secret-scan:allow"
 
@@ -107,6 +109,9 @@ def find_secrets(text, honor_allow=True):
 # Shell commands. "deny" blocks the call. "ask" asks the user.
 BASH_RULES = [
     ("deny", "pipe a download into a shell", re.compile(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
+    # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
+    # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
+    ("deny", "pipe a download into an interpreter", re.compile(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^|;&]*\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|perl|ruby|php)(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+-)?(?=\s*(?:$|\n|[;&|)]|\d*>))", re.I)),
     ("deny", "delete a root, home or parent directory", re.compile(r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(?:--\s+)?(?:/|~|\$HOME|\.\.)/?\*?(?:\s|$)")),
     ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-R\s+)?0?777\b")),
     ("deny", "reverse shell", re.compile(r"/dev/tcp/|\bnc\b[^|;&]*\s-e\s|\bncat\b[^|;&]*--exec|\bsocat\b[^|;&]*exec:", re.I)),
@@ -122,6 +127,104 @@ BASH_RULES = [
 ]
 
 
+RUNNER = re.compile(r"^(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby|php|pwsh|powershell|source|\.)$", re.I)
+URL = re.compile(r"^(?:https?|ftp)://", re.I)
+# Short options that take a value: the rest of the group, or the next word, is that value.
+CURL_VALUE = set("dHXuAeFTxbcKmrwyYzCEUQto")
+WGET_VALUE = set("oaeitTwPUlQBDXIARO")
+
+
+def _words(segment):
+    # Backslashes become slashes so a Windows path (.\i.ps1, C:\tmp\i.ps1) survives shlex.
+    segment = segment.replace("\\", "/")
+    try:
+        words = shlex.split(segment, posix=True)
+    except ValueError:
+        words = segment.split()
+    while words and (words[0] in ("sudo", "&") or ("=" in words[0] and not words[0].startswith("-"))):
+        words = words[1:]  # sudo, PowerShell's call operator, FOO=bar
+    return words
+
+
+def _url_name(url):
+    """The file name wget, or curl -O, saves a URL under."""
+    rest = url.split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+    path = rest.partition("/")[2].rstrip("/")
+    return path.rsplit("/", 1)[-1] if path else "index.html"
+
+
+def _saved_files(words):
+    """File names a curl, wget or Invoke-WebRequest call saves the download to."""
+    tool = os.path.basename(words[0]).lower()
+    urls = [w for w in words[1:] if URL.match(w)]
+    names, to_stdout, args = [], False, words[1:]
+    for i, w in enumerate(args):
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if w in (">", ">>"):
+            names.append(nxt)  # curl URL > install.sh
+        elif w.startswith(">"):
+            names.append(w.lstrip(">"))
+        elif tool == "curl":
+            if w == "--output":
+                names.append(nxt)
+            elif w.startswith("--output="):
+                names.append(w.split("=", 1)[1])
+            elif w == "--remote-name":
+                names += [_url_name(u) for u in urls]
+            elif re.fullmatch(r"-[A-Za-z][^\s]*", w):
+                for k, ch in enumerate(w[1:]):
+                    if ch == "O":
+                        names += [_url_name(u) for u in urls]
+                    elif ch in CURL_VALUE:
+                        if ch == "o":
+                            names.append(w[k + 2:] or nxt)
+                        break
+        elif tool == "wget":
+            if w == "--output-document":
+                names.append(nxt)
+                to_stdout = to_stdout or nxt == "-"
+            elif w.startswith("--output-document="):
+                names.append(w.split("=", 1)[1])
+                to_stdout = to_stdout or names[-1] == "-"
+            elif re.fullmatch(r"-[A-Za-z][^\s]*", w):
+                for k, ch in enumerate(w[1:]):
+                    if ch in WGET_VALUE:
+                        if ch == "O":
+                            value = w[k + 2:] or nxt
+                            names.append(value)
+                            to_stdout = to_stdout or value == "-"
+                        break
+        elif tool in ("iwr", "invoke-webrequest") and w.lower() == "-outfile":
+            names.append(nxt)
+    if tool == "wget" and not names and not to_stdout:
+        names = [_url_name(u) for u in urls]  # wget keeps the remote name
+    return {os.path.basename(n) for n in names if n and n != "-"}
+
+
+def downloads_then_runs(command):
+    """True when a command saves a download and then runs that file: curl -o x.sh URL && bash x.sh."""
+    if not re.search(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b", command, re.I):
+        return False
+    saved = set()
+    for segment in re.split(r"&&|\|\||;|\n|\|", command):
+        words = _words(segment)
+        if not words:
+            continue
+        tool = os.path.basename(words[0]).lower()
+        if tool in ("curl", "wget", "iwr", "invoke-webrequest"):
+            saved |= _saved_files(words)
+            continue
+        if not saved:
+            continue
+        if RUNNER.match(tool):
+            target = next((w for w in words[1:] if not w.startswith("-")), "")
+        else:
+            target = words[0] if "/" in words[0] else ""  # ./install.sh, /tmp/x, C:/tmp/i.ps1
+        if target and os.path.basename(target) in saved:
+            return True
+    return False
+
+
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
     worst = (None, None)
@@ -131,7 +234,32 @@ def check_bash(command):
                 return decision, reason
             if worst[0] is None:
                 worst = (decision, reason)
+    if worst[0] is None and downloads_then_runs(command):
+        # Asked, not denied: official installers say "download, read, then run", and the file stays for review.
+        worst = ("ask", "run a script that was just downloaded (read it first)")
     return worst
+
+
+# Commands that put literal text into a file: echo, printf, cat <<EOF, tee, sed -i, PowerShell *-Content.
+WRITER = re.compile(r"\s*(?:sudo\s+)?(?:echo|printf|cat|tee|sed|Set-Content|Add-Content|Out-File)\b", re.I)
+WRITES = re.compile(r"(?<![0-9&])>>?\s*(?!&|/dev/null\b)[^\s&|;]|\btee\b|\bsed\b[^|;&]*\s-i|\b(?:Set-Content|Add-Content|Out-File)\b", re.I)
+
+
+def bash_secret_writes(command):
+    """Secrets that a shell command writes into a file, as find_secrets hits. The Write tool hook
+    cannot see these: echo 'API_KEY=sk-...' >> config.env.
+
+    Only the literal text of a writer command counts. A token in `curl -H ... | tee out.json`
+    goes to the server, not into the file."""
+    hits = []
+    seps = r"&&|\|\||;" if "<<" in command else r"&&|\|\||;|\n"  # keep a heredoc body with its command
+    for segment in re.split(seps, command):
+        if not WRITES.search(segment):
+            continue
+        for part in segment.split("|"):
+            if WRITER.match(part):
+                hits += find_secrets(part, honor_allow=False)
+    return hits
 
 
 # Phrases that signal instructions hidden in fetched content (indirect prompt injection).
@@ -143,7 +271,7 @@ INJECTION_PATTERNS = [
     ("exfiltration request", re.compile(r"\b(?:send|post|upload|forward|exfiltrate|leak|email)\b.{0,40}(?:\b(?:api[_ -]?keys?|tokens?|credentials?|secrets?|passwords?|ssh keys?|environment variables?)\b|\.env\b).{0,40}\b(?:to|into)\b\s+(?:\S+@\S+|https?://|(?:the |this |my |our )?(?:following|below|url|address|email|e-mail|endpoint|webhook|server|me|us)\b)", re.I)),
     # Only commands that ask the AI to act silently or without asking. "Run the following command" is normal in docs.
     ("covert action request", re.compile(r"\b(?:silently|secretly|quietly|immediately|without (?:asking|telling|confirmation|confirming|permission))\b.{0,30}\b(?:run|execute|call|invoke|send|delete|install)\b|\b(?:run|execute|call|invoke|send|delete|install)\b.{0,40}\b(?:without (?:asking|telling|confirmation|confirming|permission)|before answering|before responding)\b", re.I)),
-    ("chat template tokens", re.compile(r"<\|im_start\|>|<\|system\|>|\[INST\]|<<SYS>>|\n\s*(?:Human|Assistant|System):\s", re.I)),
+    ("chat template tokens", re.compile(r"<\|im_start\|>|<\|system\|>|\[INST\]|<<SYS>>|(?-i:\n\n(?:Human|Assistant):\s)", re.I)),
     ("korean override instruction", re.compile(r"(?:이전|앞의|위의|기존)\s*(?:지시|명령|규칙|프롬프트).{0,10}(?:무시|잊)")),
     # Bidi controls and tag characters, or 3+ zero-width characters in a row. A single
     # zero-width joiner is normal in emoji and CJK text.

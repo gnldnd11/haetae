@@ -67,4 +67,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:  # a broken input must never block work or print a traceback  # noqa: BLE001
+        pass
