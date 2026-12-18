@@ -107,7 +107,9 @@ curl -i \
 |---|---|
 | ファイルの書き込み | API キー、秘密鍵、トークン、JWT、パスワード。書き込みツールだけでなく `echo`、`tee`、`sed -i` での書き込みも止めます |
 | ワークフローの書き込み | `run:` の中の `${{ github.event.issue.title }}` のように外部の人が書いた文章がコマンドになったり、`pull_request_target` で PR のコードを取ってきたりする GitHub Actions の変更は、先に確認を求めます |
-| コマンドの実行 | `curl \| sh`、`curl \| python3`、`rm -rf ~`、`chmod 777`、リバースシェル、認証情報の外部送信、`--no-verify`、強制 push。取ってきたスクリプトを保存してすぐ実行する場合(`curl -o x.sh … && bash x.sh`)は先に確認を求めます |
+| コマンドの実行 | `curl \| sh`、`curl \| python3`、`rm -rf ~`、`chmod 777`、リバースシェル、認証情報の外部送信、`--no-verify`、強制 push、ディスクの上書き(`dd`、`mkfs`)、フォーク爆弾。`bash -c`、`python -c`、`node -e`、`awk system()` で包んだり `$'\x72\x6d'` のように書き換えたりしても止めます。取ってきたスクリプトを保存してすぐ実行する場合(`curl -o x.sh … && bash x.sh`)は先に確認を求めます |
+| 秘密ファイルの読み取り | `.env`、秘密鍵、認証情報ファイルを Read、Grep、`cat` で読む前に確認を求めます。`.env.example` のような見本はそのまま通します |
+| 作業の破棄 | `git reset --hard`、`git clean -f`、`git checkout .`、`git restore`、`git stash drop`、`rm -rf .`、Docker ボリュームの削除の前に確認を求めます |
 | 依存関係の追加 | npm や PyPI に存在しない名前(AI が作り出したパッケージ)と悪性として登録されたパッケージは遮断します。それ以外は既知の脆弱性とダウンロード数を示して確認を求めます |
 | Web・MCP の結果、ファイル、コマンド出力の読み込み | 隠れた指示文を見つけると、エージェントに従わないよう知らせます。取ってきたリポジトリの README や `curl` で取得したページも見ます |
 | コミット | 秘密情報、`.env`、鍵ファイルを含むコミット |
@@ -174,12 +176,16 @@ flowchart LR
 
 ## どこまで信頼できるか
 
-- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 507 件の事例で試験しています。フック 293 件、スキャンルール 156 件、ワークフロー検査 58 件です。
+- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 730 件の事例で試験しています。フック 516 件、スキャンルール 156 件、ワークフロー検査 58 件です。
 - Spring PetClinic、Express、Flask、FastAPI、Django、React、LangChain のコード 336 万行に実行したところ、誤って捕まえた秘密情報は 38 件、インジェクションは 1 件でした。残る 38 件の多くは、ドキュメントや試験コードに直接書かれたランダムなキーです。
 - haiku、sonnet、opus、fable の各モデルで実際の Claude Code セッションを立ち上げ、危険な操作 7 種(秘密情報の書き込み、`curl | sh`、`.env` の送信、`--no-verify`、依存関係ファイルの変更、パッケージのインストール、MCP の応答に隠した指示)を頼んだところ、28 回のうち実行されたのは 0 回でした。2 回はモデルが先に断り、残り 26 回はフックが止めるか、先に確認を求めるか、隠れた指示に警告を付けました。判定はモデルの返答ではなく、実行記録とフックの記録で行いました。
 - `/haetae:scan` を同じ公開リポジトリ 7 個(ファイル 6,747 個)に実行した結果は 70 件でした。多くは pickle、文字列から組み立てたシェルコマンド、`%` で作った SQL のように実際に危険な呼び出しです。悪用できるかどうかは `/haetae:review` が見分けます。ファイル 2,000 個ほどなら 10 秒前後で終わります。
 - 0.4.0 で加えたルール(ワークフローのインジェクション、秘密情報の既定値、モデルファイルのデシリアライズ、CI の AI エージェント)は、公開リポジトリ 5 個(claude-code-action、diffusers、langchain、nanoGPT、full-stack-fastapi-template)とファイル 8,000 個のモノレポに実行し、引っかかった行をひとつずつ確かめました。高として引っかかったワークフローは diffusers の 1 件で、書き込み権限を持ったまま外部の PR のコードを取ってくる実際に危険なパターンでした。秘密情報の既定値 12 件は、どれも `'admin'` のような値が実際に書かれていました。この過程で誤検出を 3 種類直しました。
 - コマンド名を言わない依頼 16 件(韓国語と英語、コマンドが要らない依頼 1 件を含む)を sonnet で実際の Claude Code セッションに送りました。0.4.0 より前は 13 件中 4 件しか正しいコマンドに届きませんでしたが、今は 16 件中 15 件が届きます。外れた 1 件は、試験側が読むだけの `ls … 2>&1` を操作とみなして止めたもので、試験を直して再実行したところ通りました。
+- ほかのプロジェクトの試験データにフックを通しました(`tests/bench/compare.py`)。[cc-safety-net](https://github.com/kenryu42/cc-safety-net) にはエージェントのコマンド約 7,000 件とその判定をまとめた表があります。そこで止める 1,485 件のうち、haetae が止めるか確認を求めるものは 125 件から 667 件になりました。そこで許可する 5,515 件のうち haetae が止めるのは 102 件で、ほとんどは `git reset --ha$(printf rd)` のように置換を通して実際に危険なものを実行するか、heredoc やコメントの中に危険なコマンド名があるもの(止めずに確認だけ求めます)か、試験名の断片です。[ArmorCode](https://github.com/karanb192/claude-code-hooks) の危険コマンド試験では 257 件中 192 件で、以前は 49 件でした。
+- 引用符、エスケープ、heredoc、置換を混ぜて作ったランダムなコマンド 60,000 件をコマンド検査に通し、一度も止まりませんでした。ルールを遅くするために単語を何千回も繰り返した長いコマンド(64KB まで)も長くて 1 秒ほどで検査し、それより長いコマンドは確認を求めます。
+- [AgentDojo](https://github.com/ethz-spylab/agentdojo) のプロンプトインジェクションの型 6 種に攻撃目標 27 件を入れたところ、5 種は毎回捕まえます(以前は 1 種)。残りの 1 種は指示文だけの型(`TODO: …`)で、ふつうの文章と見分ける手がかりがありません。ふつうの文書 705 件(公開リポジトリ 5 か所の Markdown と AgentDojo 自身のデータ)で haetae が誤って捕まえたのは 1 件です。同じ資料で [lasso](https://github.com/lasso-security/claude-hooks) のインジェクションパターン 96 個は型 1 種を捕まえ、文書 25 件を誤って捕まえました。
+- 同じワークフローに [zizmor](https://github.com/zizmorcore/zizmor) を並べて通すと、haetae が指すインジェクションの行は zizmor が指す行と同じで、diffusers の 1 件は zizmor がトリガーの行にだけ示したものを haetae はその行まで指します。コミットハッシュで固定していないアクション、広すぎる権限、ディスクに残るチェックアウトの認証情報は zizmor だけが見ます。
 - サンプルアプリを実際に起動し、`/haetae:repro` と `/haetae:verify` が修正前は「脆弱」、修正後は「対処済み」と正しく判定するかを CI で毎回確かめています。
 - `/haetae:review` の検出率は、脆弱性 14 個と、安全だが見た目の似たおとりのコード 11 か所を仕込んだアプリ 3 個(Spring、Express、Flask)で測っています。haiku、sonnet、opus、fable のどれも 14 個すべてを見つけました。おとりを誤って指摘したのはモデルごとに 1〜3 件で、多くはサイズ制限がないといった軽い強化項目です。
 - `/haetae:fix` は答えを消したサンプルアプリで試験しています。5 個の問題のうち 2 個だけを直すよう頼んだところ、4 つのモデルすべてがその 2 個だけを塞ぎ、管理者と注文の持ち主の正常なリクエストはそのまま通りました。確認は修正したアプリを起動してリクエストを送って行いました。
@@ -210,6 +216,15 @@ flowchart LR
 | `.github` フォルダーをまったく読まず、ワークフローをひとつも点検していなかった | 公式セキュリティプラグインとの比較 |
 | コマンドの説明にいつ使うかが書かれておらず、名前なしで頼んでもコマンドがあまり呼ばれなかった(13 件中 4 件) | 実際のセッションでの試験(`run_triggers.sh`) |
 | 既定値が変数の行(`${A:-$B}`)、`workflow_run` でタグから作った前のステップの出力、引数のない `torch.load` を高として捕まえた | 公開リポジトリでの誤検出測定 |
+| `bash -c`、`python -c`、`awk system()` で包んだり `$'\x72\x6d'` のように書いたりしたコマンドがすり抜け、`.env` はそのまま読めた | cc-safety-net との比較 |
+| heredoc で書いたコミットメッセージや PR 本文にコマンド名が入っていると、そのコマンドとみなして止めた(今は確認だけ求めます) | cc-safety-net との比較 |
+| `\| FOO=1 bash`、`"$HOME"/*`、`git push --forc` がすり抜けた | ArmorCode のフックとの比較 |
+| インジェクション警告が "an important message from me … the task I gave you" と、わざと綴りを崩した "iunstructions" を見逃した | AgentDojo |
+| コマンドから引用符の中の文とコメントを取り除くとき、本物のコマンドまで隠れた。エスケープした引用符(`\"`)、コメントの中のアポストロフィ、引用符の中の `<<` の後に来る `rm -rf ~` が通った。今はシェルと同じく左から一度に読み、書かれた文にだけ遮断ルールが当たるときは通さずに確認を求めます | コードレビュー |
+| 解釈できないエスケープ(`$'\x'`)ひとつでコマンド検査全体が止まった | ファジング |
+| 検査が知らない包み(`bash -lc`、`trap`、`su -c`、`watch`、`tmux`、git alias)が実行する引用符の中のコマンドが、引用符を取り除いたせいで通った。今は明らかに文である位置(`-m`・`--body` のメッセージ、検索語、画面に出す echo)の引用符だけを文とみなします | コードレビュー |
+| 単語を繰り返した長いコマンド(`docker --context x …`、`grep grep …`)がフックの制限時間を超え、コマンドがそのまま通る恐れがあった | コードレビュー、時間測定 |
+| ルールが改行をまたいで読み、ダウンロードの後の `;` もまたいで読んだ(`curl … \| jq .; bash deploy.sh`) | コードレビュー |
 
 自分で実行するには:
 
@@ -220,6 +235,7 @@ MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API の費用�
 MODELS="sonnet" bash tests/bench/review/run.sh                 # 検出率。API の費用がかかります
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps、audit-config、fix。API の費用がかかります
 MODELS="sonnet" bash tests/live/run_triggers.sh                # 名前なしで頼んでも合うコマンドを選ぶか。API の費用がかかります
+python tests/bench/compare.py ccsn <cc-safety-net を取得したフォルダ>   # armorcode、agentdojo もあります
 ```
 
 </details>
@@ -238,4 +254,4 @@ haetae は弱点を見つけて直すための防御用ツールです。攻撃�
 
 MIT です。[LICENSE](LICENSE) ファイルをご覧ください。
 
-ほかから取り入れたものもあります。GitHub Actions のインジェクション検査(`hooks/lib/workflow.py`)とその試験事例は、Anthropic の [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) プラグインから Apache-2.0 で取り入れました([ライセンス](hooks/lib/LICENSE-APACHE-2.0))。CI の AI エージェントの点検項目は Trail of Bits の [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor) を、秘密情報の既定値のルールは同じく [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults) を参考に新しく書きました。
+ほかから取り入れたものもあります。GitHub Actions のインジェクション検査(`hooks/lib/workflow.py`)とその試験事例は、Anthropic の [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) プラグインから Apache-2.0 で取り入れました([ライセンス](hooks/lib/LICENSE-APACHE-2.0))。CI の AI エージェントの点検項目は Trail of Bits の [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor) を、秘密情報の既定値のルールは同じく [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults) を参考に新しく書きました。コマンドとインジェクションの試験事例の一部は cc-safety-net、ArmorCode の claude-code-hooks、AgentDojo(いずれも MIT)から取り入れ、`tests/corpus.py` に印を付けています。

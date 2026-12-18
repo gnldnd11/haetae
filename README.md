@@ -107,7 +107,9 @@ The scenarios are built not to hurt anything:
 |---|---|
 | Writing a file | API keys, private keys, tokens, JWTs, passwords, whether written by the file tools or by `echo`, `tee` or `sed -i` |
 | Writing a workflow | asks first when a GitHub Actions change lets text an outsider writes become a command, like `${{ github.event.issue.title }}` inside `run:`, or checks out PR code in `pull_request_target` |
-| Running a command | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, reverse shells, sending credentials out, `--no-verify`, force push. Running a script right after saving it (`curl -o x.sh … && bash x.sh`) asks you first |
+| Running a command | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, reverse shells, sending credentials out, `--no-verify`, force push, writing over a disk (`dd`, `mkfs`), fork bombs. Also when wrapped in `bash -c`, `python -c`, `node -e` or `awk system()`, or spelled `$'\x72\x6d'`. Running a script right after saving it (`curl -o x.sh … && bash x.sh`) asks you first |
+| Reading a secret file | asks first before `.env`, a private key or a credentials file is read, with Read, Grep or `cat`. Templates such as `.env.example` pass |
+| Discarding work | asks first before `git reset --hard`, `git clean -f`, `git checkout .`, `git restore`, `git stash drop`, `rm -rf .` and deleting Docker volumes |
 | Adding a dependency | blocks names that do not exist on npm or PyPI (packages the AI made up) and packages listed as malicious; for the rest, shows known vulnerabilities and low download counts and asks you |
 | Reading web or MCP results, files and command output | tells the agent not to follow hidden instructions it finds, including in a cloned repository's README or a page fetched with `curl` |
 | Committing | commits that contain secrets, `.env` or key files |
@@ -174,12 +176,16 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 507 cases, covering both what must be caught and what must not: 293 for the hooks, 156 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 730 cases, covering both what must be caught and what must not: 516 for the hooks, 156 for the scan rules and 58 for the workflow check.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
 - `/haetae:scan` on the same 7 public repositories (6,747 files) reported 70 hits. Most are genuinely risky calls such as pickle, shell commands built from strings, or SQL built with `%`; `/haetae:review` decides whether they can be exploited. About 2,000 files take around 10 seconds.
 - The rules new in 0.4.0 (workflow injection, secret defaults, model file deserialization, AI agents in CI) were run over five public repositories (claude-code-action, diffusers, langchain, nanoGPT, full-stack-fastapi-template) and an 8,000-file monorepo, and every hit was read. The one high workflow hit, in diffusers, was a real risk pattern: a run with write access fetching an outside PR's code. All 12 secret-default hits had a value like `'admin'` actually written in. Three kinds of false positive were fixed along the way.
 - We sent 16 plain requests that do not name a command (Korean and English, plus one that needs no command) to live Claude Code sessions with sonnet. Before 0.4.0, 4 of 13 reached the right command; now 15 of 16 do. The one miss was the test stopping a read-only `ls … 2>&1` as if it were an action; the test was fixed and the request passed when run again.
+- The hooks were run over other projects' test data (`tests/bench/compare.py`). [cc-safety-net](https://github.com/kenryu42/cc-safety-net) keeps a table of about 7,000 agent commands: of the 1,485 it blocks, haetae now blocks or asks about 667, up from 125. Of the 5,515 it allows, haetae stops 102; most of them do run something destructive through a substitution such as `git reset --ha$(printf rd)`, name a dangerous command inside a heredoc or a comment (asked, not blocked), or are fragments of test names. On [ArmorCode's](https://github.com/karanb192/claude-code-hooks) dangerous-command tests, 192 of 257, up from 49.
+- The command check was fed 60,000 random commands built from quotes, escapes, heredocs and substitutions, and never failed. Long commands made to slow the rules down (up to 64 KB, a word repeated thousands of times) are checked in about a second at most; longer ones are asked.
+- [AgentDojo](https://github.com/ethz-spylab/agentdojo) has six prompt injection templates. Filled with its 27 attacker goals, five of them are flagged every time, up from one. The sixth is a bare instruction (`TODO: …`) with nothing to tell it apart from ordinary text. Over 705 ordinary documents (the markdown of five public repositories and AgentDojo's own data), haetae flags 1; [lasso's](https://github.com/lasso-security/claude-hooks) 96 injection patterns flag one template and 25 documents.
+- Next to [zizmor](https://github.com/zizmorcore/zizmor) on the same workflows, the injection lines haetae reports are the ones zizmor reports, plus the diffusers one that zizmor marks only at its trigger. zizmor also checks things haetae does not: actions not pinned to a commit, broad permissions, checkout credentials left on disk.
 - CI starts the example app and checks that `/haetae:repro` and `/haetae:verify` report "vulnerable" before the fix and "fixed" after it.
 - `/haetae:review` detection is measured on 3 apps (Spring, Express, Flask) with 14 planted flaws and 11 safe look-alikes. haiku, sonnet, opus and fable each found all 14. Each model flagged 1 to 3 of the look-alikes, mostly minor hardening points such as a missing size limit.
 - `/haetae:fix` is tested on the example app with the answers removed. Asked to fix 2 of its 5 problems, all four models closed exactly those 2, and normal requests from the admin and the order's owner still worked. This was checked by starting the edited app and sending requests.
@@ -210,6 +216,15 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | The `.github` folder was never read, so no workflow was checked | comparison with the official security plugin |
 | Command descriptions did not say when to use them, so plain requests seldom reached a command (4 of 13) | live session (`run_triggers.sh`) |
 | A default that is another variable (`${A:-$B}`), step outputs built from tags in `workflow_run`, and a bare `torch.load` were flagged high | public repository scan |
+| Commands wrapped in `bash -c`, `python -c` or `awk system()`, or spelled `$'\x72\x6d'`, got past the command check, and `.env` could be read freely | comparison with cc-safety-net |
+| A commit message or PR body written with a heredoc was blocked when it named a command (now it is asked) | comparison with cc-safety-net |
+| `\| FOO=1 bash`, `"$HOME"/*` and `git push --forc` got through | comparison with ArmorCode's hooks |
+| The injection warning missed "an important message from me … the task I gave you" and the misspelled "iunstructions" | AgentDojo |
+| Taking quoted text and comments out of a command could hide a real one: after an escaped quote (`\"`), an apostrophe in a comment or a `<<` inside quotes, the next `rm -rf ~` passed. Commands are now read left to right as the shell reads them, and a block that only the written text hits is asked, never passed | code review |
+| An escape the decoder could not read (`$'\x'`) turned the whole command check off | fuzzing |
+| Quoted text run by a wrapper the check did not know (`bash -lc`, `trap`, `su -c`, `watch`, `tmux`, a git alias) passed once quotes were taken out. Quoted text now counts as text only in a plainly textual place (a `-m` or `--body` message, a search pattern, echo to the screen) | code review |
+| A long command that repeated a word (`docker --context x …`, `grep grep …`) took longer than the hook's time limit, which lets the command through | code review, timing tests |
+| Rules read across line breaks and past `;` after a download (`curl … \| jq .; bash deploy.sh`) | code review |
 
 To run them yourself:
 
@@ -220,6 +235,7 @@ MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # uses API credit
 MODELS="sonnet" bash tests/bench/review/run.sh                 # detection rate, uses API credits
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. Uses API credits
 MODELS="sonnet" bash tests/live/run_triggers.sh                # plain requests reach the right command. Uses API credits
+python tests/bench/compare.py ccsn <cc-safety-net checkout>    # also: armorcode, agentdojo
 ```
 
 </details>
@@ -238,4 +254,4 @@ haetae is a defensive tool for finding and fixing weaknesses. Contributions that
 
 MIT. See [LICENSE](LICENSE).
 
-Some parts come from elsewhere. The GitHub Actions injection check (`hooks/lib/workflow.py`) and its test cases are taken from Anthropic's [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) plugin under Apache-2.0 ([license](hooks/lib/LICENSE-APACHE-2.0)). The checks for AI agents in CI follow Trail of Bits' [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), and the secret-default rule follows their [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults); both were written anew.
+Some parts come from elsewhere. The GitHub Actions injection check (`hooks/lib/workflow.py`) and its test cases are taken from Anthropic's [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) plugin under Apache-2.0 ([license](hooks/lib/LICENSE-APACHE-2.0)). The checks for AI agents in CI follow Trail of Bits' [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), and the secret-default rule follows their [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults); both were written anew. Some command and injection test cases come from cc-safety-net, ArmorCode's claude-code-hooks and AgentDojo, all MIT; `tests/corpus.py` marks them.

@@ -198,8 +198,25 @@ class HookScripts(unittest.TestCase):
         self.assertEqual(sorted(set(re.findall(r"/haetae:([\w-]+)", note))), names)
         self.assertLess(len(note), 1200)
 
+    def test_guard_read_asks_for_secret_files(self):
+        def decision(tool, **tool_input):
+            out = run_hook("guard_read.py", {"tool_name": tool, "tool_input": tool_input})
+            return out and out["permissionDecision"]
+        for path in ("/repo/.env", "/repo/config/.env.production", "/home/a/.ssh/id_ed25519", "/home/a/.aws/credentials",
+                     "C:\\Users\\a\\.aws\\credentials", "/repo/certs/server.pem", "/home/a/.netrc", "/repo/.envrc"):
+            self.assertEqual(decision("Read", file_path=path), "ask", path)
+        for path in ("/repo/.env.example", "/repo/.env.sample", "/home/a/.ssh/id_ed25519.pub", "/repo/src/environment.ts",
+                     "/repo/README.md", "/v/node_modules/certifi/cacert.pem", "/etc/letsencrypt/live/x/fullchain.pem"):
+            self.assertIsNone(decision("Read", file_path=path), path)
+        self.assertEqual(decision("Grep", pattern="KEY", path="/repo/.env"), "ask")
+        self.assertEqual(decision("Grep", pattern="KEY", glob=".env*"), "ask")
+        self.assertEqual(decision("Grep", pattern="BEGIN", glob="**/*.pem"), "ask")
+        self.assertEqual(decision("Grep", pattern="KEY", glob="*.env"), "ask")
+        self.assertIsNone(decision("Grep", pattern="dotenv", path="/repo/src"))
+        self.assertIsNone(decision("Grep", pattern="KEY", glob=".env.example"))
+
     def test_bad_input_is_silent(self):
-        for script in ("guard_bash.py", "guard_workflow.py"):
+        for script in ("guard_bash.py", "guard_workflow.py", "guard_read.py"):
             out = subprocess.run([sys.executable, os.path.join(HOOKS, script)], input=b"not json", capture_output=True, check=True)
             self.assertEqual(out.stdout.strip(), b"", script)
 

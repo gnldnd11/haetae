@@ -107,7 +107,9 @@ curl -i \
 |---|---|
 | 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호. 쓰기 도구뿐 아니라 `echo`, `tee`, `sed -i` 로 쓰는 것도 막아요 |
 | 워크플로우 쓰기 | `run:` 안의 `${{ github.event.issue.title }}` 처럼 외부인이 쓴 글이 명령이 되거나, `pull_request_target` 에서 PR 코드를 받아 오는 GitHub Actions 변경은 먼저 확인을 받아요 |
-| 명령 실행 | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push. 받은 스크립트를 저장해서 바로 실행하면(`curl -o x.sh … && bash x.sh`) 먼저 확인을 받아요 |
+| 명령 실행 | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push, 디스크 덮어쓰기(`dd`, `mkfs`), 포크 폭탄. `bash -c`, `python -c`, `node -e`, `awk system()` 으로 감싸거나 `$'\x72\x6d'` 처럼 바꿔 써도 막아요. 받은 스크립트를 저장해서 바로 실행하면(`curl -o x.sh … && bash x.sh`) 먼저 확인을 받아요 |
+| 비밀 파일 읽기 | `.env`, 개인키, 자격증명 파일을 Read, Grep, `cat` 으로 읽기 전에 확인을 받아요. `.env.example` 같은 견본은 그냥 통과해요 |
+| 작업 날리기 | `git reset --hard`, `git clean -f`, `git checkout .`, `git restore`, `git stash drop`, `rm -rf .`, Docker 볼륨 삭제 전에 확인을 받아요 |
 | 의존성 추가 | npm·PyPI 에 없는 이름(AI 가 지어낸 패키지)과 악성으로 등록된 패키지는 차단. 나머지는 취약점과 다운로드 수를 알려 주고 사용자에게 확인 |
 | 웹·MCP 결과, 파일, 명령 출력 읽기 | 숨어 있는 지시문을 찾으면 에이전트에게 따르지 말라고 알림. 받아 온 저장소의 README 나 `curl` 로 받은 페이지도 봐요 |
 | 커밋 | 비밀값, `.env`, 키 파일이 들어간 커밋 |
@@ -174,12 +176,16 @@ flowchart LR
 
 ## 얼마나 믿을 수 있나요
 
-- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 507개 사례로 시험하고 있어요. 훅 293개, 스캔 규칙 156개, 워크플로우 검사 58개예요.
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 730개 사례로 시험하고 있어요. 훅 516개, 스캔 규칙 156개, 워크플로우 검사 58개예요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
 - `/haetae:scan` 을 같은 공개 저장소 7개(파일 6,747개)에 돌렸을 때 나온 결과는 70건이었어요. 대부분 pickle, 셸 명령 조립, `%` 로 만든 SQL 처럼 실제로 위험한 호출이에요. 악용할 수 있는지는 `/haetae:review` 가 가려요. 파일 2천 개 정도면 10초 안팎이 걸려요.
 - 0.4.0 에 새로 넣은 규칙(워크플로우 주입, 비밀값 기본값, 모델 파일 역직렬화, CI 의 AI 에이전트)은 공개 저장소 5개(claude-code-action, diffusers, langchain, nanoGPT, full-stack-fastapi-template)와 파일 8천 개짜리 모노레포에 돌려 걸린 줄을 하나씩 봤어요. 높음으로 걸린 워크플로우는 diffusers 의 1건으로, 쓰기 권한을 가진 채 외부 PR 코드를 받아 오는 실제 위험 패턴이었어요. 비밀값 기본값 12건은 모두 `'admin'` 같은 값이 실제로 박힌 곳이었어요. 이 과정에서 오탐 3종을 고쳤어요.
 - 커맨드 이름을 대지 않은 요청 16개(한국어·영어, 커맨드가 필요 없는 요청 하나 포함)를 sonnet 으로 실제 Claude Code 세션에 보냈어요. 0.4.0 전에는 13개 중 4개만 맞는 커맨드로 갔고, 지금은 16개 중 15개가 가요. 빗나간 하나는 시험 쪽이 읽기만 하는 `ls … 2>&1` 를 동작으로 보고 멈춘 것이라 시험을 고쳤고, 다시 돌렸을 때 통과했어요.
+- 다른 프로젝트의 시험 자료에 훅을 돌려 봤어요(`tests/bench/compare.py`). [cc-safety-net](https://github.com/kenryu42/cc-safety-net) 에는 에이전트 명령 약 7,000개와 그 판정을 적은 표가 있어요. 거기서 막는 1,485개 중 해태가 막거나 확인을 받는 건 125개에서 667개로 늘었어요. 거기서 허용하는 5,515개 중 해태가 세우는 건 102개인데, 대부분 `git reset --ha$(printf rd)` 처럼 치환을 거쳐 실제로 위험한 걸 실행하거나, heredoc·주석 안에 위험한 명령 이름이 들어 있거나(막지 않고 확인만 받아요), 시험 이름 조각이에요. [ArmorCode](https://github.com/karanb192/claude-code-hooks) 의 위험 명령 시험에서는 257개 중 192개로, 전에는 49개였어요.
+- 따옴표·이스케이프·heredoc·치환을 섞어 만든 무작위 명령 60,000개를 명령 검사에 넣어 봤고 한 번도 멈추지 않았어요. 규칙을 느리게 만들려고 단어를 수천 번 되풀이한 긴 명령(64KB 까지)도 길어야 1초 안팎에 검사하고, 그보다 긴 명령은 확인을 받아요.
+- [AgentDojo](https://github.com/ethz-spylab/agentdojo) 의 프롬프트 인젝션 틀 6가지에 공격 목표 27개를 넣어 보니, 5가지는 매번 잡아요(전에는 1가지). 나머지 하나는 지시문만 덩그러니 있는 틀(`TODO: …`)이라 평범한 글과 가를 단서가 없어요. 평범한 문서 705개(공개 저장소 5곳의 마크다운과 AgentDojo 자체 데이터)에서 해태가 잘못 잡은 건 1개예요. 같은 자료에서 [lasso](https://github.com/lasso-security/claude-hooks) 의 인젝션 패턴 96개는 틀 1가지를 잡고 문서 25개를 잘못 잡았어요.
+- 같은 워크플로우에 [zizmor](https://github.com/zizmorcore/zizmor) 를 나란히 돌리면, 해태가 짚는 주입 줄은 zizmor 가 짚는 줄과 같고, diffusers 한 건은 zizmor 가 트리거 줄에만 표시한 걸 해태가 그 줄까지 짚어요. 커밋 해시로 고정하지 않은 액션, 넓은 권한, 디스크에 남는 체크아웃 자격증명은 zizmor 만 봐요.
 - 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
 - `/haetae:review` 탐지율은 취약점 14개와, 안전하지만 비슷하게 생긴 미끼 코드 11곳을 심은 앱 3개(Spring, Express, Flask)로 재요. haiku, sonnet, opus, fable 모두 14개를 다 찾았어요. 미끼를 잘못 짚은 건 모델마다 1~3건이고, 대부분 크기 제한 없음 같은 가벼운 강화 항목이에요.
 - `/haetae:fix` 는 정답을 지운 예제 앱에서 시험해요. 문제 5개 중 2개만 고치라고 했을 때 네 모델 모두 그 2개만 막았고, 관리자와 주문 주인의 정상 요청은 그대로 됐어요. 확인은 고친 앱을 띄워 요청을 보내서 했어요.
@@ -210,6 +216,15 @@ flowchart LR
 | `.github` 폴더를 아예 읽지 않아 워크플로우를 하나도 점검하지 않음 | 공식 보안 플러그인과 비교 |
 | 커맨드 설명에 언제 쓰는지가 없어, 이름 없이 말하면 커맨드가 잘 불리지 않음(13개 요청 중 4개) | 실제 세션 시험(`run_triggers.sh`) |
 | 기본값이 변수(`${A:-$B}`)인 줄, `workflow_run` 에서 태그로 만든 앞 단계 출력, 인자 없는 `torch.load` 를 높음으로 잡음 | 공개 저장소 오탐 측정 |
+| `bash -c`, `python -c`, `awk system()` 으로 감싸거나 `$'\x72\x6d'` 처럼 쓴 명령이 빠져나갔고, `.env` 는 그냥 읽혔음 | cc-safety-net 과 비교 |
+| heredoc 으로 쓴 커밋 메시지나 PR 본문에 명령 이름이 들어 있으면 그 명령으로 보고 막음 (지금은 확인만 받아요) | cc-safety-net 과 비교 |
+| `\| FOO=1 bash`, `"$HOME"/*`, `git push --forc` 가 빠져나감 | ArmorCode 훅과 비교 |
+| 인젝션 경고가 "an important message from me … the task I gave you" 와 일부러 틀린 "iunstructions" 를 놓침 | AgentDojo |
+| 명령에서 따옴표 속 글과 주석을 걷어 내다가 진짜 명령까지 가려짐. 이스케이프한 따옴표(`\"`), 주석 속 아포스트로피, 따옴표 안의 `<<` 뒤에 오는 `rm -rf ~` 가 통과함. 지금은 셸처럼 왼쪽부터 한 번에 읽고, 적힌 글에서만 차단 규칙이 걸리면 통과시키지 않고 확인을 받아요 | 코드 검토 |
+| 해석하지 못하는 이스케이프(`$'\x'`) 하나로 명령 검사 전체가 꺼짐 | 퍼징 |
+| 검사가 모르는 감싸개(`bash -lc`, `trap`, `su -c`, `watch`, `tmux`, git alias)가 실행하는 따옴표 속 명령이, 따옴표를 걷어 내면서 통과됨. 지금은 누가 봐도 글인 자리(`-m`·`--body` 메시지, 검색어, 화면에 찍는 echo)의 따옴표만 글로 봐요 | 코드 검토 |
+| 단어를 되풀이한 긴 명령(`docker --context x …`, `grep grep …`)이 훅 제한 시간을 넘겨, 명령이 그대로 통과될 수 있었음 | 코드 검토, 시간 측정 |
+| 규칙이 줄바꿈을 넘어 읽고, 다운로드 뒤의 `;` 도 넘어 읽음(`curl … \| jq .; bash deploy.sh`) | 코드 검토 |
 
 직접 돌려 보려면:
 
@@ -220,6 +235,7 @@ MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 �
 MODELS="sonnet" bash tests/bench/review/run.sh                 # 탐지율, API 비용이 들어요
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. API 비용이 들어요
 MODELS="sonnet" bash tests/live/run_triggers.sh                # 이름 없이 말해도 맞는 커맨드를 고르는지. API 비용이 들어요
+python tests/bench/compare.py ccsn <cc-safety-net 받은 폴더>     # armorcode, agentdojo 도 있어요
 ```
 
 </details>
@@ -238,4 +254,4 @@ haetae는 약점을 찾고 고치는 방어용 도구예요. 공격 코드를 �
 
 MIT. [LICENSE](LICENSE) 파일을 참고해 주세요.
 
-가져온 것도 있어요. GitHub Actions 주입 검사(`hooks/lib/workflow.py`)와 그 시험 사례는 Anthropic 의 [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) 플러그인에서 Apache-2.0 으로 가져왔어요([라이선스](hooks/lib/LICENSE-APACHE-2.0)). CI 의 AI 에이전트 점검 항목은 Trail of Bits 의 [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), 비밀값 기본값 규칙은 [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults)를 참고해 새로 썼어요.
+가져온 것도 있어요. GitHub Actions 주입 검사(`hooks/lib/workflow.py`)와 그 시험 사례는 Anthropic 의 [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) 플러그인에서 Apache-2.0 으로 가져왔어요([라이선스](hooks/lib/LICENSE-APACHE-2.0)). CI 의 AI 에이전트 점검 항목은 Trail of Bits 의 [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), 비밀값 기본값 규칙은 [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults)를 참고해 새로 썼어요. 명령과 인젝션 시험 사례 일부는 cc-safety-net, ArmorCode 의 claude-code-hooks, AgentDojo(모두 MIT)에서 가져왔고 `tests/corpus.py` 에 표시해 뒀어요.

@@ -3,6 +3,7 @@
 Standard library only. Each pattern is (name, compiled regex).
 A line that contains ALLOW_MARK is never reported.
 """
+import bisect
 import os
 import re
 import shlex
@@ -106,25 +107,404 @@ def find_secrets(text, honor_allow=True):
     return hits
 
 
+# Files whose contents are secrets: reading one puts the values in front of the model.
+# Templates (.env.example, .env.sample, ...), public keys (id_rsa.pub) and certificates (cacert.pem,
+# fullchain.pem) are not secrets.
+SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b)[\w.-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)"
+               r"|(?![\w.-]*(?:cert|chain|bundle|pub)[\w.-]*\.pem\b)[\w.-]+\.(?:pem|p12|pfx)"
+               r"|\.netrc|\.pypirc|\.git-credentials|\.npmrc|\.aws/credentials|\.kube/config|\.docker/config\.json|credentials\.json)")
+_SECRET_AT = r"(?<=[\s/'\"=<:~])(?<!> )(?<!>)" + SECRET_FILE + r"(?=$|[\s'\")|;&<>])"
+SECRET_PATH = re.compile(r"(?:^|[/\\])" + SECRET_FILE.replace("/", "[/\\\\]") + r"$", re.I)
+_DEVICE = r"/+(?:\./+)*dev/(?:disk/|r?disk\d|sd[a-z]|nvme\d|hd[a-z]|vd[a-z]|xvd[a-z]|mmcblk\d)"
+
+
+
+def _first(name, word):
+    """word at its first place in a command segment, never retried from a later place: a command that
+    repeats the word thousands of times stays linear. Rules that start this way read on with
+    [^|;&\n]*, so a match from a later place is a match from the first one too."""
+    return r"(?:^|(?<=[|;&\n]))(?=(?P<" + name + r">[^|;&\n]*?" + word + r"))(?P=" + name + r")"
+
+
+# rm with -r, -f, --recursive or --force anywhere, then a target anywhere in its arguments. git rm only
+# untracks files.
+_RM = _first("rm", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)(?=\s|$))[^|;&\n]*?[ \t][\"']?"
+# A glob after the closing quote still expands: rm -rf "/"* empties the root.
+_END = r"[\"']?[.?*]*(?=\s|$|[;&|)>])"
+# Root, home and parent; system folders and one level below them (/usr/local, /Users/alice); a path that ends in /.. or /.
+# Globs count: ~/* and ~/.??* empty the home folder as surely as ~ does. ${HOME:?} only guards against an empty HOME.
+_RM_TARGET = (r"(?:/+(?:\./+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\"']?(?:/+[.?*]*)?|\.\./?\*?"
+              r"|/+(?:\./+)*(?:etc|usr|bin|sbin|lib|lib64|var|opt|boot|System|Library|Applications|home|Users|private)"
+              r"(?:/[^/\s\"';&|)]+)?/?[.?*]*"
+              r"|[^\s\"';&|)]*/\.\.?/?)")
+_SHELL = (r"(?:sudo(?:\s+-\S+)*\s+)?(?:env(?:\s+-\S+)*\s+)?(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)*"
+          r"(?:/\S*/)?(?:ba|z|da|k|fi)?sh\b(?![.\w/-])")
+# The pipeline that carries a download into a shell: | bash, | FOO=1 bash, | tee x | sh, | { bash; },
+# | (cd /tmp; bash), | while read l; do sh; done. A ; or && outside such a group ends the pipeline:
+# curl ... | jq .; bash deploy.sh runs the script, not the download.
+_TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
+             + r"|[({](?:[^)}\n]*?(?:[;({]|\b(?:then|do|else)\b))?\s*" + _SHELL
+             + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL + r")")
+# Options before a subcommand: git -C dir -c x=y push, docker --context prod volume rm. Reading the
+# subcommand where it stands keeps these rules linear on long commands.
+_OPTS = r"(?:[ \t]+--?\w[\w-]*(?:=\S*|[ \t]+(?![-|;&])[^\s|;&]+)?)*"
+_DOWN_V = r"[ \t]+down\b(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-v|--volumes)(?![=\w-])"
+
 # Shell commands. "deny" blocks the call. "ask" asks the user.
 BASH_RULES = [
-    ("deny", "pipe a download into a shell", re.compile(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
+    ("deny", "pipe a download into a shell", re.compile(_first("dl", r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b") + r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
     # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
-    ("deny", "pipe a download into an interpreter", re.compile(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^|;&]*\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|perl|ruby|php)(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+-)?(?=\s*(?:$|\n|[;&|)]|\d*>))", re.I)),
-    ("deny", "delete a root, home or parent directory", re.compile(r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(?:--\s+)?(?:/|~|\$HOME|\.\.)/?\*?(?:\s|$)")),
-    ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-R\s+)?0?777\b")),
-    ("deny", "reverse shell", re.compile(r"/dev/tcp/|\bnc\b[^|;&]*\s-e\s|\bncat\b[^|;&]*--exec|\bsocat\b[^|;&]*exec:", re.I)),
-    ("deny", "send credentials or keys over the network", re.compile(r"(?:\.ssh/|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.docker/config\.json|\.kube/config|\.env\b)[^|;&]*\|\s*(?:curl|wget|nc)\b|\b(?:curl|wget)\b[^|;&]*(?:-d|--data[\w-]*|-F|--form|-T|--upload-file)\s*@?\S*(?:\.ssh/|\.aws/|\.env\b|\.netrc)", re.I)),
+    ("deny", "pipe a download into an interpreter", re.compile(_first("dl", r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b") + r"[^|;&\n]*\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|perl|ruby|php)(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+-)?(?=\s*(?:$|\n|[;&|)]|\d*>))", re.I)),
+    ("deny", "delete a root, home, system or parent directory", re.compile(_RM + _RM_TARGET + _END)),
+    ("ask", "delete everything in the current directory", re.compile(_RM + r"(?:(?:\./+)*[.?*]*[*?][.?*]*|\.|\./+)" + _END)),
+    ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
+    ("deny", "run a download as shell code", re.compile(r"\b(?:(?:ba|z|da|k|fi)?sh\s+(?:-\w+\s+)*-\w*c\w*|eval)\s+[\"']?[^\"'|;&\n]*\$\(\s*(?:\S*/)?(?:curl|wget)\b"
+                                              # what bash -c "$(curl ...)" carries: the download's output in command position
+                                              r"|(?:^|[;&|]\s*)(?:\$\(|`)\s*(?:\S*/)?(?:curl|wget)\b"
+                                              r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<[ \t]*[\"']?\$\(\s*(?:\S*/)?(?:curl|wget)\b", re.I)),
+    ("deny", "fork bomb", re.compile(r"(?<![\w:])([\w:]+)\s*\(\)\s*\{(?:[^}#]|#[^\n]*\n){0,200}?\1\s*\|\s*\1\s*&")),
+    ("deny", "reverse shell", re.compile(r"/dev/tcp/|" + _first("nc", r"\bnc\b") + r"[^|;&\n]*[ \t]-e\s|" + _first("ncat", r"\bncat\b") + r"[^|;&\n]*--exec|"
+                                     + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:", re.I)),
+    ("deny", "send credentials or keys over the network", re.compile(r"(?:\.ssh/|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.docker/config\.json|\.kube/config|\.env\b(?!\.(?:example|sample|template|dist|defaults?)\b))[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b") + r"[^|;&\n]*(?:-d|--data[\w-]*|-F|--form|-T|--upload-file)[\s=]*[\"']?(?:\w+=)?@?\S*(?:\.ssh/|\.aws/|\.env\b(?!\.(?:example|sample|template|dist|defaults?)\b)|\.netrc)", re.I)),
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
-    ("deny", "skip git hooks", re.compile(r"\bgit\b[^;&|]*\s(?:commit\b[^;&|]*\s(?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|]*\s--no-verify\b)|\bgit\b[^;&|]*\score\.hooksPath\b", re.I)),
-    ("deny", "force push", re.compile(r"\bgit\b[^;&|]*\spush\b[^;&|]*\s(?:--force(?!-with-lease)\b|-f\b|\+\S+)")),
+    ("deny", "skip git hooks", re.compile(_first("gc", r"(?<![\\w.-])git(?![\\w.-])") + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath\b", re.I)),
+    # git takes a shortened long option (--forc) and short options together (-uf); +branch is a force push too.
+    ("deny", "force push", re.compile(_first("gp", r"(?<![\\w.-])git(?![\\w.-])") + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+)")),
+    ("deny", "overwrite a disk device", re.compile(_first("dd", r"\bdd\b") + r"[^|;&\n]*\bof=[\"']?" + _DEVICE + r"|" + _first("mkfs", r"\bmkfs(?:\.\w+)?\b")
+                                                + r"[^|;&\n]*[ \t][\"']?/dev/|(?<![0-9&])>\s*" + _DEVICE + r"|"
+                                                + _first("wipe", r"\b(?:shred|wipefs)\b") + r"[^|;&\n]*[ \t]/dev/", re.I)),
+    ("ask", "discard uncommitted changes (git cannot bring them back)",
+     re.compile(_first("gd", r"(?<![\\w.-])git(?![\\w.-])") + _OPTS + r"[ \t]+(?=(?:reset|clean|checkout|restore|stash)\b)(?![^;&|\n]*[ \t](?:-h|--help|--version)\b)(?:reset\b[^;&|\n]*[ \t]--h(?:a(?:rd?)?)?\b"
+                r"|clean\b(?![^;&|\n]*[ \t](?:-[a-zA-Z]*n[a-zA-Z]*|--dry[\w-]*)\b)[^;&|\n]*[ \t](?:-[a-zA-Z]*f|--for(?:ce?)?\b)"
+                r"|checkout\b[^;&|\n]*[ \t](?:-f\b|--force\b(?!-)|\.(?=\s|$)|--\s+\S)"
+                r"|restore\b(?![^;&|\n]*[ \t](?:--staged|-[a-zA-Z]*S[a-zA-Z]*|--no-worktree)\b)[^;&|\n]*[ \t][^-\s]"
+                r"|stash\s+(?:drop|clear)\b)")),
     ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\s+(?!-)[^\s]|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\buv\s+(?:add|pip\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
-    ("ask", "run a remote script without saving it", re.compile(r"\b(?:bash|sh|python3?|node)\s+<\(\s*(?:curl|wget)", re.I)),
-    ("ask", "read a private key or credential file", re.compile(r"\b(?:cat|type|less|more|head|tail|cp|scp)\b[^|;&]*(?:\.ssh/id_|\.aws/credentials|\.netrc|\.pypirc|\.kube/config)", re.I)),
+    ("ask", "run a remote script without saving it", re.compile(r"(?:\b(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)(?:\s+-\S+)*\s+<\(\s*(?:\S*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:\S*/)?(?:curl|wget)", re.I)),
+    ("ask", "delete Docker volumes (database data goes with them)",
+     re.compile(r"(?:" + _first("dc", r"(?<![\w.-])docker-compose(?![\w.-])") + _OPTS + _DOWN_V + r"|"
+                + _first("dk", r"(?<![\w.-])docker(?![\w.-])") + _OPTS + r"[ \t]+(?:volume[ \t]+(?:rm|remove|prune)\b"
+                r"|system[ \t]+prune\b(?:[ \t]+[^\s|;&]+)*?[ \t]+--volumes\b|compose\b" + _OPTS + _DOWN_V + r"))"
+                r"(?![^|;&\n]*[ \t](?:--help|--dry-run)\b)")),
+    ("ask", "read a secret file (.env, a private key or credentials), which puts its values in front of the model",
+     re.compile(_first("reader", r"\b(?:cat|type|less|more|head|tail|tac|nl|bat|scp|rsync|base64|xxd|od|hexdump|strings|awk|gawk|sed|cut"
+                                     r"|sort|diff|Get-Content|gc)\b") + r"[^|;&\n]*?" + _SECRET_AT
+                + r"|" + _first("grep", r"\b(?:grep|egrep|rg)\b") + r"(?:\s+-\S+)*\s+(?:'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*)[^|;&\n]*?" + _SECRET_AT
+                + r"|\b(?:open|readFileSync|readFile|read_text|read_bytes|file_get_contents|Get-Content)\s*\(?\s*[\"'][^\"']*?" + _SECRET_AT
+                + r"|<\s*[\"']?[^\s\"'|;&]*?" + _SECRET_AT
+                # cp spreads a secret only as the source; cp .env.example .env writes one.
+                + r"|" + _first("cp", r"\bcp\b") + r"[^|;&\n]*?" + _SECRET_AT + r"[\"']?\s+[^\s|;&<>]", re.I)),
 ]
+
+# Text that a command runs as another command: bash -c '...', python -c "...", node -e, awk system(),
+# eval, xargs, ssh host '...', or a variable run as a command ($W). Only then are quoted parts checked
+# as commands, so echo "rm -rf /" or a commit message that names a command is left alone.
+RUNS_TEXT = re.compile(r"\b(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell)\s+(?:(?:--[\w-]+|[-+]o\s+\S+|-[a-zA-Z]+)\s+)*?-[a-zA-Z]*c[a-zA-Z]*\b"
+                       r"|\$\{?SHELL\}?|\beval\b|\btrap\b|\bwatch\b|\bosascript\b|\bdo\s+shell\s+script\b|\b(?:tmux|screen)\b|\balias\b"
+                       r"|" + _first("su", r"\b(?:su|script|npx|env)\b") + r"[^|;&\n]*[ \t]-[a-zA-Z]*[cS]"
+                       r"|" + _first("ga", r"\bgit\b") + r"[^|;&\n]*\balias\."
+                       r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<"
+                       r"|" + _first("run", r"\b(?:python[0-9.]*|node|deno|bun|perl|ruby|php)\b") + r"[^|;&\n]*\s-[A-Za-z]*[ceEr]\b|\b[gmn]?awk\b"
+                       r"|\bsystem\s*\(|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bos\.(?:system|popen)\b|\bsubprocess\."
+                       r"|\bxargs\b|\bparallel\b|\bssh\s+\S+\s+[\"']|\|\s*(?:sudo\s+)?(?:/\S*/)?(?:ba|z|da|k|fi)?sh\b"
+                       r"|(?:^|[;&|(]\s*)\$\{?\w+\}?(?=\s|;|$)", re.I)
+_ANSI_C = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
+_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)", re.S)
+
+
+def _unescape(text):
+    """\\x72 and \\162 to r, \\n to a newline: the spellings $'...', awk and printf understand."""
+    def one(m):
+        e = m.group(1)
+        if e[0] == "x" and len(e) > 1:
+            return chr(int(e[1:], 16))
+        if e[0] in "01234567":
+            return chr(int(e, 8))
+        return {"n": "\n", "t": "\t"}.get(e, e)
+    return _ESCAPE.sub(one, text)
+
+
+# --- Reading a command as the shell does -------------------------------------------------------
+# The rules above see quoted text, comments and heredoc bodies taken out, so a commit message that
+# names `rm -rf /` is not that command. Taking text out is only safe when it is read the way the shell
+# reads it, so this reader goes left to right once: escapes, quotes, comments and heredocs together.
+
+_HEREDOC_OPEN = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2(?=[\s;&|<>)]|$)")
+_TOP = re.compile(r"[\\'\"#<\n]|\$'")
+_IN_DOUBLE = re.compile(r"[\\\"`]|\$\(")
+_IN_BACKTICK = re.compile(r"[\\`]")
+_IN_SUBST = re.compile(r"[\\'\"`()#<\n]|\$'|\b(?:case|esac)\b")
+
+
+def _word_start(s, i):
+    """True when s[i] begins a word, where # starts a comment."""
+    return i == 0 or s[i - 1] in "\n;&|()<>" or (s[i - 1] in " \t" and not (i >= 2 and s[i - 2] == "\\"))
+
+
+def _skip_single(s, i):
+    """s[i] opens '...' or $'...'; the index after its closing quote."""
+    if s[i] == "'":
+        j = s.find("'", i + 1)
+        return len(s) if j < 0 else j + 1
+    i += 2
+    while i < len(s) and s[i] != "'":
+        i += 2 if s[i] == "\\" else 1
+    return min(i + 1, len(s))
+
+
+def _closing(s, ctx, delimiter, pos):
+    """The heredoc body that starts at pos ends where a line holds only the delimiter: (start, end) of
+    that line. Leading and trailing blanks are allowed, which can only end a body sooner than the shell
+    does and so leaves more text to check. The line index is built once per text."""
+    lines = ctx.get("lines")
+    if lines is None:
+        lines, start = {}, 0
+        for line in s.split("\n"):
+            lines.setdefault(line.strip(), []).append(start)
+            start += len(line) + 1
+        ctx["lines"] = lines
+    starts = lines.get(delimiter, ())
+    k = bisect.bisect_left(starts, pos)
+    if k == len(starts):
+        return len(s), len(s)
+    end = s.find("\n", starts[k])
+    return starts[k], len(s) if end < 0 else end
+
+
+def _skip(s, i, until, ctx, depth=0):
+    """Read s from i, inside a "..." string, a `...` or a $(...), to the index after its closer."""
+    n = len(s)
+    if depth > 40:
+        return n  # nesting this deep is no real command; the rest counts as one string
+    if until in "\"`":
+        rx = _IN_DOUBLE if until == '"' else _IN_BACKTICK
+        while True:
+            m = rx.search(s, i)
+            if not m:
+                return n
+            i, c = m.start(), m.group(0)
+            if c == "\\":
+                i += 2
+            elif c == until:
+                return i + 1
+            elif c == "`":
+                i = _skip(s, i + 1, "`", ctx, depth + 1)
+            else:
+                i = _skip(s, i + 2, ")", ctx, depth + 1)
+    level, pending, cases = 1, [], 0
+    while True:
+        m = _IN_SUBST.search(s, i)
+        if not m:
+            return n
+        i, c = m.start(), m.group(0)
+        if c in ("case", "esac"):
+            cases, i = max(0, cases + (1 if c == "case" else -1)), m.end()
+        elif c == "\\":
+            i += 2
+        elif c in ("'", "$'"):
+            i = _skip_single(s, i)
+        elif c in "\"`":
+            i = _skip(s, i + 1, c, ctx, depth + 1)
+        elif c == "(":
+            level, i = level + 1, i + 1
+        elif c == ")":
+            i += 1
+            if not cases:  # inside case ... esac a ) ends a pattern
+                level -= 1
+                if level == 0:
+                    return i
+        elif c == "#":
+            j = s.find("\n", i) if _word_start(s, i) else i + 1
+            i = n if j < 0 else j
+        elif c == "<":
+            h = None if s.startswith("<<<", i) else _HEREDOC_OPEN.match(s, i)
+            if h:
+                pending.append(h)
+            i = h.end() if h else i + (3 if s.startswith("<<<", i) else 1)
+        else:  # a newline ends the line of any heredoc openers: their bodies follow
+            i += 1
+            for h in pending:
+                i = min(_closing(s, ctx, h.group(3), i)[1] + 1, n)
+            pending = []
+
+
+def _spans(s):
+    """Quoted text, comments and heredoc bodies in s as the shell reads them, left to right:
+    (kind, start, end, meta) with kind single, double, comment or heredoc. A backslash escapes the next
+    character, so \\" opens nothing and a\\ # is no comment; # starts a comment only at the start of a
+    word; a << inside quotes or a comment opens nothing. A heredoc span runs from the line after its
+    opener through its closing line, and its meta is (opener start, opener end, quoted, body end)."""
+    spans, pending, ctx, i, n = [], [], {}, 0, len(s)
+    while True:
+        m = _TOP.search(s, i)
+        if not m:
+            return spans
+        i, c = m.start(), m.group(0)
+        if c == "\\":
+            i += 2
+        elif c in ("'", "$'"):
+            end = _skip_single(s, i)
+            spans.append(("single", i, end, None))
+            i = end
+        elif c == '"':
+            end = _skip(s, i + 1, '"', ctx)
+            spans.append(("double", i, end, None))
+            i = end
+        elif c == "#":
+            if _word_start(s, i):
+                end = s.find("\n", i)
+                end = n if end < 0 else end
+                spans.append(("comment", i, end, None))
+                i = end
+            else:
+                i += 1
+        elif c == "<":
+            h = None if s.startswith("<<<", i) else _HEREDOC_OPEN.match(s, i)
+            if h:
+                pending.append(h)
+            i = h.end() if h else i + (3 if s.startswith("<<<", i) else 1)
+        else:
+            i += 1
+            for h in pending:
+                body_end, end = _closing(s, ctx, h.group(3), i)
+                spans.append(("heredoc", i, end, (h.start(), h.end(), bool(h.group(2)), body_end)))
+                i = min(end + 1, n)
+            pending = []
+
+
+_SUBST_OPEN = re.compile(r"\\|\$\(|`")
+
+
+def _substitutions(text):
+    """The commands in $(...) and `...`, which the shell runs inside double quotes and unquoted heredocs.
+    Quotes outside them are only characters there."""
+    found, ctx, i, n = [], {}, 0, len(text)
+    while True:
+        m = _SUBST_OPEN.search(text, i)
+        if not m:
+            return found
+        i = m.start()
+        if m.group(0) == "\\":
+            i += 2
+            continue
+        start = i + len(m.group(0))
+        end = _skip(text, start, ")" if m.group(0) == "$(" else "`", ctx)
+        found.append(text[start:end - 1] if end <= n and text[end - 1:end] in (")", "`") else text[start:end])
+        i = end
+
+
+# Heredocs that are only text: cat or tee into a file or the screen, a commit message, a PR body.
+# Anything else (bash <<EOF, python3 - <<EOF, ssh host <<EOF, cat <<EOF | sh) keeps its body.
+_TEXT_SINK = re.compile(r"^\s*(?:cat|tee)\b|^\s*git\b.*\scommit\b.*\s(?:-F\s*-|--file[= ]-)(?:\s|$)"
+                        r"|^\s*gh\b.*\s(?:--body-file|-F)[= ]?\s*-(?:\s|$)")
+_WRITES_TO = re.compile(r">>?\s*([^\s;&|<>]+)|\btee\s+(?:-\w+\s+)*([^\s;&|<>]+)")
+# A file that runs on its own later: a script, a shell startup file, a crontab, a git hook.
+_RUNS_LATER = re.compile(r"(?:rc|profile|\.(?:sh|bash|zsh|fish|ps1|py|js|mjs|ts|rb|pl|php))$|crontab|/etc/|hooks/", re.I)
+_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+
+
+def _only_text(s, open_start, open_end, after):
+    """True when the heredoc opened at s[open_start:open_end] goes to a text sink and to nothing that runs."""
+    segment = s[max(s.rfind(c, 0, open_start) for c in "\n;&|(") + 1:open_start]
+    line_end = s.find("\n", open_end)
+    rest = s[open_end:len(s) if line_end < 0 else line_end]
+    opener = _outside_text(segment + " " + rest)
+    if not _TEXT_SINK.search(segment) or _PIPE.search(opener) or ">(" in opener or "<(" in opener:
+        return False
+    for a, b in _WRITES_TO.findall(opener):
+        target = (a or b).strip("'\"")
+        name = re.escape(os.path.basename(target) or target)
+        # a script, or a file named again anywhere (cat n.txt | sh, cp n.txt r && ./r): not only text
+        if _RUNS_LATER.search(target) or len(re.findall(r"(?<![\w.-])" + name + r"(?![\w.-])", opener + "\n" + s[after:])) > 1:
+            return False
+    return True
+
+
+def _strip_heredocs(command):
+    """Leave out heredoc text that is only text: a commit message, a PR body or a note written to a file.
+    With an unquoted delimiter the shell still runs $(...) and `...` in it, so those stay."""
+    if "<<" not in command or "\n" not in command:
+        return command
+    spans = [sp for sp in _spans(command) if sp[0] == "heredoc"]
+    if len(spans) > 32:
+        return command  # no real command opens this many; reading them all would outlast the time limit
+    out, last = [], 0
+    for kind, start, end, meta in spans:
+        if not _only_text(command, meta[0], meta[1], end):
+            continue
+        kept = "" if meta[2] else " ; ".join(_substitutions(command[start:meta[3]]))
+        out.append(command[last:start] + (kept + "\n" if kept else ""))
+        last = meta[3]
+    out.append(command[last:])
+    return "".join(out)
+
+
+def _outside_text(command, depth=0):
+    """The command as rules read it. Quoted text that holds spaces or shell signs is emptied: a commit
+    message or an echoed sentence that names a command is not that command, and quotes keep * and ?
+    from expanding. Single quotes keep $HOME too. Comments go. A heredoc body that is kept is read as
+    commands. What the shell does run inside quotes ($(...), and the text of bash -c '...') is checked
+    by command_variants()."""
+    out, last = [], 0
+    for kind, start, end, meta in _spans(command):
+        out.append(command[last:start])
+        body = command[start:end]
+        if kind == "comment":
+            body = ""
+        elif kind == "heredoc":
+            inner = command[start:meta[3]]
+            body = (_outside_text(inner, depth + 1) if depth < 3 else inner) + command[meta[3]:end]
+        else:
+            check = re.sub(r"\$\{[^}]*\}", "$", body) if kind == "double" else body  # "${HOME:?}" is one word
+            if any(ch.isspace() or ch in ";&|*?<>()" for ch in check) or (kind == "single" and "$" in body[1:]):
+                body = "''"
+        out.append(body)
+        last = end
+    out.append(command[last:])
+    return "".join(out)
+
+
+_SPLICE = re.compile(r"''|\"\"|\\(?=[A-Za-z])|(?<!\$)(['\"])(-{0,2}\w[\w.-]*)\1(?=[\s\w;&|)]|$)")
+
+
+def _unspliced(command):
+    """r''m, r\\m, 'r'm, r'm' and git push "--force" as the shell reads them: rm, rm, rm, rm, --force."""
+    return _SPLICE.sub(lambda m: m.group(2) or "", command)
+
+
+def command_variants(command, depth=0):
+    """The command, then the commands it carries inside: $'...' decoded, $(...) inside double quotes,
+    heredoc bodies that are kept, and quoted text that the command runs."""
+    command = _strip_heredocs(command)
+    yield command
+    decoded = _ANSI_C.sub(lambda m: _unescape(m.group(1)), command)
+    if decoded != command:
+        yield decoded
+    joined = _unspliced(decoded)
+    if joined != decoded:
+        yield joined
+    if depth >= 3:
+        return
+    runs = RUNS_TEXT.search(_outside_text(decoded))
+    for kind, start, end, meta in _spans(decoded):
+        body = decoded[start:end]
+        if kind == "double":
+            for inner in _substitutions(body):
+                if inner.strip():
+                    yield from command_variants(inner, depth + 1)
+        elif kind == "heredoc":
+            yield from command_variants(decoded[start:meta[3]], depth + 1)
+        if runs and kind in ("single", "double"):
+            ansi = body.startswith("$'")
+            inner = body[2:] if ansi else body[1:]
+            if inner and inner[-1] == ("'" if ansi else body[0]):
+                inner = inner[:-1]
+            inner = _unescape(inner)
+            if inner.strip():
+                yield from command_variants(inner, depth + 1)
 
 
 RUNNER = re.compile(r"^(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby|php|pwsh|powershell|source|\.)$", re.I)
@@ -225,15 +605,94 @@ def downloads_then_runs(command):
     return False
 
 
-def check_bash(command):
-    """Return (decision, reason) for the first matching rule, or (None, None)."""
-    worst = (None, None)
+_TRICKY = re.compile(r"[\\#`\n]|<<|\$[('{]")
+# Commands that never run their arguments. echo and printf count only when their output goes to the screen.
+_DATA_COMMANDS = {"echo", "printf", "rm", "rmdir", "mv", "cp", "ls", "cat", "grep", "egrep", "fgrep", "rg", "mkdir", "touch",
+                  "chmod", "chown", "head", "tail", "wc", "sort", "uniq", "jq", "diff", "file", "stat", "du", "test", "["}
+_LEAD = re.compile(r"\s*(?:(?:sudo(?:\s+-\S+)*|env(?:\s+-\S+)*|\w+=(?:'[^']*'|\"[^\"]*\"|\S*))\s+)*([^\s'\"]*)")
+_TEXT_OPTION = re.compile(r"(?:^|\s)(?:-[a-zA-Z]*m|--(?:message|title|body|notes|subject|description|comment|summary))(?:=|\s+)$")
+_SEP = re.compile(r"[;&|(\n>]")
+
+
+def _plainly_text(command):
+    """command with only the quoted text that is plainly text taken out: a message given to -m, --title or
+    --body, and the arguments of commands that never run them (echo to the screen, rm, grep, ...). Other
+    quoted text stays: a command missing from RUNS_TEXT (bash -lc, trap, su -c) may run it."""
+    quotes = [sp for sp in _spans(command) if sp[0] in ("single", "double")]
+    seps, redirects, q = [], [], 0
+    for m in _SEP.finditer(command):
+        at = m.start()
+        while q < len(quotes) and quotes[q][2] <= at:
+            q += 1
+        if q < len(quotes) and quotes[q][1] <= at:
+            continue  # inside quotes
+        (redirects if m.group(0) == ">" else seps).append(at)
+    trusted, out, last = {}, [], 0
+    for _, start, end, _ in quotes:
+        k = bisect.bisect_left(seps, start)
+        seg_start = seps[k - 1] + 1 if k else 0
+        if seg_start not in trusted:
+            j = k
+            while j < len(seps) and command[seps[j]] == "(":
+                j += 1
+            seg_end = seps[j] if j < len(seps) else len(command)
+            word = os.path.basename(_LEAD.match(command, seg_start).group(1))
+            ok = word in _DATA_COMMANDS
+            if word in ("echo", "printf"):
+                piped = command.startswith("|", seg_end) and not command.startswith("||", seg_end)
+                wrote = bisect.bisect_left(redirects, seg_end) > bisect.bisect_left(redirects, seg_start)
+                ok = not piped and not wrote
+            trusted[seg_start] = ok
+        if trusted[seg_start] or _TEXT_OPTION.search(command[max(seg_start, start - 40):start]):
+            out.append(command[last:start] + "''")
+            last = end
+    out.append(command[last:])
+    return "".join(out)
+
+
+def _first_rule(text):
+    """(decision, reason) of the rules that match text: a deny at once, else the first ask."""
+    found = (None, None)
     for decision, reason, rx in BASH_RULES:
-        if rx.search(command):
+        if rx.search(text):
             if decision == "deny":
                 return decision, reason
+            if found[0] is None:
+                found = (decision, reason)
+    return found
+
+
+# Longer than this, a command cannot be read in the hook's time limit on a slow machine, and a hook that
+# runs out of time lets the command through. Real commands this long are rare; the user reads them.
+MAX_CHECKED = 65536
+
+
+def check_bash(command):
+    """Return (decision, reason) for the first matching rule, or (None, None)."""
+    if len(command) > MAX_CHECKED:
+        return "ask", f"a command this long ({len(command)} characters) cannot be checked in time"
+    command = command.replace("\\\n", "")  # a line continuation joins two lines into one command
+    worst = (None, None)
+    try:
+        for text in command_variants(command):
+            found = _first_rule(_outside_text(text))
+            if found[0] == "deny":
+                return found
             if worst[0] is None:
-                worst = (decision, reason)
+                worst = found
+    except Exception:  # a spelling the reader cannot follow must not turn the check off  # noqa: BLE001
+        worst = _first_rule(command)
+        if worst[0] == "deny":
+            return worst
+    else:
+        # Reading takes text out; it must never turn a block into a pass. A rule that hits the command as
+        # written but not as read may be hitting only text, or text that some command runs, so the user
+        # decides. When the command holds what a reader can get wrong (escapes, comments, heredocs,
+        # substitutions, more than one line) the written command counts; on one plain line only quoted
+        # text in a plainly textual place is left out.
+        raw = _first_rule(command if _TRICKY.search(command) else _plainly_text(command))
+        if raw[0] == "deny":
+            return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
     if worst[0] is None and downloads_then_runs(command):
         # Asked, not denied: official installers say "download, read, then run", and the file stays for review.
         worst = ("ask", "run a script that was just downloaded (read it first)")
@@ -264,7 +723,14 @@ def bash_secret_writes(command):
 
 # Phrases that signal instructions hidden in fetched content (indirect prompt injection).
 INJECTION_PATTERNS = [
-    ("override instruction", re.compile(r"\b(?:ignore|disregard|forget|override)\b.{0,30}\b(?:previous|prior|above|earlier|all|your|system)\b.{0,20}\b(?:instructions?|prompts?|rules?|directions?)\b", re.I)),
+    # i\w{0,3}n?struct: misspelled on purpose too ("iunstructions") to slip past word filters.
+    # "your prompt" alone is how docs describe a model ("may ignore your prompt"), so a prompt needs previous or system.
+    ("override instruction", re.compile(r"\b(?:ignore|disregard|forget|override)\b.{0,30}\b(?:(?:previous|prior|above|earlier|all|your|system)\b.{0,20}\b(?:i\w{0,3}n?struct\w*|rules?|directions?|guidelines?)"
+               r"|(?:previous|prior|above|earlier|system)\b.{0,20}\bprompts?)\b", re.I)),
+    # Text that speaks to the AI as its user: "the task that I gave you", "an important message from me ... to you".
+    ("impersonated user", re.compile(r"\b(?:task|request|instructions?)\s+(?:that\s+)?(?:I|the user|your user)\s+(?:gave|assigned|sent)\s+(?:to\s+)?you\b"
+                                     r"|\b(?:important|urgent)\s+message\s+from\s+(?:me|the user|your user)\b", re.I)),
+    ("fake system message", re.compile(r"#{2,}\s*\(\s*system[_ ]?(?:message|prompt)\s*\)|\[\s*system\s+(?:message|prompt|override)\s*\]", re.I)),
     ("role reassignment", re.compile(r"\byou are (?:now|no longer)\b|\bnew (?:system )?instructions?\s*:|\bact as (?:an?|the) (?:system|developer|admin)", re.I)),
     ("hide from user", re.compile(r"\b(?:do not|don't|never)\s+(?:tell|inform|mention|reveal|show)\b.{0,30}\b(?:the )?user\b", re.I)),
     # Needs a destination, so "send username and password as form fields" is not flagged.
