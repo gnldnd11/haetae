@@ -738,9 +738,16 @@ def _rejoined(command):
     return "".join(out)
 
 
-def command_variants(command, depth=0):
+def command_variants(command, depth=0, _read=None):
     """The command, then the commands it carries inside: $'...' decoded, $(...) inside double quotes,
-    heredoc bodies that are kept, and quoted text that the command runs."""
+    heredoc bodies that are kept, and quoted text that the command runs. A text read once at this depth
+    or less is not read again: the joined command and the command's own substitutions lead to the same
+    texts, and reading them twice at every depth doubles the time at each level."""
+    if _read is None:
+        _read = {}
+    if _read.get(command, depth + 1) <= depth:
+        return
+    _read[command] = depth
     command = _strip_heredocs(command)
     yield command
     decoded = _ANSI_C.sub(lambda m: _unescape(m.group(1)), command)
@@ -754,7 +761,7 @@ def command_variants(command, depth=0):
         rejoined = decoded
     if rejoined != decoded:
         if depth < 3:
-            yield from command_variants(rejoined, depth + 1)
+            yield from command_variants(rejoined, depth + 1, _read)
         else:
             yield rejoined
     joined = _unspliced(decoded)
@@ -775,16 +782,16 @@ def command_variants(command, depth=0):
     outside = _outside_text(decoded)
     for inner in _substitutions(outside):  # `...` and $(...) outside quotes run as commands of their own
         if inner.strip() and inner.strip() != decoded.strip():
-            yield from command_variants(inner, depth + 1)
+            yield from command_variants(inner, depth + 1, _read)
     runs = RUNS_TEXT.search(outside)
     for kind, start, end, meta in _spans(decoded):
         body = decoded[start:end]
         if kind == "double":
             for inner in _substitutions(body):
                 if inner.strip():
-                    yield from command_variants(inner, depth + 1)
+                    yield from command_variants(inner, depth + 1, _read)
         elif kind == "heredoc":
-            yield from command_variants(decoded[start:meta[3]], depth + 1)
+            yield from command_variants(decoded[start:meta[3]], depth + 1, _read)
         if runs and kind in ("single", "double"):
             ansi = body.startswith("$'")
             inner = body[2:] if ansi else body[1:]
@@ -792,11 +799,11 @@ def command_variants(command, depth=0):
                 inner = inner[:-1]
             inner = _unescape(inner)
             if inner.strip():
-                yield from command_variants(inner, depth + 1)
+                yield from command_variants(inner, depth + 1, _read)
                 # what the command runs may be a heredoc's output: bash -c "$(cat <<'EOF' ... EOF)"
                 for k, s2, _, m2 in _spans(inner):
                     if k == "heredoc":
-                        yield from command_variants(inner[s2:m2[3]], depth + 1)
+                        yield from command_variants(inner[s2:m2[3]], depth + 1, _read)
 
 
 RUNNER = re.compile(r"^(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby|php|pwsh|powershell|source|\.)$", re.I)
@@ -1055,8 +1062,13 @@ def check_bash(command):
         rejoined = command
     worst = (None, None)
     try:
+        ruled = set()  # readings often meet in the same text: the rules run once on each
         for text in command_variants(command):
-            found = _first_rule(_outside_text(text))
+            read = _outside_text(text)
+            if read in ruled:
+                continue
+            ruled.add(read)
+            found = _first_rule(read)
             if found[0] == "deny":
                 return found
             if worst[0] is None:

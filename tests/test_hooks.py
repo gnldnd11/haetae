@@ -94,7 +94,21 @@ class LongInputs(unittest.TestCase):
 
     def test_stay_fast(self):
         import time
+
+        def took(cmd):
+            start = time.perf_counter()
+            check_bash(cmd)
+            return time.perf_counter() - start
+
         n = 63000
+        # The limit follows the machine: CI runners check about three times slower than a laptop. Plain words
+        # set the pace (a linear check), and a reading that grows faster than its input goes far past 20 times it.
+        # It never passes half the Bash hook's timeout: past that, a check could end with nothing checked.
+        with open(os.path.join(HOOKS, "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        timeout = min(h["timeout"] for groups in hooks.values() for g in groups for h in g["hooks"]
+                      if "guard_bash.py" in h["command"])
+        limit = min(max(3.0, 20 * min(took("echo " + "word " * (n // 5)) for _ in range(2))), timeout / 2)
         for name, cmd in (("spaces after echo", "echo " + " " * n + "x"),
                           ("spaces and tabs after echo", "echo a" + " \t" * (n // 2)),
                           ("redirects", ">" * n), ("x>", "x>" * (n // 2)), ("=>", "=>" * (n // 2)),
@@ -118,9 +132,7 @@ class LongInputs(unittest.TestCase):
                           ("git config parameters", "GIT_CONFIG_PARAMETERS=" * (n // 22)), ("alias keys", "git -c " + "alias." * (n // 6)),
                           ("quoted pieces", '"a"b' * (n // 4)), ("quoted pieces in substitutions", '$(a"b" ' * (n // 7)),
                           ("quoted dashes", 'rm "-"rf ' * (n // 9))):
-            start = time.perf_counter()
-            check_bash(cmd)
-            self.assertLess(time.perf_counter() - start, 3.0, name)
+            self.assertLess(took(cmd), limit, name)
 
     def test_prefix_as_option_value(self):
         # sudo -u sudo -u sudo ... once doubled its time with every repeat
