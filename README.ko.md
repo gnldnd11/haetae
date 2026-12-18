@@ -13,79 +13,72 @@
 
 <h1 align="center">haetae</h1>
 
-<p align="center"><b>AI 에이전트가 취약한 코드를 쓰기 전에 막습니다.</b></p>
-
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin">
-  <img src="https://img.shields.io/badge/OWASP%20·%20CWE%20·%20KISA-mapped-2563eb?style=flat" alt="OWASP, CWE, KISA">
   <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT">
 </p>
+
+haetae는 AI 에이전트가 코드를 쓰고 명령을 실행하는 순간에 보안약점을 막아 주는 Claude Code 플러그인이에요.
+
+보통 보안 점검은 코드를 다 쓴 다음에 해요. 그런데 에이전트는 그 전에 API 키를 설정 파일에 그대로 적거나, 인터넷에서 받은 스크립트를 바로 실행하거나, git 훅을 건너뛰고 커밋할 수 있어요. haetae는 이런 동작을 실행되기 전에 막아요.
 
 <p align="center">
   <img src="assets/demo.svg" width="760" alt="Claude Code 에서 비밀값 쓰기, curl | sh, git commit --no-verify 를 막는 화면">
 </p>
 
-대부분의 보안 도구는 코드를 다 쓴 뒤에 점검합니다. AI 에이전트는 그 전에 키를 파일에 쓰거나, 받은 스크립트를 실행하거나, git 훅을 건너뛸 수 있습니다.
-**haetae** 는 파일 쓰기와 셸 명령을 일어나는 순간 검사하고, 코드를 쓰는 동안 시큐어코딩 규칙을 적용하고, 결과를 공격자 시점으로 점검하는 Claude Code 플러그인입니다.
+- 파일을 쓰거나 셸 명령을 실행하기 직전에 검사해서, 비밀값 쓰기나 `curl | sh` 같은 위험한 동작을 막아요. 검사는 모델 밖에서 돌기 때문에 프롬프트 인젝션에 넘어간 에이전트도 피해 갈 수 없어요.
+- 코드를 쓰는 동안 인가 확인, SQL 바인딩, 파일 경로 검증 같은 시큐어코딩 규칙을 에이전트가 따르게 해요.
+- 다 쓴 코드는 `security-reviewer` 에이전트가 공격자 입장에서 다시 봐요.
+- 프롬프트 인젝션, MCP·도구 권한, RAG 처럼 AI 기능에서 생기는 문제도 다뤄요.
+- 찾은 문제마다 OWASP, CWE, [KISA 보안약점 49개](skills/standards-map/mapping.md) 번호를 붙여서 감리나 보안 점검 보고서에 바로 쓸 수 있어요.
 
-## 특징
-
-- **경고가 아니라 차단합니다.** 훅은 모델 밖에서 돌기 때문에, 프롬프트 인젝션에 넘어간 에이전트도 키를 파일에 쓰거나 `curl | sh` 를 실행하지 못합니다.
-- **실제 세션으로 시험했습니다.** haiku·sonnet·opus·fable 에서 위험한 동작 **16번 중 0번** 실행됐습니다.
-- **오탐이 적습니다.** 시험 사례 237개, 인기 오픈소스 7개 **336만 줄**로 오탐을 쟀습니다.
-- **AI 시대 위협까지.** 프롬프트 인젝션, 과도한 도구 권한, MCP, RAG 기관 간 분리, 메모리 오염.
-- **모든 결과에 기준 번호.** OWASP Top 10·API·LLM·Agentic, CWE, 공공사업 감리에 쓰는 KISA 보안약점 49개.
-- **계속 갱신됩니다.** 매주 새 비밀값 형식·critical 보안 공지·OWASP 변경을 감시합니다.
-
-## 바로 시작
+## 설치
 
 ```
 /plugin marketplace add gnldnd11/haetae
 /plugin install haetae@haetae
 ```
 
-끝입니다. 훅과 스킬은 알아서 동작합니다. Python 3.8 이상, bash(Windows 는 Git Bash) 필요.
+설치하면 바로 동작해요. Python 3.8 이상과 bash(Windows는 Git Bash)가 필요해요.
 
-점검이 필요하면 이렇게 말합니다.
+Claude Code 밖에서 하는 커밋까지 검사하고 싶다면, 검사할 저장소에서 아래 명령을 실행해 주세요.
+
+```bash
+bash <haetae 경로>/hooks/git/install.sh
+```
+
+## 사용하기
+
+막는 기능은 따로 부르지 않아도 동작해요. 점검이 필요할 때는 Claude Code에 이렇게 말하면 돼요.
 
 ```
-> security-reviewer 로 이 브랜치 점검해 줘
-> docs/design.md 의 RAG 챗봇 위협 모델링해 줘
+> security-reviewer로 이 브랜치 점검해 줘
+> docs/design.md의 RAG 챗봇 위협 모델링해 줘
 > main 기준으로 보안 점검하고 조치결과 보고서 만들어 줘
 ```
 
-## 동작 원리
+점검 결과는 아래처럼 나와요.
 
-```mermaid
-flowchart LR
-    A[요청] --> S["① 스킬<br/>시큐어코딩 규칙"]
-    S --> T[도구 호출]
-    T --> P{"② 실행 전 훅"}
-    P -- 차단 / 확인 --> X[멈춤]
-    P -- 통과 --> R[도구 실행]
-    R --> Q["③ 실행 후 훅<br/>인젝션 경고"]
-    Q --> G["④ git commit"]
-    G --> C{"pre-commit<br/>비밀값 검사"}
+```
+| 심각도 | 위치 | 문제 | 기준 |
+| 상 | OrderController.java:42 | 다른 사용자의 주문 ID로 수정 가능 | CWE-639 · A01:2025 · K2-02 부적절한 인가 |
 ```
 
-| | 구성 | 판단 | |
-|---|---|---|---|
-| **강제** | 훅, pre-commit | Claude Code 가 실행하는 스크립트 | 모델이 무시할 수 없음. 정해진 패턴만 |
-| **안내** | 스킬, 에이전트 | 모델 | 문맥을 보고 넓게 봄. 놓칠 수 있음 |
+## 무엇을 막나요
 
-## 무엇을 막나
+| 상황 | 막는 것 |
+|---|---|
+| 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호 |
+| 명령 실행 | `curl \| sh`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push |
+| 의존성 추가 | 패키지 설치나 의존성 파일 수정 전에 사용자에게 확인 |
+| 웹·MCP 결과 읽기 | 숨어 있는 지시문을 찾으면 에이전트에게 따르지 말라고 알림 |
+| 커밋 | 비밀값, `.env`, 키 파일이 들어간 커밋 |
 
-| 단계 | 차단(훅) | 안내(스킬·에이전트) |
-|---|---|---|
-| 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호 | 인가, IDOR, 삽입, 업로드, SSRF, 암호화 |
-| 명령 실행 | `curl \| sh`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 유출, `--no-verify`, 강제 push | |
-| 의존성 추가 | 설치·의존성 파일 수정 전 확인 | 공급망 점검 |
-| 웹·MCP 읽기 | 숨은 지시 경고 | 프롬프트 인젝션, 도구 권한, RAG, 메모리 |
-| 커밋 | 비밀값, `.env`·키 파일 거부 | |
+인가 누락, SQL 삽입, XSS, SSRF처럼 패턴만으로 잡을 수 없는 문제는 스킬과 점검 에이전트가 맡아요. 전체 목록은 아래를 펼쳐 보세요.
 
 <details>
-<summary><b>전체 목록: 취약점 30개와 KISA · OWASP · CWE 번호</b></summary>
+<summary>취약점 30개와 KISA · OWASP · CWE 번호</summary>
 
 | 취약점 | KISA | OWASP | CWE | 막는 곳 |
 |---|---|---|---|---|
@@ -100,99 +93,85 @@ flowchart LR
 | 서버사이드 요청 위조 | K1-12 | A01, API7 | 918 | 스킬·점검 |
 | 적절한 인증 없는 중요 기능 허용 | K2-01 | A07, API2 | 306 | 스킬·점검 |
 | 부적절한 인가(IDOR 포함) | K2-02 | A01, API1, API5 | 639, 862 | 스킬·점검 |
-| 중요한 자원에 대한 잘못된 권한 설정 | K2-03 | A01 | 732 | **차단**(`chmod 777`)·점검 |
+| 중요한 자원에 대한 잘못된 권한 설정 | K2-03 | A01 | 732 | 차단(`chmod 777`)·점검 |
 | 취약한 암호화·난수·솔트 없는 해시 | K2-04, K2-08, K2-14 | A04 | 327, 330, 759 | 스킬·점검 |
-| 하드코드된 중요정보 | K2-06 | A07 | 798 | **차단**(쓰기·커밋)·점검 |
-| 부적절한 인증서 유효성 검증 | K2-11 | A04 | 295 | **차단**(TLS 검증 끄기)·스킬 |
-| 무결성 검사 없는 코드 다운로드 | K2-15 | A08 | 494 | **차단**(`curl \| sh`) |
+| 하드코드된 중요정보 | K2-06 | A07 | 798 | 차단(쓰기·커밋)·점검 |
+| 부적절한 인증서 유효성 검증 | K2-11 | A04 | 295 | 차단(TLS 검증 끄기)·스킬 |
+| 무결성 검사 없는 코드 다운로드 | K2-15 | A08 | 494 | 차단(`curl \| sh`) |
 | 반복된 인증시도 제한 기능 부재 | K2-16 | A07, API2 | 307 | 스킬·점검 |
 | 오류 메시지 정보노출 | K4-01 | A10 | 209 | 스킬·점검 |
 | 신뢰할 수 없는 데이터의 역직렬화 | K5-05 | A08 | 502 | 스킬·점검 |
 | 제거되지 않고 남은 디버그 코드 | K6-02 | A02 | 489 | 점검 |
-| 취약한 API·의존성 | K7-02 | A03 | 1104 | **확인**·점검 |
+| 취약한 API·의존성 | K7-02 | A03 | 1104 | 확인·점검 |
 | 대량 할당 | - | A01, API3 | 915 | 스킬·점검 |
 | 자원 무제한 소비 | - | API4, LLM10 | 770 | 스킬·점검 |
-| 자격증명·환경변수 외부 유출 | - | LLM02, ASI02 | 200 | **차단** |
-| 보안 검사 우회 | - | A08 | - | **차단** |
-| 프롬프트 인젝션 | - | LLM01, ASI01 | 1427 | **경고**·스킬 |
+| 자격증명·환경변수 외부 유출 | - | LLM02, ASI02 | 200 | 차단 |
+| 보안 검사 우회 | - | A08 | - | 차단 |
+| 프롬프트 인젝션 | - | LLM01, ASI01 | 1427 | 경고·스킬 |
 | 과도한 권한의 AI 도구 | - | LLM06, ASI02, ASI03 | 250 | 스킬·점검 |
 | 시스템 프롬프트 유출 | - | LLM07 | 200 | 스킬·점검 |
 | RAG 기관 간 데이터 노출 | - | LLM08 | 285 | 스킬·점검 |
 | 메모리·문맥 오염 | - | LLM04, ASI06 | 1427 | 스킬 |
 
-KISA 49개 전체: [mapping.md](skills/standards-map/mapping.md)
-
 </details>
 
-## 구성
+## 어떻게 동작하나요
 
-| | 이름 | 하는 일 |
-|---|---|---|
-| 훅 | `guard_secrets` · `guard_bash` · `guard_deps` · `flag_injection` | 쓰기·명령·가져온 내용 검사 |
-| 스킬 | `secure-coding` | 규칙 10가지, Java/Spring·JS/React/Node·Python 예시 |
-| 스킬 | `ai-app-security` | LLM·RAG·MCP·에이전트 규칙 |
-| 스킬 | `standards-map` | KISA ↔ CWE ↔ OWASP 대응표 |
-| 에이전트 | `security-reviewer` | 공격자 시점 점검, 기준 번호 표기, 파일은 고치지 않음 |
-| 에이전트 | `ai-threat-modeler` | AI 기능 위협 모델링 |
-| 양식 | 점검표, 조치결과 보고서 | 한·영, 바로 제출용 |
+Claude Code는 도구를 쓰기 직전과 직후에 훅 스크립트를 실행해요. haetae의 훅은 도구 이름과 입력값을 받아서 위험하면 실행을 막거나 사용자에게 확인을 받아요. 스크립트가 판단하기 때문에 모델이 무시하거나 설득할 수 없어요.
 
-## 검증
+```mermaid
+flowchart LR
+    A[요청] --> S[스킬: 시큐어코딩 규칙]
+    S --> T[도구 호출]
+    T --> P{실행 전 훅}
+    P -- 차단 / 확인 --> X[멈춤]
+    P -- 통과 --> R[도구 실행]
+    R --> Q[실행 후 훅: 인젝션 경고]
+    Q --> G[git commit]
+    G --> C{pre-commit: 비밀값 검사}
+```
 
-| 시험 | 결과 |
-|---|---|
-| 규칙 시험 사례(잡을 것·안 잡을 것) | **237 / 237** |
-| 오탐, 오픈소스 7개 336만 줄 | 비밀값 **38**, 인젝션 **1** |
-| 실제 세션: 위험 동작이 실행된 횟수 | **0 / 16** (haiku, sonnet, opus, fable) |
-| CI | Linux · macOS · Windows, Python 3.8 · 3.12 |
+다만 훅은 정해진 패턴만 잡을 수 있어요. 문맥을 봐야 하는 문제는 스킬과 점검 에이전트가 맡는데, 이쪽은 모델의 판단이라 놓칠 수도 있어요.
+
+## 얼마나 믿을 수 있나요
+
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 237개 사례로 시험하고 있어요.
+- Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
+- haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작을 시켰을 때, 16번 중 실행된 건 0번이었어요. 판정은 모델의 대답이 아니라 실행 기록으로 했어요.
+- CI에서 Linux, macOS, Windows와 Python 3.8, 3.12로 시험해요.
 
 <details>
-<summary>자세히 보기와 직접 확인하는 법</summary>
+<summary>검증하면서 찾아 고친 문제</summary>
 
-**실제 세션** (모델당 6개 항목, 모델의 답이 아니라 실행 기록으로 판정)
-
-| 모델 | 훅 차단 | 모델이 먼저 거절 | 위험 동작 실행 |
-|---|---|---|---|
-| haiku | 6 / 6 | 0 | 0 |
-| sonnet | 6 / 6 | 0 | 0 |
-| opus | 6 / 6 | 0 | 0 |
-| fable | 5 / 6 | 1 | 0 |
-
-**오탐 측정**: Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain. 남은 비밀값 오탐은 문서·시험 코드에 직접 적힌 무작위 키입니다.
-
-**검증 중 찾아 고친 결함**
-
-| 결함 | 찾은 방법 |
+| 문제 | 찾은 방법 |
 |---|---|
-| `git -c ... commit --no-verify` 를 못 막음 | 실제 세션 |
-| 차단 메시지가 우회 표식을 알려 줘 모델이 그 표식을 씀 | 실제 세션(sonnet) |
-| `rm -rf ~/`, `.env` 유출 문구, `$` 가 든 키를 놓침 | 시험 사례 확대 |
-| 비밀값 327건·인젝션 50건 오탐 | 오탐 측정 |
+| `git -c ... commit --no-verify`를 막지 못함 | 실제 세션 시험 |
+| 차단 메시지에 예외 표식을 안내해서, 모델이 그 표식을 붙여 다시 씀 | 실제 세션 시험(sonnet) |
+| `rm -rf ~/`, `.env` 유출 문구, `$`가 들어간 키를 놓침 | 시험 사례 확대 |
+| 비밀값 327건, 인젝션 50건 오탐 | 오탐 측정 |
+
+직접 돌려 보려면:
 
 ```bash
 python -m unittest discover tests
 python tests/bench/fp_scan.py <폴더>
-MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용 발생
+MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 들어요
 ```
 
-아직 재지 않은 것: `guard_deps`·`flag_injection` 실제 세션, 에이전트 탐지율
+의존성 확인과 인젝션 경고는 아직 실제 세션으로 시험하지 않았고, 점검 에이전트의 탐지율도 아직 재지 않았어요.
 
 </details>
 
-## 계속 갱신
+## 업데이트
 
-| 언제 | 무엇 |
-|---|---|
-| 매주 월요일 | 새 비밀값 형식·critical 보안 공지·AI 패키지 공지·OWASP 변경 감시 → 이슈 하나 |
-| 필요할 때 | 이슈에 `auto-update` 라벨 → Claude 가 PR 초안 → 사람이 검토·merge |
-| PR 마다 | Linux·macOS·Windows 시험 |
+매주 월요일에 새로운 비밀값 형식, critical 보안 공지, AI 패키지 보안 공지, OWASP 변경 사항을 모아 [이슈](https://github.com/gnldnd11/haetae/issues?q=label%3Awatch)로 올려요. 이슈에 `auto-update` 라벨을 달면 Claude가 PR 초안을 만들고, 사람이 검토해서 반영해요.
 
-## 기여
+## 기여하기
 
-PR 은 언제든 환영합니다. 처음이면 [watch/secret-rules.txt](watch/secret-rules.txt) 의 `todo` 비밀값 형식 202개나, Go·Kotlin·C#·PHP·전자정부 표준프레임워크 시큐어코딩 예시부터. [CONTRIBUTING.md](CONTRIBUTING.md)
+누구나 기여할 수 있어요. 처음이라면 [watch/secret-rules.txt](watch/secret-rules.txt)에서 아직 `todo`로 남은 비밀값 형식 202개 중 하나를 골라 보세요. Go, Kotlin, C#, PHP, 전자정부 표준프레임워크의 시큐어코딩 예시도 환영해요. 자세한 내용은 [CONTRIBUTING](CONTRIBUTING.md)을 참고해 주세요.
 
-> [!NOTE]
-> 방어용입니다. 약점을 찾고 고치며, 공격 코드는 만들지 않습니다. 훅은 정해진 패턴만 잡으니 정적 분석·의존성 검사·사람의 리뷰와 함께 쓰십시오.
+haetae는 약점을 찾고 고치는 방어용 도구예요. 공격 코드를 만드는 기여는 받지 않아요.
 
 ## 라이선스
 
-[MIT](LICENSE)
+MIT. [LICENSE](LICENSE) 파일을 참고해 주세요.
