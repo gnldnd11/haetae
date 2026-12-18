@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "scope": "examples/vulnerable-app",
+  "findings": [
+    {
+      "id": "F-01",
+      "source": "review",
+      "severity": "high",
+      "title": "다른 사용자의 주문(카드번호 포함)을 조회할 수 있음",
+      "category": "IDOR",
+      "location": {
+        "file": "app.py",
+        "line": 79
+      },
+      "cwe": "CWE-639",
+      "owasp": [
+        "A01",
+        "API1"
+      ],
+      "kisa": "K3-02",
+      "confidence": "confirmed",
+      "status": "open",
+      "description": "GET /api/orders/{id} 는 로그인만 확인하고 주문 주인을 확인하지 않아요. user-a 로 user-b 의 주문 2번을 읽을 수 있어요.",
+      "evidence": "return self.send(200, {\"id\": row[0], \"item\": row[2], \"card\": card})",
+      "abuse": "user-a 토큰으로 GET /api/orders/2 를 보내면 user-b 의 카드번호가 나와요.",
+      "fix": "주문의 owner 와 로그인 사용자 id 를 비교하고, 다르면 404 를 주세요.",
+      "repro": {
+        "method": "GET",
+        "path": "/api/orders/2",
+        "as": "user-a",
+        "expect_vulnerable": [
+          200
+        ],
+        "expect_fixed": [
+          403,
+          404
+        ]
+      }
+    },
+    {
+      "id": "F-02",
+      "source": "review",
+      "severity": "high",
+      "title": "일반 사용자가 관리자 사용자 목록을 볼 수 있음",
+      "category": "Broken function level authorization",
+      "location": {
+        "file": "app.py",
+        "line": 66
+      },
+      "cwe": "CWE-285",
+      "owasp": [
+        "A01",
+        "API5"
+      ],
+      "kisa": "K2-02",
+      "confidence": "confirmed",
+      "status": "open",
+      "description": "/api/admin/users 에 역할 확인이 없어요. 로그인하지 않아도 목록이 나와요.",
+      "fix": "관리자 역할을 서버에서 확인하고, 아니면 401·403 을 주세요.",
+      "repro": {
+        "method": "GET",
+        "path": "/api/admin/users",
+        "as": "anonymous",
+        "expect_vulnerable": [
+          200
+        ],
+        "expect_fixed": [
+          401,
+          403
+        ]
+      }
+    },
+    {
+      "id": "F-03",
+      "source": "review",
+      "severity": "high",
+      "title": "다른 사용자의 주문을 삭제할 수 있음",
+      "category": "IDOR",
+      "location": {
+        "file": "app.py",
+        "line": 89
+      },
+      "cwe": "CWE-639",
+      "owasp": [
+        "A01",
+        "API1"
+      ],
+      "kisa": "K3-02",
+      "confidence": "confirmed",
+      "status": "open",
+      "fix": "삭제 전에 주문 주인을 확인하세요.",
+      "repro": {
+        "method": "DELETE",
+        "path": "/api/orders/2",
+        "as": "user-a",
+        "expect_vulnerable": [
+          200,
+          204
+        ],
+        "expect_fixed": [
+          403,
+          404
+        ],
+        "note": "시험 데이터로만 돌리세요."
+      }
+    },
+    {
+      "id": "F-05",
+      "source": "review",
+      "severity": "medium",
+      "title": "주문 응답에 카드번호 전체가 나옴",
+      "category": "Sensitive data exposure",
+      "location": {
+        "file": "app.py",
+        "line": 79
+      },
+      "cwe": "CWE-359",
+      "owasp": [
+        "A04",
+        "API3"
+      ],
+      "kisa": "K2-07",
+      "confidence": "confirmed",
+      "status": "open",
+      "fix": "응답에는 끝 네 자리만 남기고 가리세요.",
+      "repro": {
+        "method": "GET",
+        "path": "/api/orders/1",
+        "as": "user-a",
+        "expect_vulnerable": [
+          200
+        ],
+        "expect_fixed": [
+          200
+        ],
+        "vulnerable_if_body": "[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{4}",
+        "note": "자기 주문이라 200 이 정상이에요. 본문에 카드번호 전체가 보이는지로 판정해요."
+      }
+    },
+    {
+      "id": "F-04",
+      "source": "review",
+      "severity": "high",
+      "title": "검색어가 SQL 에 그대로 들어감",
+      "category": "SQL injection",
+      "location": {
+        "file": "app.py",
+        "line": 34
+      },
+      "cwe": "CWE-89",
+      "owasp": [
+        "A05"
+      ],
+      "kisa": "K1-01",
+      "confidence": "suspected",
+      "status": "open",
+      "description": "search_orders 는 아직 라우트에 연결돼 있지 않아요. 연결되는 순간 악용할 수 있어요.",
+      "fix": "? 바인딩으로 바꾸세요."
+    }
+  ]
+}

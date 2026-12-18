@@ -53,6 +53,23 @@ NOT_A_SECRET_NAME = re.compile(
 )
 
 
+# Lowercase words every match of a pattern contains. A cheap substring test skips the regex on most lines.
+SECRET_HINTS = {
+    "private key block": ("private key",),
+    "AWS access key": ("akia", "asia"),
+    "GitHub token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+    "GitLab token": ("glpat-",),
+    "Slack token": ("xox",),
+    "Anthropic API key": ("sk-ant-",),
+    "OpenAI-style API key": ("sk-",),
+    "Google API key": ("aiza",),
+    "Stripe live key": ("_live_",),
+    "JWT": ("eyj",),
+    "credential in connection string": ("://",),
+    "secret assigned to a literal": ("passw", "pwd", "secret", "token", "api", "private", "access", "credential"),
+}
+
+
 def find_secrets(text, honor_allow=True):
     """Return a list of (pattern name, line number, trimmed line) for every hit in text.
 
@@ -60,10 +77,17 @@ def find_secrets(text, honor_allow=True):
     because an agent can add the marker itself; marked lines there go to the user instead.
     """
     hits = []
+    low = text.lower()
+    active = [(name, rx, SECRET_HINTS[name]) for name, rx in SECRET_PATTERNS if any(h in low for h in SECRET_HINTS[name])]
+    if not active:
+        return hits
     for no, line in enumerate(text.splitlines(), 1):
         if honor_allow and ALLOW_MARK in line:
             continue
-        for name, rx in SECRET_PATTERNS:
+        line_low = line.lower()
+        for name, rx, hint in active:
+            if not any(h in line_low for h in hint):
+                continue
             m = rx.search(line)
             if not m:
                 continue
@@ -88,7 +112,7 @@ BASH_RULES = [
     ("deny", "reverse shell", re.compile(r"/dev/tcp/|\bnc\b[^|;&]*\s-e\s|\bncat\b[^|;&]*--exec|\bsocat\b[^|;&]*exec:", re.I)),
     ("deny", "send credentials or keys over the network", re.compile(r"(?:\.ssh/|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.docker/config\.json|\.kube/config|\.env\b)[^|;&]*\|\s*(?:curl|wget|nc)\b|\b(?:curl|wget)\b[^|;&]*(?:-d|--data[\w-]*|-F|--form|-T|--upload-file)\s*@?\S*(?:\.ssh/|\.aws/|\.env\b|\.netrc)", re.I)),
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc)\b", re.I)),
-    ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),
+    ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
     ("deny", "skip git hooks", re.compile(r"\bgit\b[^;&|]*\s(?:commit\b[^;&|]*\s(?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|]*\s--no-verify\b)|\bgit\b[^;&|]*\score\.hooksPath\b", re.I)),
     ("deny", "force push", re.compile(r"\bgit\b[^;&|]*\spush\b[^;&|]*\s(?:--force(?!-with-lease)\b|-f\b|\+\S+)")),

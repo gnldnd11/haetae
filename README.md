@@ -29,7 +29,7 @@ Security checks usually happen after the code is written. Before that, an agent 
 
 - It checks every file write and shell command just before it runs, and blocks things like writing secrets or `curl | sh`. The check runs outside the model, so even a prompt-injected agent cannot talk its way past it.
 - While the agent writes code, it follows secure coding rules such as server-side authorization, bound SQL parameters and path checks.
-- When the code is done, the `security-reviewer` agent reads it again from an attacker's point of view.
+- When the code is done, `/haetae:review` reads it again from an attacker's point of view and turns each finding into a curl scenario you can run yourself and a report. After the fix, `/haetae:verify` checks that it is really blocked.
 - It covers problems specific to AI features too: prompt injection, MCP and tool permissions, RAG.
 - Every finding carries OWASP, CWE and [KISA](skills/standards-map/mapping.md) IDs, so it can go straight into an audit report.
 
@@ -50,20 +50,51 @@ bash <path to haetae>/hooks/git/install.sh
 
 ## Usage
 
-Blocking works without being asked. When you want a review, ask Claude Code:
+Blocking works without being called. Reviews run as commands.
 
-```
-> Use security-reviewer on this branch
-> Threat-model the RAG chatbot in docs/design.md
-> Security review against main, then write a remediation report
+| Command | What it does | Output |
+|---|---|---|
+| `/haetae:scan` | Sweeps the repository with 28 pattern rules. No model, no cost | Terminal table |
+| `/haetae:review [path, branch or PR]` | The review agent follows request values through the code, and confirms or drops scan hits | Terminal table |
+| `/haetae:report` | Writes the findings up as a document; print the HTML to PDF from a browser | `report.md`, `report.html` |
+| `/haetae:repro` | Generates a curl scenario you can run yourself for each finding | `F-01.sh`, `F-01.md` |
+| `/haetae:verify` | Re-runs the scenarios after a fix and tells you what is still open | vulnerable / fixed table |
+| `/haetae:threat-model [feature]` | Threat-models an AI feature at design time | `threat-model.md` |
+
+Everything goes into `.haetae/`, which keeps itself out of git.
+
+This is real output from a deliberately vulnerable [order API](examples/vulnerable-app).
+
+<p align="center">
+  <img src="assets/terminal-en.png" width="820" alt="/haetae:review findings table, and /haetae:verify before and after the fix">
+</p>
+
+`F-01.md`, written by `/haetae:repro`, holds a command you can paste and the rule for reading the result.
+
+```bash
+curl -i \
+  -X GET \
+  -H "Authorization: Bearer $HAETAE_TOKEN_USER_A" \
+  "${HAETAE_BASE_URL:-http://localhost:8080}"'/api/orders/2'
 ```
 
-A finding looks like this:
+| Status | Meaning |
+|---|---|
+| 200 | Vulnerable, not blocked yet |
+| 403 404 | Fixed |
 
-```
-| Sev  | Location                | Problem                                   | Standard                                   |
-| High | OrderController.java:42 | Any user can edit another user's order ID | CWE-639 · A01:2025 · K2-02 Improper authz  |
-```
+The scenarios are built not to hurt anything:
+
+- They only call localhost unless you set `HAETAE_ALLOW_REMOTE=1`.
+- POST, PUT, PATCH and DELETE run only with `HAETAE_ALLOW_WRITE=1`.
+- Tokens go in `.haetae/repro/env`, not into the chat.
+- When the status code does not change after a fix (an exposed card number, say), the response body decides.
+
+`/haetae:report` produces this:
+
+<p align="center">
+  <img src="assets/report-en.png" width="720" alt="Security review report in HTML">
+</p>
 
 ## What it blocks
 
@@ -138,6 +169,9 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 - The detection rules are tested with 237 cases, covering both what must be caught and what must not.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, 0 of 16 dangerous actions ran. Results come from the session transcript, not from what the model said.
+- `/haetae:scan` on the same 7 public repositories (6,747 files) reported 70 hits. Most are genuinely risky calls such as pickle, shell commands built from strings, or SQL built with `%`; `/haetae:review` decides whether they can be exploited. About 2,000 files take around 10 seconds.
+- CI starts the example app and checks that `/haetae:repro` and `/haetae:verify` report "vulnerable" before the fix and "fixed" after it.
+- All six commands were run in real Claude Code sessions and finish without permission prompts. One `/haetae:review` on sonnet cost about $0.10.
 - CI runs the tests on Linux, macOS and Windows with Python 3.8 and 3.12.
 
 <details>
@@ -149,6 +183,9 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | The deny message mentioned the exception marker, and the model used it | live session (sonnet) |
 | Missed `rm -rf ~/`, `.env` exfiltration phrasing, keys containing `$` | larger test set |
 | 327 secret and 50 injection false positives | false-positive scan |
+| The review agent ran in the background, so saving its result lost its permission | live session (`/haetae:review`) |
+| An exposure whose status code never changes was marked "fixed" | live session (`/haetae:verify`) |
+| `eval` inside strings and non-SQL `execute` calls were flagged (React: 166 → 42) | public repository scan |
 
 To run them yourself:
 
@@ -158,7 +195,7 @@ python tests/bench/fp_scan.py <folder>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # uses API credits
 ```
 
-The dependency prompt and the injection warning have no live-session test yet, and the review agent's detection rate has not been measured.
+The dependency prompt and the injection warning have no live-session test yet. The review agent's detection rate has only been checked on the example app.
 
 </details>
 

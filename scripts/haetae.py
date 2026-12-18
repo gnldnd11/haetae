@@ -1,0 +1,877 @@
+#!/usr/bin/env python3
+"""haetae command line. Standard library only.
+
+  haetae.py scan     [path] [--lang ko|en] [--include-tests]
+  haetae.py show     [--lang ko|en] [--all]
+  haetae.py validate [file]
+  haetae.py merge    <review.json>
+  haetae.py report   [--lang ko|en]
+  haetae.py repro    [--lang ko|en]
+  haetae.py verify   [--lang ko|en]
+
+Everything is written under .haetae/ in the current directory. That folder ignores itself
+in git (.haetae/.gitignore = "*") because reports describe open vulnerabilities.
+
+Finding IDs: S-nn from scan (pattern match), F-nn from review (traced by the agent).
+"""
+import argparse
+import datetime as dt
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks", "lib"))
+from rules import RULES  # noqa: E402
+from patterns import find_secrets  # noqa: E402
+
+OUT = ".haetae"
+FINDINGS = os.path.join(OUT, "findings.json")
+SEVERITIES = ("high", "medium", "low")
+CONFIDENCE = ("confirmed", "suspected", "pattern")
+STATUS = ("open", "fixed", "accepted", "dismissed")
+WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+SAFE_PATH = re.compile(r"/[A-Za-z0-9._~%/?=&+,:;@!*()\[\]#-]*")
+SAFE_ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,40}")
+
+L = {
+    "ko": {
+        "high": "상", "medium": "중", "low": "하",
+        "confirmed": "확인", "suspected": "추정", "pattern": "패턴",
+        "open": "미조치", "fixed": "조치됨", "accepted": "위험 수용", "dismissed": "검토 후 제외",
+        "id": "ID", "sev": "등급", "loc": "위치", "problem": "문제", "std": "기준", "conf": "근거", "status": "상태",
+        "summary": "상 {high} · 중 {medium} · 하 {low}",
+        "none": "발견된 문제가 없어요.",
+        "report_title": "보안 점검 보고서", "scope": "점검 범위", "date": "작성일", "method": "점검 방법",
+        "method_scan": "패턴 점검(코드 실행 없음)", "method_review": "소스코드 흐름 점검",
+        "counts": "등급별", "list": "발견 목록", "detail": "상세", "fix": "조치 방법", "evidence": "근거 코드",
+        "abuse": "악용 예", "repro": "재현", "cat": "유형", "checked": "마지막 확인", "reason": "이유", "fixed_n": "조치됨",
+        "verdict_VULNERABLE": "취약", "verdict_FIXED": "조치됨", "verdict_ERROR": "연결 실패",
+        "verdict_UNEXPECTED": "예상 밖 응답", "verdict_SKIPPED": "건너뜀",
+        "verify_cols": ("ID", "결과", "응답", "요청", "문제"),
+        "limits": "이 보고서는 소스코드를 기준으로 작성했어요. 운영 설정과 인프라는 점검하지 않았어요.",
+        "scan_note": "패턴 점검 결과는 후보예요. /haetae:review 로 실제 문제인지 확인하세요.",
+    },
+    "en": {
+        "high": "High", "medium": "Medium", "low": "Low",
+        "confirmed": "confirmed", "suspected": "suspected", "pattern": "pattern",
+        "open": "open", "fixed": "fixed", "accepted": "accepted", "dismissed": "dismissed",
+        "id": "ID", "sev": "Sev", "loc": "Location", "problem": "Problem", "std": "Standard", "conf": "Basis", "status": "Status",
+        "summary": "High {high} · Medium {medium} · Low {low}",
+        "none": "No findings.",
+        "report_title": "Security Review Report", "scope": "Scope", "date": "Date", "method": "Method",
+        "method_scan": "Pattern scan (no code execution)", "method_review": "Source code flow review",
+        "counts": "By severity", "list": "Findings", "detail": "Details", "fix": "Fix", "evidence": "Evidence",
+        "abuse": "Abuse example", "repro": "Reproduce", "cat": "Category", "checked": "Last check", "reason": "Reason", "fixed_n": "Fixed",
+        "verdict_VULNERABLE": "vulnerable", "verdict_FIXED": "fixed", "verdict_ERROR": "no connection",
+        "verdict_UNEXPECTED": "unexpected", "verdict_SKIPPED": "skipped",
+        "verify_cols": ("ID", "Result", "Status", "Request", "Problem"),
+        "limits": "This report is based on source code. Runtime configuration and infrastructure were not tested.",
+        "scan_note": "Scan results are leads. Run /haetae:review to confirm them.",
+    },
+}
+
+
+# ------------------------------------------------------------------ storage
+
+def ensure_out():
+    os.makedirs(OUT, exist_ok=True)
+    ignore = os.path.join(OUT, ".gitignore")
+    if not os.path.exists(ignore):
+        with open(ignore, "w", encoding="utf-8") as f:
+            f.write("*\n")
+
+
+def load(path=FINDINGS):
+    if not os.path.exists(path):
+        return {"version": 1, "findings": []}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save(data, path=FINDINGS):
+    ensure_out()
+    data["version"] = 1
+    data["updated"] = dt.datetime.now().isoformat(timespec="seconds")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def validate(data):
+    """Return a list of problems. Empty means valid."""
+    errs = []
+    if not isinstance(data.get("findings"), list):
+        return ["'findings' must be a list"]
+    for i, d in enumerate(data.get("dismissed", [])):
+        if not (isinstance(d, dict) and re.fullmatch(r"S-\d{2,}", str(d.get("id", ""))) and d.get("reason")):
+            errs.append(f"dismissed[{i}]: needs a scan id like S-01 and a reason")
+    seen = set()
+    for i, f in enumerate(data["findings"]):
+        where = f"findings[{i}] ({f.get('id', '?')})"
+        for key in ("id", "severity", "title", "location", "cwe"):
+            if not f.get(key):
+                errs.append(f"{where}: missing '{key}'")
+        if f.get("id") in seen:
+            errs.append(f"{where}: duplicate id")
+        seen.add(f.get("id"))
+        if f.get("id") and not re.fullmatch(r"[SF]-\d{2,}", f["id"]):
+            errs.append(f"{where}: id must look like F-01 or S-01")
+        if f.get("severity") not in SEVERITIES:
+            errs.append(f"{where}: severity must be one of {SEVERITIES}")
+        if f.get("confidence", "suspected") not in CONFIDENCE:
+            errs.append(f"{where}: confidence must be one of {CONFIDENCE}")
+        if f.get("status", "open") not in STATUS:
+            errs.append(f"{where}: status must be one of {STATUS}")
+        loc = f.get("location") or {}
+        if not isinstance(loc, dict) or not loc.get("file"):
+            errs.append(f"{where}: location.file is required")
+        if f.get("cwe") and not re.fullmatch(r"CWE-\d+", str(f["cwe"])):
+            errs.append(f"{where}: cwe must look like CWE-639")
+        rp = f.get("repro")
+        if rp:
+            if str(rp.get("method", "")).upper() not in ("GET", "HEAD", "OPTIONS") + WRITE_METHODS:
+                errs.append(f"{where}: repro.method is not an HTTP method")
+            if not str(rp.get("path", "")).startswith("/"):
+                errs.append(f"{where}: repro.path must start with /")
+            if not rp.get("expect_fixed"):
+                errs.append(f"{where}: repro.expect_fixed is required")
+            for code in list(rp.get("expect_fixed", [])) + list(rp.get("expect_vulnerable", [])):
+                if not (isinstance(code, int) and 100 <= code <= 599):
+                    errs.append(f"{where}: status codes must be integers 100-599")
+            overlap = set(rp.get("expect_fixed", [])) & set(rp.get("expect_vulnerable", []))
+            if overlap and not rp.get("vulnerable_if_body"):
+                errs.append(f"{where}: expect_vulnerable and expect_fixed share {sorted(overlap)}; add vulnerable_if_body or use a request whose status changes")
+            if rp.get("vulnerable_if_body"):
+                try:
+                    re.compile(rp["vulnerable_if_body"])
+                except re.error:
+                    errs.append(f"{where}: vulnerable_if_body is not a valid regex")
+                if re.search(r"\\[dwsDWS]", rp["vulnerable_if_body"]):
+                    errs.append(f"{where}: vulnerable_if_body is POSIX ERE (grep -E): write [0-9] instead of \\d")
+                if re.search(r"[\x00-\x1f]", rp["vulnerable_if_body"]):
+                    errs.append(f"{where}: vulnerable_if_body must be one line")
+            if str(rp.get("method", "")).upper() in WRITE_METHODS and any(c < 400 for c in rp.get("expect_fixed", [])):
+                errs.append(f"{where}: a write request must expect 4xx once fixed")
+            if re.search(r"^[a-z]+://", str(rp.get("path", "")), re.I):
+                errs.append(f"{where}: repro.path must be a path, not a full URL")
+            elif not SAFE_PATH.fullmatch(str(rp.get("path", ""))):
+                errs.append(f"{where}: repro.path has characters that are not allowed (spaces, quotes, $, `, \\)")
+            if not SAFE_ACTOR.fullmatch(str(rp.get("as", "anonymous"))):
+                errs.append(f"{where}: repro.as must be a role name like user-a (letters, digits, - and _)")
+    return errs
+
+
+# ------------------------------------------------------------------ terminal table
+
+def width(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 0 if unicodedata.combining(c) else 1 for c in s)
+
+
+def clip(s, w):
+    s = " ".join(str(s).split())
+    if width(s) <= w:
+        return s + " " * (w - width(s))
+    out, cur = "", 0
+    for c in s:
+        cw = width(c)
+        if cur + cw > w - 1:
+            break
+        out += c
+        cur += cw
+    return out + "…" + " " * (w - cur - 1)
+
+
+def table(headers, rows, max_widths=None, total=None):
+    total = total or max(60, min(shutil.get_terminal_size((120, 20)).columns, 160))
+    n = len(headers)
+    natural = [max([width(str(h))] + [width(" ".join(str(r[i]).split())) for r in rows]) for i, h in enumerate(headers)]
+    max_widths = max_widths or [None] * n
+    widths = [min(natural[i], max_widths[i]) if max_widths[i] else natural[i] for i in range(n)]
+    budget = total - (3 * n + 1)
+    # shrink the widest flexible column until it fits
+    while sum(widths) > budget:
+        i = max(range(n), key=lambda k: widths[k])
+        if widths[i] <= 6:
+            break
+        widths[i] -= 1
+    line = lambda l, m, r: l + m.join("─" * (w + 2) for w in widths) + r  # noqa: E731
+    out = [line("┌", "┬", "┐"), "│" + "│".join(" " + clip(h, w) + " " for h, w in zip(headers, widths)) + "│", line("├", "┼", "┤")]
+    for r in rows:
+        out.append("│" + "│".join(" " + clip(c, w) + " " for c, w in zip(r, widths)) + "│")
+    out.append(line("└", "┴", "┘"))
+    return "\n".join(out)
+
+
+def counts(findings):
+    c = {s: 0 for s in SEVERITIES}
+    for f in findings:
+        c[f["severity"]] = c.get(f["severity"], 0) + 1
+    return c
+
+
+def std_label(f):
+    parts = [f.get("kisa") if f.get("kisa") not in (None, "-") else None, f.get("cwe")]
+    ow = f.get("owasp")
+    if isinstance(ow, list):
+        ow = ", ".join(ow)
+    if ow:
+        parts.insert(1, ow)
+    return " · ".join(p for p in parts if p)
+
+
+def loc_label(f):
+    loc = f.get("location") or {}
+    return f"{loc.get('file', '')}:{loc['line']}" if loc.get("line") else loc.get("file", "")
+
+
+def sort_key(f):
+    return (SEVERITIES.index(f["severity"]), f["id"])
+
+
+def print_findings(findings, lang, show_status=False):
+    t = L[lang]
+    if not findings:
+        print(t["none"])
+        return
+    print(t["summary"].format(**counts(findings)))
+    headers = [t["id"], t["sev"], t["loc"], t["problem"], t["std"], t["conf"]]
+    if show_status:
+        headers.append(t["status"])
+    rows = []
+    for f in sorted(findings, key=sort_key):
+        r = [f["id"], t[f["severity"]], loc_label(f), f["title"], std_label(f), t.get(f.get("confidence", "suspected"))]
+        if show_status:
+            r.append(t[f.get("status", "open")])
+        rows.append(r)
+    print(table(headers, rows, max_widths=[5, 6, 38, 46, 30, 9, 9]))
+
+
+# ------------------------------------------------------------------ scan
+
+SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", ".gradle", ".venv", "venv",
+             "__pycache__", ".next", ".nuxt", "coverage", ".haetae", ".idea", ".vscode", "out", "bin", "obj"}
+TEST_HINT = re.compile(r"(^|[\\/])([\w-]*[_-]tests?|tests?|__tests__|specs?|testdata|fixtures?|examples?|samples?|demos?|docs?(?:[_-][\w-]*)?|e2e|mocks?)([\\/]|$)|[._-](test|spec)\.[a-z]+$|_test\.py$|(^|[\\/])test_[^\\/]*\.py$|Tests?\.java$|conftest\.py$", re.I)
+
+
+def iter_files(root, include_tests):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root).replace("\\", "/")
+            if not include_tests and TEST_HINT.search(rel):
+                continue
+            try:
+                if os.path.getsize(path) > 1_000_000:
+                    continue
+                with open(path, "rb") as fh:
+                    raw = fh.read()
+            except OSError:
+                continue
+            if b"\0" in raw[:4096]:
+                continue
+            yield rel, raw.decode("utf-8", errors="replace")
+
+
+COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|--\s)")
+TRIPLE = re.compile(r'"""|\'\'\'')
+
+
+STRING = re.compile(r"""(["'`])(?:\\.|(?!\1).)*\1""")
+
+
+def blank_strings(line):
+    """Keep the quotes, blank what is inside, so words in messages do not match code rules."""
+    return STRING.sub(lambda m: m.group(1) + " " * (len(m.group(0)) - 2) + m.group(1), line)
+
+
+def matches(rule, line):
+    low = line.lower()
+    if not any(h in low for h in rule["hint"]):
+        return False
+    target = blank_strings(line) if rule["code_only"] else line
+    return bool(rule["regex"].search(target)
+                and not (rule["skip"] and rule["skip"].search(line))
+                and not (rule["need"] and not rule["need"].search(line)))
+
+
+def code_lines(rel, text):
+    """Yield (line number, line) for lines that are code, skipping comments and Python docstrings."""
+    in_str = False
+    is_py = rel.endswith(".py")
+    for no, line in enumerate(text.splitlines(), 1):
+        if is_py:
+            odd = len(TRIPLE.findall(line)) % 2 == 1
+            starts = bool(TRIPLE.match(line.strip().lstrip("rRbBuUfF")))
+            if in_str:
+                in_str = not odd
+                continue
+            if odd:
+                in_str = True
+                if starts:
+                    continue
+            elif starts:
+                continue
+        if COMMENT.match(line):
+            continue
+        yield no, line
+
+
+def scan(root, lang, include_tests):
+    hits, files = [], 0
+    for rel, text in iter_files(root, include_tests):
+        files += 1
+        ext = os.path.splitext(rel)[1].lower() or os.path.basename(rel).lower()
+        low = text.lower()
+        rules = [r for r in RULES if ext in r["exts"]
+                 and not (r["only_in"] and not r["only_in"].search(text))
+                 and not (r["not_file"] and r["not_file"].search(rel))
+                 and any(h in low for h in r["hint"])]
+        for no, line in (code_lines(rel, text) if rules else ()):
+            if "haetae:ignore" in line or len(line) > 2000:
+                continue
+            for rule in rules:
+                if matches(rule, line):
+                    hits.append((rule, rel, no, line.strip()))
+        for kind, no, snippet in find_secrets(text):
+            hits.append(({"id": "secret", "severity": "high",
+                          "title": {"ko": f"코드에 비밀값이 들어 있음({kind})", "en": f"Secret in code ({kind})"},
+                          "cwe": "CWE-798", "owasp": "A07", "kisa": "K2-06",
+                          "fix": {"ko": "환경변수나 비밀 저장소로 옮기고, 이미 올라간 키는 폐기하세요.",
+                                  "en": "Move it to an environment variable or secret store, and revoke the exposed key."}},
+                         rel, no, mask(snippet)))
+    findings = []
+    for rule, rel, no, ev in sorted(hits, key=lambda h: (SEVERITIES.index(h[0]["severity"]), h[1], h[2])):
+        findings.append({
+            "id": f"S-{len(findings) + 1:02d}",
+            "source": "scan",
+            "rule": rule["id"],
+            "severity": rule["severity"],
+            "title": rule["title"][lang],
+            "location": {"file": rel, "line": no},
+            "cwe": rule["cwe"],
+            "owasp": rule["owasp"],
+            "kisa": rule["kisa"],
+            "confidence": "pattern",
+            "status": "open",
+            "evidence": ev[:300],
+            "fix": rule["fix"][lang],
+        })
+    return findings, files
+
+
+def mask(s):
+    return re.sub(r"([A-Za-z0-9_\-]{4})[A-Za-z0-9_\-/+=]{8,}", r"\1********", s)
+
+
+def visible(findings):
+    """Hide a scan hit when a review finding covers the same file, line and CWE."""
+    key = lambda f: ((f.get("location") or {}).get("file"), (f.get("location") or {}).get("line"), f.get("cwe"))  # noqa: E731
+    covered = {key(f) for f in findings if f.get("source") != "scan"}
+    return [f for f in findings if f.get("status") != "dismissed"
+            and (f.get("source") != "scan" or key(f) not in covered)]
+
+
+def replace_source(data, source, new):
+    data["findings"] = [f for f in data.get("findings", []) if f.get("source") != source] + new
+    return data
+
+
+# ------------------------------------------------------------------ report
+
+def report_md(data, lang):
+    t = L[lang]
+    fs = sorted(visible(data["findings"]), key=sort_key)
+    c = counts([f for f in fs if f.get("status", "open") == "open"])
+    methods = sorted({f.get("source", "review") for f in fs})
+    out = [f"# {t['report_title']}", "",
+           f"| | |", "|---|---|",
+           f"| {t['scope']} | {data.get('scope', '-')} |",
+           f"| {t['date']} | {dt.date.today().isoformat()} |",
+           f"| {t['method']} | {', '.join(t['method_' + m] for m in methods) or '-'} |",
+           f"| {t['counts']} ({t['open']}) | {t['summary'].format(**c)} |",
+           f"| {t['fixed_n']} | {sum(1 for f in fs if f.get('status') == 'fixed')} |", "",
+           f"## {t['list']}", "",
+           f"| {t['id']} | {t['sev']} | {t['loc']} | {t['problem']} | {t['std']} | {t['status']} |",
+           "|---|---|---|---|---|---|"]
+    for f in fs:
+        out.append(f"| {f['id']} | {t[f['severity']]} | `{loc_label(f)}` | {esc_md(f['title'])} | {std_label(f)} | {t[f.get('status', 'open')]} |")
+    out += ["", f"## {t['detail']}", ""]
+    for f in fs:
+        out += [f"### {f['id']} {esc_md(f['title'])}", "",
+                f"- {t['sev']}: {t[f['severity']]} ({t.get(f.get('confidence', 'suspected'))})",
+                f"- {t['loc']}: `{loc_label(f)}`",
+                f"- {t['std']}: {std_label(f)}"]
+        if f.get("category"):
+            out.append(f"- {t['cat']}: {f['category']}")
+        out.append("")
+        if f.get("description"):
+            out += [f["description"], ""]
+        if f.get("evidence"):
+            out += [f"**{t['evidence']}**", "", "```", f["evidence"], "```", ""]
+        if f.get("abuse"):
+            out += [f"**{t['abuse']}**: {f['abuse']}", ""]
+        if f.get("fix"):
+            out += [f"**{t['fix']}**: {f['fix']}", ""]
+        if f.get("repro"):
+            out += [f"**{t['repro']}**", "", "```bash", curl_line(f["repro"]), "```", ""]
+        if f.get("verified"):
+            v = f["verified"]
+            out += [f"{t['checked']}: {t['verdict_' + v['result']]} · HTTP {v.get('http', '')} · {v['at']}", ""]
+    gone = [f for f in data["findings"] if f.get("status") == "dismissed"]
+    if gone:
+        out += [f"## {t['dismissed']}", "", f"| {t['id']} | {t['loc']} | {t['problem']} | {t['reason']} |", "|---|---|---|---|"]
+        out += [f"| {f['id']} | `{loc_label(f)}` | {esc_md(f['title'])} | {esc_md(f.get('dismissed_reason', ''))} |" for f in gone]
+        out.append("")
+    if any(f.get("source") == "scan" for f in fs):
+        out += ["---", "", t["scan_note"], ""]
+    out += [t["limits"], ""]
+    return "\n".join(out)
+
+
+def esc_md(s):
+    return str(s).replace("|", "\\|")
+
+
+def report_html(data, lang):
+    t = L[lang]
+    fs = sorted(visible(data["findings"]), key=sort_key)
+    c = counts([f for f in fs if f.get("status", "open") == "open"])
+    n_fixed = sum(1 for f in fs if f.get("status") == "fixed")
+    e = html.escape
+    rows = "".join(
+        f"<tr><td>{e(f['id'])}</td><td><span class='sev {f['severity']}'>{e(t[f['severity']])}</span></td>"
+        f"<td><code>{e(loc_label(f))}</code></td><td>{e(f['title'])}</td><td>{e(std_label(f))}</td>"
+        f"<td>{e(t[f.get('status', 'open')])}</td></tr>" for f in fs)
+    details = []
+    for f in fs:
+        parts = [f"<section id='{e(f['id'])}'><h3><span class='sev {f['severity']}'>{e(t[f['severity']])}</span> {e(f['id'])} {e(f['title'])}</h3>",
+                 f"<p class='meta'><code>{e(loc_label(f))}</code> · {e(std_label(f))} · {e(t.get(f.get('confidence', 'suspected')))}</p>"]
+        if f.get("description"):
+            parts.append(f"<p>{e(f['description'])}</p>")
+        if f.get("evidence"):
+            parts.append(f"<h4>{e(t['evidence'])}</h4><pre>{e(f['evidence'])}</pre>")
+        if f.get("abuse"):
+            parts.append(f"<h4>{e(t['abuse'])}</h4><p>{e(f['abuse'])}</p>")
+        if f.get("fix"):
+            parts.append(f"<h4>{e(t['fix'])}</h4><p>{e(f['fix'])}</p>")
+        if f.get("repro"):
+            parts.append(f"<h4>{e(t['repro'])}</h4><pre>{e(curl_line(f['repro']))}</pre>")
+        if f.get("verified"):
+            v = f["verified"]
+            parts.append(f"<p class='meta'>{e(t['checked'])}: {e(t['verdict_' + v['result']])} · HTTP {e(str(v.get('http', '')))} · {e(v['at'])}</p>")
+        parts.append("</section>")
+        details.append("".join(parts))
+    gone = [f for f in data["findings"] if f.get("status") == "dismissed"]
+    if gone:
+        details.append(f"<h2>{e(t['dismissed'])}</h2><table><tr><th>{e(t['id'])}</th><th>{e(t['loc'])}</th><th>{e(t['problem'])}</th><th>{e(t['reason'])}</th></tr>"
+                       + "".join(f"<tr><td>{e(f['id'])}</td><td><code>{e(loc_label(f))}</code></td><td>{e(f['title'])}</td><td>{e(f.get('dismissed_reason', ''))}</td></tr>" for f in gone)
+                       + "</table>")
+    methods = sorted({f.get("source", "review") for f in fs})
+    note = f"<p class='note'>{e(t['scan_note'])}</p>" if "scan" in methods else ""
+    return f"""<!DOCTYPE html>
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{e(t['report_title'])}</title>
+<style>
+:root{{--fg:#18181b;--muted:#71717a;--line:#e4e4e7;--bg:#fff;--soft:#f4f4f5}}
+*{{box-sizing:border-box}}body{{margin:0;font:15px/1.6 Pretendard,-apple-system,"Segoe UI",system-ui,sans-serif;color:var(--fg);background:var(--bg)}}
+main{{max-width:980px;margin:0 auto;padding:40px 24px}}h1{{font-size:26px;margin:0 0 20px}}h2{{font-size:19px;margin:36px 0 12px}}h3{{font-size:16px;margin:0 0 6px}}h4{{font-size:13px;color:var(--muted);margin:14px 0 4px}}
+.meta,.note{{color:var(--muted);font-size:13px}}table{{width:100%;border-collapse:collapse;font-size:14px}}th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}}th{{background:var(--soft);font-weight:600}}
+.info td:first-child{{width:120px;color:var(--muted)}}.cards{{display:flex;gap:12px;margin:8px 0}}.card{{flex:1;border:1px solid var(--line);border-radius:10px;padding:14px 16px}}.card b{{display:block;font-size:26px}}
+.sev{{display:inline-block;min-width:44px;text-align:center;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;color:#fff}}.high{{background:#dc2626}}.medium{{background:#d97706}}.low{{background:#2563eb}}.done{{background:#16a34a}}
+section{{border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:12px 0}}pre{{background:var(--soft);padding:10px 12px;border-radius:8px;overflow:auto;font-size:13px}}code{{font-size:13px}}
+@media print{{main{{padding:0}}section{{break-inside:avoid}}}}
+</style></head><body><main>
+<h1>{e(t['report_title'])}</h1>
+<table class="info"><tr><td>{e(t['scope'])}</td><td>{e(str(data.get('scope', '-')))}</td></tr>
+<tr><td>{e(t['date'])}</td><td>{dt.date.today().isoformat()}</td></tr>
+<tr><td>{e(t['method'])}</td><td>{e(', '.join(t['method_' + m] for m in methods) or '-')}</td></tr></table>
+<div class="cards"><div class="card"><span class="sev high">{e(t['high'])}</span><b>{c['high']}</b></div><div class="card"><span class="sev medium">{e(t['medium'])}</span><b>{c['medium']}</b></div><div class="card"><span class="sev low">{e(t['low'])}</span><b>{c['low']}</b></div><div class="card"><span class="sev done">{e(t['fixed_n'])}</span><b>{n_fixed}</b></div></div>
+<h2>{e(t['list'])}</h2>
+<table><tr><th>{e(t['id'])}</th><th>{e(t['sev'])}</th><th>{e(t['loc'])}</th><th>{e(t['problem'])}</th><th>{e(t['std'])}</th><th>{e(t['status'])}</th></tr>{rows}</table>
+<h2>{e(t['detail'])}</h2>
+{''.join(details)}
+{note}<p class="note">{e(t['limits'])}</p>
+</main></body></html>
+"""
+
+
+# ------------------------------------------------------------------ repro
+
+LIB_SH = r'''#!/usr/bin/env bash
+# haetae repro library. Sourced by each F-nn.sh.
+#
+#   HAETAE_BASE_URL       target, default http://localhost:8080
+#   HAETAE_TOKEN_<ACTOR>  bearer token per actor, e.g. HAETAE_TOKEN_USER_B (anonymous sends none)
+#   HAETAE_AUTH_HEADER    header template, default "Authorization: Bearer {token}"
+#   HAETAE_ALLOW_REMOTE=1 allow a host other than localhost (your own test server only)
+#   HAETAE_ALLOW_WRITE=1  allow POST/PUT/PATCH/DELETE scenarios (use test data)
+#
+# Put these in .haetae/repro/env (copy env.example) to keep tokens out of the chat.
+#
+# Each scenario prints a line:  HAETAE_RESULT<TAB>id<TAB>verdict<TAB>status<TAB>method path
+set -u
+# Optional settings file next to this script (inside .haetae/, which git ignores).
+HAETAE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ -f "$HAETAE_DIR/env" ] && . "$HAETAE_DIR/env"
+BASE="${HAETAE_BASE_URL:-http://localhost:8080}"
+BASE="${BASE%/}"
+
+haetae_host_ok() {
+  local host
+  host=$(printf '%s' "$BASE" | sed -E 's#^[a-zA-Z]+://##; s#^[^@]*@##; s#[:/].*$##; s#^\[##; s#\]$##')
+  case "$host" in
+    localhost|127.0.0.1|::1|0.0.0.0|host.docker.internal) return 0 ;;
+  esac
+  [ "${HAETAE_ALLOW_REMOTE:-0}" = "1" ]
+}
+
+# haetae_request ID METHOD PATH ACTOR BODY "VULN_CODES" "FIXED_CODES" [VULN_BODY_REGEX]
+haetae_request() {
+  local id="$1" method="$2" path="$3" actor="$4" body="$5" vuln="$6" fixed="$7" vbody="${8:-}"
+  local var token header code verdict out
+  if ! haetae_host_ok; then
+    printf 'HAETAE_RESULT\t%s\tSKIPPED\t-\t%s %s\n' "$id" "$method" "$path"
+    echo "  $id: $BASE is not local. Set HAETAE_ALLOW_REMOTE=1 only for your own test server." >&2
+    return 0
+  fi
+  case "$method" in POST|PUT|PATCH|DELETE)
+    if [ "${HAETAE_ALLOW_WRITE:-0}" != "1" ]; then
+      printf 'HAETAE_RESULT\t%s\tSKIPPED\t-\t%s %s\n' "$id" "$method" "$path"
+      echo "  $id: write request. Set HAETAE_ALLOW_WRITE=1 to run it against test data." >&2
+      return 0
+    fi ;;
+  esac
+  out=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/haetae.$$")
+  local args=(-s -o "$out" -w '%{http_code}' -X "$method" --max-time 10)
+  if [ "$actor" != "anonymous" ]; then
+    var="HAETAE_TOKEN_$(printf '%s' "$actor" | tr '[:lower:]-' '[:upper:]_')"
+    token="${!var:-}"
+    if [ -z "$token" ]; then
+      printf 'HAETAE_RESULT\t%s\tSKIPPED\t-\t%s %s\n' "$id" "$method" "$path"
+      echo "  $id: set $var to a token for '$actor'." >&2
+      return 0
+    fi
+    header="${HAETAE_AUTH_HEADER:-Authorization: Bearer \{token\}}"
+    header="${header//\{token\}/$token}"
+    header="${header//\\/}"
+    args+=(-H "$header")
+  fi
+  if [ -n "$body" ]; then
+    args+=(-H "Content-Type: application/json" --data "$body")
+  fi
+  code=$(curl "${args[@]}" "$BASE$path" 2>/dev/null)
+  code="${code:-000}"
+  verdict=UNEXPECTED
+  [ "$code" = "000" ] && verdict=ERROR
+  for c in $vuln; do [ "$code" = "$c" ] && verdict=VULNERABLE; done
+  for c in $fixed; do [ "$code" = "$c" ] && verdict=FIXED; done
+  # A body check overrides the status: the data is still there, whatever the code says.
+  if [ -n "$vbody" ] && [ "$code" != "000" ] && grep -Eq -- "$vbody" "$out" 2>/dev/null; then
+    verdict=VULNERABLE
+  fi
+  rm -f "$out"
+  printf 'HAETAE_RESULT\t%s\t%s\t%s\t%s %s\n' "$id" "$verdict" "$code" "$method" "$path"
+}
+'''
+
+RUN_SH = r'''#!/usr/bin/env bash
+# Run every scenario in this folder. Usage: bash .haetae/repro/run.sh
+cd "$(dirname "$0")" || exit 1
+for f in F-*.sh S-*.sh; do
+  [ -f "$f" ] && bash "$f"
+done
+'''
+
+
+def one_line(s):
+    return " ".join(str(s).split())
+
+
+def sh_quote(s):
+    return "'" + str(s).replace("'", "'\\''") + "'"
+
+
+def curl_line(rp):
+    method = rp.get("method", "GET").upper()
+    actor = rp.get("as", "anonymous")
+    parts = ["curl -i", f"-X {method}"]
+    if actor != "anonymous":
+        var = "HAETAE_TOKEN_" + re.sub(r"[^A-Za-z0-9]", "_", actor).upper()
+        parts.append(f'-H "Authorization: Bearer ${var}"')
+    if rp.get("body"):
+        parts.append('-H "Content-Type: application/json"')
+        parts.append(f"--data {sh_quote(rp['body'] if isinstance(rp['body'], str) else json.dumps(rp['body'], ensure_ascii=False))}")
+    parts.append('"${HAETAE_BASE_URL:-http://localhost:8080}"' + sh_quote(rp["path"]))
+    return " \\\n  ".join(parts)
+
+
+def repro_files(f, lang):
+    rp = f["repro"]
+    method = rp.get("method", "GET").upper()
+    body = rp.get("body") or ""
+    if not isinstance(body, str):
+        body = json.dumps(body, ensure_ascii=False)
+    vuln = " ".join(str(c) for c in rp.get("expect_vulnerable", []))
+    fixed = " ".join(str(c) for c in rp.get("expect_fixed", []))
+    sh = "\n".join([
+        "#!/usr/bin/env bash",
+        f"# {one_line(f['id'])} {one_line(f['title'])}",
+        f"# {one_line(std_label(f))}",
+        '. "$(dirname "$0")/lib.sh"',
+        f"haetae_request {sh_quote(f['id'])} {method} {sh_quote(rp['path'])} {sh_quote(rp.get('as', 'anonymous'))} {sh_quote(body)} {sh_quote(vuln)} {sh_quote(fixed)}"
+        + (f" {sh_quote(rp['vulnerable_if_body'])}" if rp.get("vulnerable_if_body") else ""),
+        "",
+    ])
+    actor = rp.get("as", "anonymous")
+    var = "HAETAE_TOKEN_" + re.sub(r"[^A-Za-z0-9]", "_", actor).upper()
+    if lang == "ko":
+        md = [f"# {f['id']} {f['title']}", "",
+              f"- 등급: {L['ko'][f['severity']]}", f"- 위치: `{loc_label(f)}`", f"- 기준: {std_label(f)}", "",
+              "## 준비", "",
+              "- 점검 대상 서버를 로컬이나 시험 환경에 띄워 주세요. 기본 주소는 `http://localhost:8080` 이에요.",
+              f"- `{actor}` 역할의 토큰을 `{var}` 환경변수에 넣어 주세요." if actor != "anonymous" else "- 로그인하지 않은 요청이에요. 토큰이 필요 없어요.",
+              "- 쓰기 요청이에요. 시험 데이터로만 돌리고 `HAETAE_ALLOW_WRITE=1` 을 함께 주세요." if method in WRITE_METHODS else None,
+              "", "## 직접 보내 보기", "", "```bash", curl_line(rp), "```", "",
+              "## 판정", "",
+              f"| 응답 | 뜻 |", "|---|---|",
+              f"| {vuln or '-'} | 취약해요. 아직 막히지 않았어요 |",
+              f"| {fixed} | 조치됐어요 |", ""]
+        if rp.get("vulnerable_if_body"):
+            md += [f"응답 본문에 `{rp['vulnerable_if_body']}` 모양이 보이면 상태 코드와 상관없이 취약으로 봐요.", ""]
+        if rp.get("note"):
+            md += [rp["note"], ""]
+        if f.get("fix"):
+            md += ["## 조치 방법", "", f["fix"], ""]
+        md += ["## 한 번에 돌리기", "", "```bash", f"bash .haetae/repro/{f['id']}.sh", "bash .haetae/repro/run.sh   # 전체", "```", ""]
+    else:
+        md = [f"# {f['id']} {f['title']}", "",
+              f"- Severity: {L['en'][f['severity']]}", f"- Location: `{loc_label(f)}`", f"- Standard: {std_label(f)}", "",
+              "## Before you run", "",
+              "- Start the target on localhost or a test server. The default is `http://localhost:8080`.",
+              f"- Put a token for `{actor}` in `{var}`." if actor != "anonymous" else "- This is an anonymous request. No token is needed.",
+              "- This is a write request: use test data and set `HAETAE_ALLOW_WRITE=1`." if method in WRITE_METHODS else None,
+              "", "## Send it yourself", "", "```bash", curl_line(rp), "```", "",
+              "## How to read the result", "",
+              "| Status | Meaning |", "|---|---|",
+              f"| {vuln or '-'} | Vulnerable, not blocked yet |",
+              f"| {fixed} | Fixed |", ""]
+        if rp.get("vulnerable_if_body"):
+            md += [f"If the response body matches `{rp['vulnerable_if_body']}`, it is vulnerable whatever the status.", ""]
+        if rp.get("note"):
+            md += [rp["note"], ""]
+        if f.get("fix"):
+            md += ["## Fix", "", f["fix"], ""]
+        md += ["## Run it", "", "```bash", f"bash .haetae/repro/{f['id']}.sh", "bash .haetae/repro/run.sh   # all", "```", ""]
+    return sh, "\n".join(x for x in md if x is not None)
+
+
+def write_text(path, text, executable=False):
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    if executable:
+        os.chmod(path, 0o755)
+
+
+def make_repro(data, lang):
+    d = os.path.join(OUT, "repro")
+    os.makedirs(d, exist_ok=True)
+    write_text(os.path.join(d, "lib.sh"), LIB_SH, True)
+    write_text(os.path.join(d, "run.sh"), RUN_SH, True)
+    actors = sorted({f["repro"].get("as", "anonymous") for f in data["findings"] if f.get("repro")} - {"anonymous"})
+    env = ["# Copy to .haetae/repro/env and fill in. .haetae/ is ignored by git.",
+           "HAETAE_BASE_URL=http://localhost:8080"]
+    env += [f"HAETAE_TOKEN_{re.sub(r'[^A-Za-z0-9]', '_', a).upper()}=" for a in actors]
+    env += ["# HAETAE_AUTH_HEADER='Authorization: Bearer {token}'", "# HAETAE_ALLOW_WRITE=1", ""]
+    write_text(os.path.join(d, "env.example"), "\n".join(env))
+    made = []
+    for f in sorted(data["findings"], key=sort_key):
+        if not f.get("repro"):
+            continue
+        sh, md = repro_files(f, lang)
+        write_text(os.path.join(d, f"{f['id']}.sh"), sh, True)
+        write_text(os.path.join(d, f"{f['id']}.md"), md)
+        made.append(f)
+    return made
+
+
+def find_bash():
+    if os.name == "nt":
+        for cand in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"):
+            if os.path.exists(cand):
+                return cand
+    return shutil.which("bash")
+
+
+def run_verify(data, lang):
+    t = L[lang]
+    run = os.path.join(OUT, "repro", "run.sh")
+    if not os.path.exists(run):
+        return None
+    bash = find_bash()
+    if not bash:
+        print("bash not found", file=sys.stderr)
+        return None
+    proc = subprocess.run([bash, run], capture_output=True)
+    sys.stderr.write(proc.stderr.decode("utf-8", errors="replace"))
+    results = []
+    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("HAETAE_RESULT\t"):
+            _, fid, verdict, code, req = line.split("\t", 4)
+            results.append((fid, verdict, code, req))
+    by_id = {f["id"]: f for f in data["findings"]}
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    for fid, verdict, code, _ in results:
+        f = by_id.get(fid)
+        if not f or verdict in ("SKIPPED", "ERROR"):
+            continue
+        f["verified"] = {"at": now, "result": verdict, "http": code}
+        if verdict == "FIXED":
+            f["status"] = "fixed"
+        elif verdict == "VULNERABLE":
+            f["status"] = "open"
+    return results
+
+
+# ------------------------------------------------------------------ main
+
+def default_lang():
+    env = os.environ.get("HAETAE_LANG", "")
+    if env in L:
+        return env
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        if os.environ.get(var):
+            return "ko" if os.environ[var].lower().startswith("ko") else "en"
+    try:
+        import locale
+        loc = locale.getlocale()[0] or ""
+    except (ValueError, ImportError):
+        loc = ""
+    return "ko" if loc.lower().startswith(("ko", "korean")) else "en"
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    ap = argparse.ArgumentParser(prog="haetae")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("scan"); p.add_argument("path", nargs="?", default="."); p.add_argument("--lang", choices=tuple(L)); p.add_argument("--include-tests", action="store_true")
+    p = sub.add_parser("show"); p.add_argument("--lang", choices=tuple(L)); p.add_argument("--source", choices=("scan", "review"))
+    p = sub.add_parser("validate"); p.add_argument("file", nargs="?", default=FINDINGS)
+    p = sub.add_parser("merge"); p.add_argument("file"); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("report"); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("repro"); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("verify"); p.add_argument("--lang", choices=tuple(L))
+    a = ap.parse_args(argv)
+    lang = getattr(a, "lang", None) or default_lang()
+
+    if a.cmd == "scan":
+        findings, files = scan(a.path, lang, a.include_tests)
+        data = replace_source(load(), "scan", findings)
+        data.setdefault("scope", os.path.abspath(a.path))
+        save(data)
+        print(f"{files:,} files · {len(findings)} findings → {FINDINGS}")
+        print_findings(findings, lang)
+        if findings:
+            print(L[lang]["scan_note"])
+        return 0
+
+    if a.cmd == "show":
+        fs = [f for f in visible(load().get("findings", [])) if not a.source or f.get("source") == a.source]
+        print_findings(fs, lang, show_status=True)
+        return 0
+
+    if a.cmd == "validate":
+        with open(a.file, encoding="utf-8") as fh:
+            errs = validate(json.load(fh))
+        print("\n".join(errs) if errs else "valid")
+        return 1 if errs else 0
+
+    if a.cmd == "merge":
+        with open(a.file, encoding="utf-8") as fh:
+            new = json.load(fh)
+        errs = validate(new)
+        if errs:
+            print("\n".join(errs))
+            return 1
+        cwd = os.path.abspath(".")
+        for f in new["findings"]:
+            loc = f["location"]
+            if os.path.isabs(loc["file"]):
+                full = os.path.abspath(loc["file"])
+                if os.path.normcase(full).startswith(os.path.normcase(cwd) + os.sep):
+                    loc["file"] = os.path.relpath(full, cwd)
+            loc["file"] = loc["file"].replace("\\", "/")
+            f.setdefault("source", "review")
+            f.setdefault("status", "open")
+            f.setdefault("confidence", "suspected")
+        data = replace_source(load(), "review", [f for f in new["findings"] if f["source"] == "review"])
+        reasons = {d["id"]: d["reason"] for d in new.get("dismissed", [])}
+        for f in data["findings"]:
+            if f.get("source") == "scan":
+                if f["id"] in reasons:
+                    f["status"], f["dismissed_reason"] = "dismissed", reasons[f["id"]]
+                elif f.get("status") == "dismissed":
+                    f["status"] = "open"
+                    f.pop("dismissed_reason", None)
+        if new.get("scope"):
+            data["scope"] = new["scope"]
+        save(data)
+        print_findings([f for f in data["findings"] if f.get("source") == "review"], lang)
+        return 0
+
+    data = load()
+    errs = validate(data)
+    if errs:
+        print("\n".join([f"{FINDINGS} is not valid:"] + errs))
+        return 1
+    if a.cmd == "report":
+        d = os.path.join(OUT, "report")
+        os.makedirs(d, exist_ok=True)
+        write_text(os.path.join(d, "report.md"), report_md(data, lang))
+        write_text(os.path.join(d, "report.html"), report_html(data, lang))
+        print(os.path.join(d, "report.md"))
+        print(os.path.join(d, "report.html"))
+        return 0
+
+    if a.cmd == "repro":
+        made = make_repro(data, lang)
+        t = L[lang]
+        if not made:
+            print("no findings with a 'repro' block" if lang == "en" else "재현 정보(repro)가 있는 발견이 없어요.")
+            return 0
+        rows = [(f["id"], t[f["severity"]], f"{f['repro'].get('method', 'GET').upper()} {f['repro']['path']}",
+                 f["repro"].get("as", "anonymous"), f"{OUT}/repro/{f['id']}.sh") for f in made]
+        print(table([t["id"], t["sev"], "Request" if lang == "en" else "요청", "As" if lang == "en" else "역할", "File" if lang == "en" else "파일"], rows))
+        return 0
+
+    if a.cmd == "verify":
+        t = L[lang]
+        results = run_verify(data, lang)
+        if results is None:
+            print("run /haetae:repro first" if lang == "en" else "먼저 /haetae:repro 로 시나리오를 만들어 주세요.")
+            return 1
+        save(data)
+        titles = {f["id"]: f["title"] for f in data["findings"]}
+        rows = [(fid, t["verdict_" + v], code, req, titles.get(fid, "")) for fid, v, code, req in results]
+        print(table(list(t["verify_cols"]), rows, max_widths=[5, 13, 6, 40, 50]))
+        tally = {}
+        for _, v, _, _ in results:
+            tally[v] = tally.get(v, 0) + 1
+        print(" · ".join(f"{t['verdict_' + k]} {n}" for k, n in tally.items()))
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

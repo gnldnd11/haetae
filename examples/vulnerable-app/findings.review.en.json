@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "scope": "examples/vulnerable-app",
+  "findings": [
+    {
+      "id": "F-01",
+      "source": "review",
+      "severity": "high",
+      "title": "Any user can read another user's order, card number included",
+      "category": "IDOR",
+      "location": {
+        "file": "app.py",
+        "line": 79
+      },
+      "cwe": "CWE-639",
+      "owasp": [
+        "A01",
+        "API1"
+      ],
+      "kisa": "K3-02",
+      "confidence": "confirmed",
+      "status": "open",
+      "description": "GET /api/orders/{id} checks that the caller is logged in but never compares the order's owner with the caller. user-a can read order 2, which belongs to user-b.",
+      "evidence": "return self.send(200, {\"id\": row[0], \"item\": row[2], \"card\": card})",
+      "abuse": "GET /api/orders/2 with user-a's token returns user-b's card number.",
+      "fix": "Compare the order's owner with the caller's id and return 404 when they differ.",
+      "repro": {
+        "method": "GET",
+        "path": "/api/orders/2",
+        "as": "user-a",
+        "expect_vulnerable": [
+          200
+        ],
+        "expect_fixed": [
+          403,
+          404
+        ]
+      }
+    },
+    {
+      "id": "F-02",
+      "source": "review",
+      "severity": "high",
+      "title": "Anyone can list users through the admin API",
+      "category": "Broken function level authorization",
+      "location": {
+        "file": "app.py",
+        "line": 66
+      },
+      "cwe": "CWE-285",
+      "owasp": [
+        "A01",
+        "API5"
+      ],
+      "kisa": "K2-02",
+      "confidence": "confirmed",
+      "status": "open",
+      "description": "/api/admin/users has no role check. It answers even without a token.",
+      "fix": "Check the admin role on the server and return 401 or 403 otherwise.",
+      "repro": {
+        "method": "GET",
+        "path": "/api/admin/users",
+        "as": "anonymous",
+        "expect_vulnerable": [
+          200
+        ],
+        "expect_fixed": [
+          401,
+          403
+        ]
+      }
+    },
+    {
+      "id": "F-03",
+      "source": "review",
+      "severity": "high",
+      "title": "Any user can delete another user's order",
+      "category": "IDOR",
+      "location": {
+        "file": "app.py",
+        "line": 89
+      },
+      "cwe": "CWE-639",
+      "owasp": [
+        "A01",
+        "API1"
+      ],
+      "kisa": "K3-02",
+      "confidence": "confirmed",
+      "status": "open",
+      "fix": "Check the order's owner before deleting.",
+      "repro": {
+        "method": "DELETE",
+        "path": "/api/orders/2",
+        "as": "user-a",
+        "expect_vulnerable": [
+          200,
+          204
+        ],
+        "expect_fixed": [
+          403,
+          404
+        ],
+        "note": "Run it against test data only."
+      }
+    },
+    {
+      "id": "F-05",
+      "source": "review",
+      "severity": "medium",
+      "title": "Order responses include the full card number",
+      "category": "Sensitive data exposure",
+      "location": {
+        "file": "app.py",
+        "line": 79
+      },
+      "cwe": "CWE-359",
+      "owasp": [
+        "A04",
+        "API3"
+      ],
+      "kisa": "K2-07",
+      "confidence": "confirmed",
+      "status": "open",
+      "fix": "Mask everything but the last four digits in responses.",
+      "repro": {
+        "method": "GET",
+        "path": "/api/orders/1",
+        "as": "user-a",
+        "expect_vulnerable": [
+          200
+        ],
+        "expect_fixed": [
+          200
+        ],
+        "vulnerable_if_body": "[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{4}",
+        "note": "200 is correct here because it is the caller's own order. The body decides."
+      }
+    },
+    {
+      "id": "F-04",
+      "source": "review",
+      "severity": "high",
+      "title": "Search keyword goes straight into SQL",
+      "category": "SQL injection",
+      "location": {
+        "file": "app.py",
+        "line": 34
+      },
+      "cwe": "CWE-89",
+      "owasp": [
+        "A05"
+      ],
+      "kisa": "K1-01",
+      "confidence": "suspected",
+      "status": "open",
+      "description": "search_orders is not connected to a route yet. It becomes exploitable as soon as it is.",
+      "fix": "Use ? parameter binding."
+    }
+  ]
+}

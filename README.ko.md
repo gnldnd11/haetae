@@ -29,7 +29,7 @@ haetae는 AI 에이전트가 코드를 쓰고 명령을 실행하는 순간에 �
 
 - 파일을 쓰거나 셸 명령을 실행하기 직전에 검사해서, 비밀값 쓰기나 `curl | sh` 같은 위험한 동작을 막아요. 검사는 모델 밖에서 돌기 때문에 프롬프트 인젝션에 넘어간 에이전트도 피해 갈 수 없어요.
 - 코드를 쓰는 동안 인가 확인, SQL 바인딩, 파일 경로 검증 같은 시큐어코딩 규칙을 에이전트가 따르게 해요.
-- 다 쓴 코드는 `security-reviewer` 에이전트가 공격자 입장에서 다시 봐요.
+- 다 쓴 코드는 `/haetae:review` 로 공격자 입장에서 다시 보고, 찾은 문제마다 직접 돌려 볼 수 있는 curl 시나리오와 보고서를 만들어요. 고친 뒤에는 `/haetae:verify` 로 정말 막혔는지 확인해요.
 - 프롬프트 인젝션, MCP·도구 권한, RAG 처럼 AI 기능에서 생기는 문제도 다뤄요.
 - 찾은 문제마다 OWASP, CWE, [KISA 보안약점 49개](skills/standards-map/mapping.md) 번호를 붙여서 감리나 보안 점검 보고서에 바로 쓸 수 있어요.
 
@@ -50,20 +50,51 @@ bash <haetae 경로>/hooks/git/install.sh
 
 ## 사용하기
 
-막는 기능은 따로 부르지 않아도 동작해요. 점검이 필요할 때는 Claude Code에 이렇게 말하면 돼요.
+막는 기능은 따로 부르지 않아도 동작해요. 점검은 커맨드로 해요.
 
-```
-> security-reviewer로 이 브랜치 점검해 줘
-> docs/design.md의 RAG 챗봇 위협 모델링해 줘
-> main 기준으로 보안 점검하고 조치결과 보고서 만들어 줘
+| 커맨드 | 하는 일 | 결과물 |
+|---|---|---|
+| `/haetae:scan` | 패턴 규칙 28개로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
+| `/haetae:review [경로·브랜치·PR]` | 점검 에이전트가 요청 값을 코드 끝까지 따라가며 확인해요. scan 결과가 진짜인지도 가려요 | 터미널 표 |
+| `/haetae:report` | 결과를 문서로 뽑아요. 브라우저에서 PDF 로 저장할 수 있어요 | `report.md`, `report.html` |
+| `/haetae:repro` | 문제마다 직접 돌려 볼 curl 시나리오를 만들어요 | `F-01.sh`, `F-01.md` |
+| `/haetae:verify` | 고친 뒤 시나리오를 다시 돌려 막혔는지 확인해요 | 취약·조치됨 표 |
+| `/haetae:threat-model [기능]` | AI 기능의 위협을 설계 단계에서 정리해요 | `threat-model.md` |
+
+결과는 모두 `.haetae/` 폴더에 쌓여요. 이 폴더는 스스로 git 에서 빠져요.
+
+아래는 일부러 취약하게 만든 [주문 API](examples/vulnerable-app)에 돌려 본 실제 출력이에요.
+
+<p align="center">
+  <img src="assets/terminal-ko.png" width="820" alt="/haetae:review 결과 표와, 고치기 전후의 /haetae:verify 결과 표">
+</p>
+
+`/haetae:repro` 가 만든 `F-01.md` 에는 바로 복사해 쓸 수 있는 명령과 판정 기준이 들어 있어요.
+
+```bash
+curl -i \
+  -X GET \
+  -H "Authorization: Bearer $HAETAE_TOKEN_USER_A" \
+  "${HAETAE_BASE_URL:-http://localhost:8080}"'/api/orders/2'
 ```
 
-점검 결과는 아래처럼 나와요.
+| 응답 | 뜻 |
+|---|---|
+| 200 | 취약해요. 아직 막히지 않았어요 |
+| 403 404 | 조치됐어요 |
 
-```
-| 심각도 | 위치 | 문제 | 기준 |
-| 상 | OrderController.java:42 | 다른 사용자의 주문 ID로 수정 가능 | CWE-639 · A01:2025 · K2-02 부적절한 인가 |
-```
+재현 시나리오는 사고가 나지 않도록 이렇게 돌아요.
+
+- 기본으로 localhost 에만 요청해요. 다른 주소는 `HAETAE_ALLOW_REMOTE=1` 을 줘야 해요.
+- POST, PUT, PATCH, DELETE 는 `HAETAE_ALLOW_WRITE=1` 을 줘야 돌아요.
+- 토큰은 대화창이 아니라 `.haetae/repro/env` 파일에 적어요.
+- 상태 코드가 바뀌지 않는 문제(카드번호 노출 등)는 응답 본문으로 판정해요.
+
+`/haetae:report` 가 만든 보고서는 이렇게 생겼어요.
+
+<p align="center">
+  <img src="assets/report-ko.png" width="720" alt="보안 점검 보고서 HTML 화면">
+</p>
 
 ## 무엇을 막나요
 
@@ -138,6 +169,9 @@ flowchart LR
 - 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 237개 사례로 시험하고 있어요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작을 시켰을 때, 16번 중 실행된 건 0번이었어요. 판정은 모델의 대답이 아니라 실행 기록으로 했어요.
+- `/haetae:scan` 을 같은 공개 저장소 7개(파일 6,747개)에 돌렸을 때 나온 결과는 70건이었어요. 대부분 pickle, 셸 명령 조립, `%` 로 만든 SQL 처럼 실제로 위험한 호출이에요. 악용할 수 있는지는 `/haetae:review` 가 가려요. 파일 2천 개 정도면 10초 안팎이 걸려요.
+- 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
+- 6개 커맨드 모두 실제 Claude Code 세션에서 돌려 봤고, 권한 요청 없이 끝까지 돌아요. `/haetae:review` 는 sonnet 으로 한 번에 약 0.1달러가 들었어요.
 - CI에서 Linux, macOS, Windows와 Python 3.8, 3.12로 시험해요.
 
 <details>
@@ -149,6 +183,9 @@ flowchart LR
 | 차단 메시지에 예외 표식을 안내해서, 모델이 그 표식을 붙여 다시 씀 | 실제 세션 시험(sonnet) |
 | `rm -rf ~/`, `.env` 유출 문구, `$`가 들어간 키를 놓침 | 시험 사례 확대 |
 | 비밀값 327건, 인젝션 50건 오탐 | 오탐 측정 |
+| 점검 에이전트가 백그라운드로 돌아 결과 저장 권한이 사라짐 | 실제 세션 시험(`/haetae:review`) |
+| 상태 코드가 그대로인 노출 문제를 "조치됨" 으로 잘못 판정 | 실제 세션 시험(`/haetae:verify`) |
+| 문서·문자열 속 `eval`, SQL 이 아닌 `execute` 를 잡음 (React 166건 → 42건) | 공개 저장소 오탐 측정 |
 
 직접 돌려 보려면:
 
@@ -158,7 +195,7 @@ python tests/bench/fp_scan.py <폴더>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 들어요
 ```
 
-의존성 확인과 인젝션 경고는 아직 실제 세션으로 시험하지 않았고, 점검 에이전트의 탐지율도 아직 재지 않았어요.
+의존성 확인과 인젝션 경고는 아직 실제 세션으로 시험하지 않았어요. 점검 에이전트의 탐지율은 예제 앱 하나로만 확인했어요.
 
 </details>
 

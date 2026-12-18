@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Run scripts/haetae.py with whichever Python 3 is installed.
+# Usage: bash scripts/haetae <scan|show|validate|merge|report|repro|verify> [args]
+HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONIOENCODING=utf-8
+for py in python3 python py; do
+  if "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+    exec "$py" "$HERE/haetae.py" "$@"
+  fi
+done
+echo "haetae: Python 3.8+ not found" >&2
+exit 127

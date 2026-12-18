@@ -7,6 +7,7 @@ PRs are welcome any time. PR 은 언제든 환영합니다.
 | What | Where |
 |---|---|
 | Secret formats not covered yet (`todo` lines) | [watch/secret-rules.txt](watch/secret-rules.txt) → `hooks/lib/patterns.py` |
+| Scan rules for more languages and frameworks (a rule, its `hint` words, and cases that must and must not match) | `scripts/rules.py` + `tests/rule_corpus.py` |
 | Items from the weekly `watch` issue | Issues labeled `watch` |
 | Secure coding examples for more languages (Go, Kotlin, C#, PHP, eGovFrame) | `skills/secure-coding/references/` |
 | False positives or misses | Issue template "False positive or false negative" |
