@@ -5,26 +5,26 @@
 </p>
 
 <p align="center">
-  <img src="assets/logo.svg" width="96" alt="ai-secure-dev logo">
+  <img src="assets/logo.svg" width="96" alt="haetae logo">
 </p>
 
-<h1 align="center">ai-secure-dev</h1>
+<h1 align="center">haetae</h1>
 
-<p align="center"><b>Stop the vulnerability before your AI agent writes it.</b></p>
+<p align="center"><b>The guardian that stops your AI agent before it writes a vulnerability.</b><br><sub>Named after the Haetae (해태), the Korean guardian that tells right from wrong and wards off disaster.</sub></p>
 
 <p align="center">
-  <a href="https://github.com/gnldnd11/ai-secure-dev/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/ai-secure-dev/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin">
   <img src="https://img.shields.io/badge/OWASP%20·%20CWE%20·%20KISA-mapped-2563eb?style=flat" alt="OWASP, CWE, KISA">
   <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT">
 </p>
 
 <p align="center">
-  <img src="assets/demo.svg" width="760" alt="ai-secure-dev blocking a secret write, curl piped to sh, and git commit --no-verify in Claude Code">
+  <img src="assets/demo.svg" width="760" alt="haetae blocking a secret write, curl piped to sh, and git commit --no-verify in Claude Code">
 </p>
 
 Most security tools review code after it is written. An AI agent can leak a key, run a downloaded script or skip your git hooks long before that.
-**ai-secure-dev** is a Claude Code plugin that checks every file write and shell command as it happens, teaches the agent secure coding while it writes, and reviews the result like an attacker would.
+**haetae** is a Claude Code plugin that checks every file write and shell command as it happens, teaches the agent secure coding while it writes, and reviews the result like an attacker would.
 
 ## Highlights
 
@@ -38,8 +38,8 @@ Most security tools review code after it is written. An AI agent can leak a key,
 ## Quick start
 
 ```
-/plugin marketplace add gnldnd11/ai-secure-dev
-/plugin install ai-secure-dev@ai-secure-dev
+/plugin marketplace add gnldnd11/haetae
+/plugin install haetae@haetae
 ```
 
 That's it. Hooks and skills work on their own. Requires Python 3.8+ and bash (Git Bash on Windows).

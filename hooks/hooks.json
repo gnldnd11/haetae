@@ -1,5 +1,5 @@
 {
-  "description": "ai-secure-dev: block secrets and dangerous commands, confirm dependency changes, flag prompt injection in fetched content.",
+  "description": "haetae: block secrets and dangerous commands, confirm dependency changes, flag prompt injection in fetched content.",
   "hooks": {
     "PreToolUse": [
       {

@@ -1,11 +1,11 @@
 {
-  "name": "ai-secure-dev",
+  "name": "haetae",
   "owner": {
     "name": "gnldnd11"
   },
   "plugins": [
     {
-      "name": "ai-secure-dev",
+      "name": "haetae",
       "source": "./",
       "description": "Secure coding skills, security review agents, blocking hooks and report templates for AI-assisted development."
     }

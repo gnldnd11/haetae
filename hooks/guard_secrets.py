@@ -43,7 +43,7 @@ def main():
         lines = "; ".join(f"line {no}: {kind}" for kind, no, _ in unmarked[:5])
         pre_tool_decision(
             "deny",
-            f"ai-secure-dev: possible secret in {name} ({lines}). "
+            f"haetae: possible secret in {name} ({lines}). "
             "Read secrets from environment variables or a secret store instead of writing them into files. "
             "If you believe it is a fake value, stop and ask the user; do not try to get around this check.",
         )
@@ -51,7 +51,7 @@ def main():
     lines = "; ".join(f"line {no}: {kind}" for kind, no, _ in hits[:5])
     pre_tool_decision(
         "ask",
-        f"ai-secure-dev: {name} contains a secret-looking value marked as an exception ({lines}). "
+        f"haetae: {name} contains a secret-looking value marked as an exception ({lines}). "
         "Allow only if you know it is a fake test value.",
     )
 

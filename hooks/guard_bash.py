@@ -20,7 +20,7 @@ def main():
         return
     decision, reason = check_bash(command)
     if decision:
-        pre_tool_decision(decision, f"ai-secure-dev: {reason}.")
+        pre_tool_decision(decision, f"haetae: {reason}.")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ API = "https://api.github.com"
 
 
 def get(url, raw=False):
-    headers = {"User-Agent": "ai-secure-dev-watch", "Accept": "application/vnd.github+json"}
+    headers = {"User-Agent": "haetae-watch", "Accept": "application/vnd.github+json"}
     token = os.environ.get("GITHUB_TOKEN")
     if token and url.startswith(API):
         headers["Authorization"] = f"Bearer {token}"

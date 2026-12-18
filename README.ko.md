@@ -5,15 +5,15 @@
 </p>
 
 <p align="center">
-  <img src="assets/logo.svg" width="96" alt="ai-secure-dev 로고">
+  <img src="assets/logo.svg" width="96" alt="haetae 로고">
 </p>
 
-<h1 align="center">ai-secure-dev</h1>
+<h1 align="center">haetae</h1>
 
-<p align="center"><b>AI 에이전트가 취약한 코드를 쓰기 전에 막습니다.</b></p>
+<p align="center"><b>AI 에이전트가 취약한 코드를 쓰기 전에 막는 수호신</b><br><sub>옳고 그름을 가려 재앙을 막는 해태에서 이름을 따왔습니다.</sub></p>
 
 <p align="center">
-  <a href="https://github.com/gnldnd11/ai-secure-dev/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/ai-secure-dev/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin">
   <img src="https://img.shields.io/badge/OWASP%20·%20CWE%20·%20KISA-mapped-2563eb?style=flat" alt="OWASP, CWE, KISA">
   <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT">
@@ -24,7 +24,7 @@
 </p>
 
 대부분의 보안 도구는 코드를 다 쓴 뒤에 점검합니다. AI 에이전트는 그 전에 키를 파일에 쓰거나, 받은 스크립트를 실행하거나, git 훅을 건너뛸 수 있습니다.
-**ai-secure-dev** 는 파일 쓰기와 셸 명령을 일어나는 순간 검사하고, 코드를 쓰는 동안 시큐어코딩 규칙을 적용하고, 결과를 공격자 시점으로 점검하는 Claude Code 플러그인입니다.
+**haetae** 는 파일 쓰기와 셸 명령을 일어나는 순간 검사하고, 코드를 쓰는 동안 시큐어코딩 규칙을 적용하고, 결과를 공격자 시점으로 점검하는 Claude Code 플러그인입니다.
 
 ## 특징
 
@@ -38,8 +38,8 @@
 ## 바로 시작
 
 ```
-/plugin marketplace add gnldnd11/ai-secure-dev
-/plugin install ai-secure-dev@ai-secure-dev
+/plugin marketplace add gnldnd11/haetae
+/plugin install haetae@haetae
 ```
 
 끝입니다. 훅과 스킬은 알아서 동작합니다. Python 3.8 이상, bash(Windows 는 Git Bash) 필요.

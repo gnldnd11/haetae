@@ -47,7 +47,7 @@ def main():
         if base == ".env" or (base.startswith(".env.") and not p.endswith(SKIP_SUFFIXES)) or base.endswith((".pem", ".p12", ".pfx", ".jks", ".keystore")) or base in ("id_rsa", "id_ed25519", "credentials.json"):
             found.append(f"  {p}  [secret file]")
     if found:
-        sys.stderr.write("ai-secure-dev: possible secrets in staged changes. Commit blocked.\n")
+        sys.stderr.write("haetae: possible secrets in staged changes. Commit blocked.\n")
         sys.stderr.write("\n".join(found) + "\n")
         sys.stderr.write(f"Move them to environment variables or a secret store. For a fake test value, add `{ALLOW_MARK}` to the line.\n")
         return 1

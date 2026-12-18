@@ -35,7 +35,7 @@ def main():
     if name in MANIFESTS or (name.startswith("requirements") and name.endswith(".txt")):
         pre_tool_decision(
             "ask",
-            f"ai-secure-dev: {name} is a dependency manifest. "
+            f"haetae: {name} is a dependency manifest. "
             "Check that any new package is the intended name, maintained, pinned and free of known CVEs.",
         )
 
