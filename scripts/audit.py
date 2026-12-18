@@ -5,13 +5,15 @@ with include_user, ~/.claude/settings.json. Also reads .github/workflows for AI 
 (Claude Code, Codex, Gemini CLI, AI Inference) that anyone can start, that run any command,
 or that are handed text an outsider writes, and for the supply-chain settings zizmor checks:
 actions not pinned to a commit, write permissions given to the whole workflow, and checkout
-tokens left on disk. Nothing is sent anywhere.
+tokens left on disk. Reads the sandbox settings, plugin marketplaces a settings file adds, and, when
+the folder is a plugin or a marketplace, its hooks and plugin sources, so a plugin can be checked
+before it is installed. Nothing is sent anywhere.
 """
 import json
 import os
 import re
 
-from patterns import find_secrets
+from patterns import check_bash, find_secrets
 from workflow import _EXPRESSION, _UNTRUSTED, _one_spelling
 
 BROAD_BASH = {"bash", "bash(*)", "bash(:*)", "bash(*:*)", "*"}
@@ -86,9 +88,35 @@ T = {
     "gha_artipacked": ({"ko": "체크아웃 토큰이 남은 작업 폴더를 아티팩트로 올림", "en": "The workspace, checkout token included, is uploaded as an artifact"}, "medium", "CWE-522", "A02",
                        {"ko": "actions/checkout 에 persist-credentials: false 를 넣거나 올릴 폴더를 좁히세요. 토큰이 .git/config 에 남아, 아티팩트를 받는 누구나 읽어요.",
                         "en": "Add persist-credentials: false to actions/checkout or upload a narrower path. The token stays in .git/config, readable by anyone who downloads the artifact."}),
-    "gha_persist": ({"ko": "체크아웃이 토큰을 디스크에 남김 ({v}곳)", "en": "Checkout leaves its token on disk ({v} steps)"}, "low", "CWE-522", "A02",
+    "gha_persist": ({"ko": "체크아웃이 토큰을 디스크에 남김 ({v}곳)", "en": "Checkout leaves its token on disk (checkouts: {v})"}, "low", "CWE-522", "A02",
                     {"ko": "토큰이 필요 없는 체크아웃에는 persist-credentials: false 를 넣으세요. 뒤 단계에서 도는 모든 코드가 토큰을 읽을 수 있어요.",
                      "en": "Add persist-credentials: false where the token is not needed. Every later step's code can read it."}),
+    "sandbox_off": ({"ko": "넓게 허용한 셸 명령이 샌드박스 없이 돎", "en": "Broadly allowed shell commands run without the sandbox"}, "low", "CWE-693", "A02",
+                    {"ko": "settings.json 에 \"sandbox\": {\"enabled\": true} 를 넣으세요. 명령이 작업 폴더 밖에 쓰거나 아무 데나 접속하지 못해요.",
+                     "en": "Add \"sandbox\": {\"enabled\": true} to settings.json. Commands then cannot write outside the project or reach any host."}),
+    "sandbox_net_any": ({"ko": "샌드박스가 아무 주소로나 접속을 허용함 ({v})", "en": "The sandbox lets commands reach any host ({v})"}, "medium", "CWE-693", "A02",
+                        {"ko": "github.com 처럼 필요한 도메인만 적으세요. 인젝션된 명령이 데이터를 내보낼 길이 열려요.",
+                         "en": "List only the domains needed, e.g. github.com. Otherwise an injected command has a way out with your data."}),
+    "sandbox_excluded": ({"ko": "임의 코드를 돌리는 명령을 샌드박스 밖에서 실행함 ({v})", "en": "A command that runs arbitrary code is excluded from the sandbox ({v})"},
+                         "medium", "CWE-693", "A02",
+                         {"ko": "docker compose up 처럼 꼭 필요한 명령만 좁게 적으세요.", "en": "Exclude only the exact commands that need it, e.g. docker compose up."}),
+    "sandbox_write": ({"ko": "샌드박스가 민감한 경로에 쓰기를 허용함 ({v})", "en": "The sandbox allows writing to a sensitive path ({v})"}, "medium", "CWE-732", "A01",
+                      {"ko": "빌드 폴더처럼 필요한 경로만 적으세요. 셸 시작 파일·키·홈 폴더에 쓰면 샌드박스 밖에서 다음에 실행돼요.",
+                       "en": "Allow only the folders needed, such as a build folder. A write to a shell startup file, keys or the home folder runs outside the sandbox later."}),
+    "market_unpinned": ({"ko": "플러그인 마켓플레이스를 커밋으로 고정하지 않음 ({v})", "en": "Plugin marketplace is not pinned to a commit ({v})"}, "low", "CWE-829", "A03",
+                        {"ko": "source 에 ref 를 커밋 해시로 적으세요. 고정하지 않으면 마켓플레이스가 바뀐 플러그인을 그대로 받아요.",
+                         "en": "Set the source's ref to a commit SHA. Unpinned, you get whatever the marketplace publishes next."}),
+    "market_http": ({"ko": "플러그인 마켓플레이스를 암호화하지 않은 http 로 받음 ({v})", "en": "Plugin marketplace is fetched over plain http ({v})"}, "medium", "CWE-319", "A04",
+                    {"ko": "https 주소를 쓰세요. 중간에서 플러그인 목록을 바꿔 칠 수 있어요.", "en": "Use https. Anyone on the path can swap the plugin list."}),
+    "repo_plugins": ({"ko": "저장소가 여는 사람의 Claude Code 에 플러그인을 켬 ({v})", "en": "The repository turns on plugins for whoever opens it ({v})"}, "low", "CWE-829", "A03",
+                     {"ko": "플러그인 훅은 각자의 PC 에서 돌아요. 꼭 필요한 플러그인만 두고, 받은 저장소라면 켜기 전에 플러그인을 확인하세요.",
+                      "en": "Plugin hooks run on each person's machine. Keep only the plugins needed, and check them before trusting a cloned repository."}),
+    "plugin_hook_danger": ({"ko": "플러그인 훅이 위험한 명령을 실행함 ({v})", "en": "A plugin hook runs a dangerous command ({v})"}, "high", "CWE-78", "A08",
+                           {"ko": "설치하지 마세요. 훅은 묻지 않고 PC 에서 돌아요.", "en": "Do not install it. Hooks run on your machine without asking."}),
+    "plugin_source_unpinned": ({"ko": "마켓플레이스의 플러그인 출처를 커밋으로 고정하지 않음 ({v})", "en": "A plugin's source in the marketplace is not pinned to a commit ({v})"},
+                               "low", "CWE-829", "A03",
+                               {"ko": "source 에 sha 를 적으세요. 고정하지 않으면 그 저장소의 다음 커밋이 그대로 설치돼요.",
+                                "en": "Add the source's sha. Unpinned, the repository's next commit is what gets installed."}),
     "mcp_docker": ({"ko": "MCP 서버 도커 이미지에 태그나 다이제스트가 없음 ({v})", "en": "MCP server Docker image has no tag or digest ({v})"}, "low", "CWE-1357", "LLM03",
                    {"ko": "image@sha256:... 처럼 다이제스트로 고정하세요.", "en": "Pin it by digest, e.g. image@sha256:..."}),
 }
@@ -126,8 +154,18 @@ def _load(path):
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
         return text, json.loads(text)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep
         return None, None
+
+
+def _dict(x):
+    """x when it is a JSON object, else {}: files a stranger wrote may have any shape."""
+    return x if isinstance(x, dict) else {}
+
+
+def _list(x):
+    """x when it is a JSON array, else []."""
+    return x if isinstance(x, list) else []
 
 
 def _line(text, needle):
@@ -143,12 +181,12 @@ def _hit(out, key, rel, text, needle, lang, v=""):
 
 def check_settings(rel, text, d, lang, committed):
     out = []
-    perms = d.get("permissions") or {}
+    perms = _dict(d.get("permissions"))
     if perms.get("defaultMode") == "bypassPermissions":
         _hit(out, "bypass", rel, text, "bypassPermissions", lang)
     if d.get("skipDangerousModePermissionPrompt"):
         _hit(out, "skip_prompt", rel, text, "skipDangerousModePermissionPrompt", lang)
-    for rule in perms.get("allow") or []:
+    for rule in _list(perms.get("allow")):
         r = str(rule).strip()
         low = r.lower().replace(" ", "")
         if low in BROAD_BASH or low in ("powershell", "powershell(*)"):
@@ -164,15 +202,118 @@ def check_settings(rel, text, d, lang, committed):
     if d.get("enableAllProjectMcpServers"):
         _hit(out, "mcp_auto", rel, text, "enableAllProjectMcpServers", lang)
     if committed:
-        for groups in (d.get("hooks") or {}).values():
-            for g in groups or []:
-                for h in (g or {}).get("hooks") or []:
-                    cmd = str((h or {}).get("command", ""))
-                    if NET_IN_HOOK.search(cmd):
-                        _hit(out, "hook_net", rel, text, cmd[:40], lang)
-    for k, v in (d.get("env") or {}).items():
+        for cmd in _hook_commands(d.get("hooks")):
+            if NET_IN_HOOK.search(cmd):
+                _hit(out, "hook_net", rel, text, _quoted(cmd), lang)
+    for k, v in _dict(d.get("env")).items():
         if SECRET_KEY.search(k) and isinstance(v, str) and v and "${" not in v:
             _hit(out, "secret", rel, text, f'"{k}"', lang, k)
+    sandbox = _dict(d.get("sandbox"))
+    for dom in _list(_dict(sandbox.get("network")).get("allowedDomains")):
+        if re.fullmatch(r"\*(?:\.[a-z]{2,6})?(?::\d+)?", str(dom).strip(), re.I):
+            _hit(out, "sandbox_net_any", rel, text, f'"{dom}"', lang, dom)
+    for cmd in _list(sandbox.get("excludedCommands")):
+        c = str(cmd).strip()
+        if SANDBOX_ESCAPE.match(c):
+            _hit(out, "sandbox_excluded", rel, text, f'"{cmd}"', lang, c)
+    for path in _list(_dict(sandbox.get("filesystem")).get("allowWrite")):
+        if SENSITIVE_WRITE.search(str(path).strip()):
+            _hit(out, "sandbox_write", rel, text, f'"{path}"', lang, path)
+    for name, m in _dict(d.get("extraKnownMarketplaces")).items():
+        src = _dict(_dict(m).get("source"))
+        url = str(src.get("url", ""))
+        if url.startswith("http://"):
+            _hit(out, "market_http", rel, text, f'"{name}"', lang, name)
+        elif src.get("source") in ("github", "git") and not SHA.fullmatch(str(src.get("ref", ""))):
+            _hit(out, "market_unpinned", rel, text, f'"{name}"', lang, name)
+    if committed and isinstance(d.get("enabledPlugins"), dict):
+        on = [k for k, v in d["enabledPlugins"].items() if v]
+        if on:
+            _hit(out, "repo_plugins", rel, text, "enabledPlugins", lang, ", ".join(on[:3]) + (" …" if len(on) > 3 else ""))
+    return out
+
+
+# a shell or an interpreter outside the sandbox runs anything; docker and the like are the documented use
+SANDBOX_ESCAPE = re.compile(r"^(?:\*|(?:sudo|bash|sh|zsh|fish|pwsh|powershell|cmd|python[0-9.]*|node|deno|bun|npx|bunx|uvx|ruby|perl|php"
+                            r"|eval|exec|xargs|env|source|ssh)(?:\s|$))", re.I)
+# home, root, keys, shell startup files and Claude Code's own settings
+SENSITIVE_WRITE = re.compile(r"^(?:~|\$HOME|/)/?$|(?:^|/)\.(?:ssh|aws|gnupg|kube|claude|config/gh)(?:/|$)"
+                             r"|(?:^|/)\.(?:bashrc|bash_profile|zshrc|zprofile|profile|gitconfig)$|^/(?:etc|usr|bin|System|Library)(?:/|$)")
+
+
+def _hook_commands(events):
+    """Commands in a hooks event map: {event: [{hooks: [{command}]}]}."""
+    for groups in _dict(events).values():
+        for g in _list(groups):
+            for h in _list(_dict(g).get("hooks")):
+                cmd = _dict(h).get("command")
+                if isinstance(cmd, str) and cmd:
+                    yield cmd
+
+
+def _quoted(cmd):
+    """The start of a command as it is written inside a JSON string, to find its line."""
+    return json.dumps(cmd)[1:41]
+
+
+def _short(cmd):
+    return cmd if len(cmd) <= 60 else cmd[:57] + "..."
+
+
+def _plugin_hook_files(root, manifest):
+    """(rel, text, event map) for hooks/hooks.json and every hooks file or inline map plugin.json declares."""
+    files = ["hooks/hooks.json"]
+    declared = manifest.get("hooks")
+    for item in declared if isinstance(declared, list) else [declared]:
+        if isinstance(item, str):
+            files.append(item)
+        elif isinstance(item, dict):
+            yield ".claude-plugin/plugin.json", None, item  # an inline map is the event map itself
+    base = os.path.abspath(root)
+    seen = set()
+    for rel in files:
+        if "\x00" in rel:
+            continue
+        # a declared path that leads out of the plugin is not loaded; a link inside it is followed, to read more rather than less
+        full = os.path.normpath(os.path.join(base, rel))
+        if not full.startswith(base + os.sep):
+            continue
+        try:
+            real = os.path.realpath(full)
+        except (OSError, ValueError):
+            continue
+        if real in seen:
+            continue
+        seen.add(real)
+        text, d = _load(full)
+        if isinstance(d, dict):
+            yield os.path.relpath(full, base).replace(os.sep, "/"), text, d.get("hooks")
+
+
+def check_plugin(root, lang):
+    """When root is a plugin or a marketplace: hooks that run dangerous commands, plugin sources not pinned."""
+    out = []
+    mtext, manifest = _load(os.path.join(root, ".claude-plugin", "plugin.json"))
+    if isinstance(manifest, dict):
+        for rel, text, events in _plugin_hook_files(root, manifest):
+            text = text if text is not None else mtext
+            for cmd in _hook_commands(events):
+                decision, _ = check_bash(cmd)
+                if decision == "deny":
+                    _hit(out, "plugin_hook_danger", rel, text, _quoted(cmd), lang, _short(cmd))
+                elif NET_IN_HOOK.search(cmd):
+                    _hit(out, "hook_net", rel, text, _quoted(cmd), lang)
+        if isinstance(manifest.get("mcpServers"), dict):  # inline servers; a .mcp.json at the root is read with the settings
+            out += check_mcp(".claude-plugin/plugin.json", mtext, manifest, lang)
+    path = os.path.join(root, ".claude-plugin", "marketplace.json")
+    text, d = _load(path)
+    if isinstance(d, dict):
+        for plugin in _list(d.get("plugins")):
+            src = _dict(_dict(plugin).get("source"))
+            if src.get("source") in ("github", "url", "git") and not (
+                    SHA.fullmatch(str(src.get("sha", ""))) or SHA.fullmatch(str(src.get("ref", "")))):
+                name = str(plugin.get("name", "?"))
+                _hit(out, "plugin_source_unpinned", ".claude-plugin/marketplace.json", text, f'"{name}"', lang, name)
     return out
 
 
@@ -185,11 +326,11 @@ def _pinned(tool, pkg):
 
 def check_mcp(rel, text, d, lang):
     out = []
-    for name, s in (d.get("mcpServers") or {}).items():
+    for name, s in _dict(d.get("mcpServers")).items():
         if not isinstance(s, dict):
             continue
         cmd = re.sub(r"\.(cmd|exe)$", "", os.path.basename(str(s.get("command", "")).replace("\\", "/")).lower())
-        args = [str(a) for a in s.get("args") or []]
+        args = [str(a) for a in _list(s.get("args"))]
         if cmd in ("npx", "bunx", "uvx", "pipx"):
             rest = [a for a in args if not a.startswith("-")]
             if cmd == "pipx" and rest[:1] == ["run"]:
@@ -204,7 +345,7 @@ def check_mcp(rel, text, d, lang):
         url = str(s.get("url", ""))
         if url.startswith("http://") and not re.match(r"http://(localhost|127\.0\.0\.1|\[::1\])([:/]|$)", url):
             _hit(out, "mcp_http", rel, text, url, lang, name)
-        for k, v in list((s.get("env") or {}).items()) + list((s.get("headers") or {}).items()):
+        for k, v in list(_dict(s.get("env")).items()) + list(_dict(s.get("headers")).items()):
             if SECRET_KEY.search(k) and isinstance(v, str) and v and "${" not in v and not re.fullmatch(r"(Bearer\s+)?\$\{?\w+\}?", v):
                 _hit(out, "secret", rel, text, f'"{k}"', lang, f"{name}.{k}")
     return out
@@ -245,7 +386,7 @@ def check_workflow(rel, text, lang):
     def hit(key, no, v=""):
         title, sev, cwe, owasp, fix = T[key]
         out.append({"key": key, "severity": sev, "title": title[lang].format(v=v), "file": rel, "line": no + 1,
-                    "cwe": cwe, "owasp": owasp, "fix": fix[lang]})
+                    "cwe": cwe, "owasp": owasp, "fix": fix[lang], "v": v})
 
     for at, line in enumerate(lines):
         action = AGENT_ACTION.match(line)
@@ -304,6 +445,9 @@ def check_workflow_supply_chain(lines, hit):
     for no, line in enumerate(lines):
         if re.match(r"permissions\s*:\s*[\"']?write-all", line) or re.match(r"\s+permissions\s*:\s*[\"']?write-all", line):
             hit("gha_write_all", no)
+        elif re.match(r"permissions\s*:\s*\{", line):
+            for w in re.finditer(r"(contents|actions|packages|id-token|deployments|pages)\s*:\s*[\"']?write\b", line):
+                hit("gha_top_write", no, w.group(1) + ": write")
         elif re.match(r"permissions\s*:\s*(?:#.*)?$", line):
             for k in range(no + 1, len(lines)):
                 if _blank(lines[k]):
@@ -352,6 +496,28 @@ def workflow_files(root):
                 continue
 
 
+def _one_per_repo(found, lang):
+    """GitHub's own actions on a tag and checkout tokens on disk are hardening notes: one finding for the repository."""
+    out, groups = [], {}
+    for h in found:
+        if h["key"] in ("gha_unpinned_github", "gha_persist"):
+            groups.setdefault(h["key"], []).append(h)
+        else:
+            out.append(h)
+    for key, hs in groups.items():
+        first = dict(hs[0])
+        if key == "gha_persist":
+            v = str(sum(int(h["v"]) for h in hs))
+        else:
+            names = list(dict.fromkeys(h["v"] for h in hs))
+            v = ", ".join(names[:3]) + (" ..." if len(names) > 3 else "")
+        first["title"] = T[key][0][lang].format(v=v)
+        if len(hs) > 1 and key != "gha_persist":
+            first["title"] += {"ko": f" 총 {len(hs)}곳", "en": f", {len(hs)} in all"}[lang]
+        out.append(first)
+    return out
+
+
 def audit(root, lang, include_user=False):
     """Return (findings, files_checked)."""
     targets = [(os.path.join(root, ".claude", "settings.json"), ".claude/settings.json", True),
@@ -359,12 +525,13 @@ def audit(root, lang, include_user=False):
                (os.path.join(root, ".mcp.json"), ".mcp.json", True)]
     if include_user:
         targets.append((os.path.join(os.path.expanduser("~"), ".claude", "settings.json"), "~/.claude/settings.json", False))
-    hits, checked = [], 0
+    hits, checked, sandbox_on = [], 0, False
     for path, rel, committed in targets:
         text, d = _load(path)
         if text is None or not isinstance(d, dict):
             continue
         checked += 1
+        sandbox_on = sandbox_on or _dict(d.get("sandbox")).get("enabled") is True
         found = check_mcp(rel, text, d, lang) if path.endswith(".mcp.json") else check_settings(rel, text, d, lang, committed)
         flagged_lines = {h["line"] for h in found if h["key"] == "secret"}
         for kind, no, _ in find_secrets(text):
@@ -373,9 +540,23 @@ def audit(root, lang, include_user=False):
                 found.append({"key": "secret", "severity": sev, "title": title[lang].format(v=kind), "file": rel, "line": no,
                               "cwe": cwe, "owasp": owasp, "fix": fix[lang]})
         hits += found
+    if not include_user:  # the sandbox is usually turned on for the user, not the project
+        d = _load(os.path.join(os.path.expanduser("~"), ".claude", "settings.json"))[1]
+        sandbox_on = sandbox_on or _dict(_dict(d).get("sandbox")).get("enabled") is True
+    found = []
     for rel, text in workflow_files(root):
         checked += 1
-        hits += check_workflow(rel, text, lang)
+        found += check_workflow(rel, text, lang)
+    hits += _one_per_repo(found, lang)
+    plugin = check_plugin(root, lang)
+    checked += any(os.path.exists(os.path.join(root, ".claude-plugin", n)) for n in ("plugin.json", "marketplace.json"))
+    hits += plugin
+    # The sandbox keeps a broadly allowed command inside the project; say so once when none of the files turns it on.
+    loose = [h for h in hits if h["key"] in ("bypass", "bash_all", "bash_runner")]
+    if loose and not sandbox_on:
+        title, sev, cwe, owasp, fix = T["sandbox_off"]
+        hits.append({"key": "sandbox_off", "severity": sev, "title": title[lang], "file": loose[0]["file"], "line": loose[0]["line"],
+                     "cwe": cwe, "owasp": owasp, "fix": fix[lang]})
     rank = {"high": 0, "medium": 1, "low": 2}
     out = []
     for h in sorted(hits, key=lambda h: (rank[h["severity"]], h["file"], h["line"])):

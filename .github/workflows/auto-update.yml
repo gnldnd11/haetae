@@ -8,24 +8,28 @@ on:
     types: [labeled]
 
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  id-token: write
+  contents: read
 
 jobs:
   draft:
     if: github.event.label.name == 'auto-update'
     runs-on: ubuntu-latest
+    # write access only for the job that drafts the pull request
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
     steps:
       - name: Check secret
         id: key
         env:
           KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: echo "present=$([ -n "$KEY" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      # persist-credentials stays on: the agent pushes its branch with these credentials to open the pull request
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.key.outputs.present == 'yes'
-      - uses: anthropics/claude-code-action@v1
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         if: steps.key.outputs.present == 'yes'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}

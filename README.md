@@ -63,7 +63,7 @@ Blocking works without being called. Reviews run as commands. You do not need th
 | `/haetae:verify` | Re-runs the scenarios after a fix and tells you what is still open | vulnerable / fixed table |
 | `/haetae:fix [ids...]` | Fixes the findings you pick and records what changed; verify confirms it | Edited code |
 | `/haetae:deps` | Looks up your dependency versions on [OSV](https://osv.dev) for known vulnerabilities and malicious packages | Table with the version to move to |
-| `/haetae:audit-config` | Finds excessive permissions, secrets and unpinned servers in Claude Code and MCP settings, and AI agents in CI (claude-code-action, Codex, Gemini CLI) that anyone can start or that run any command. In workflows it also finds actions not pinned to a commit, write permissions given to the whole workflow, and checkout tokens left on disk or uploaded | Terminal table |
+| `/haetae:audit-config` | Finds excessive permissions, secrets and unpinned servers in Claude Code and MCP settings, and AI agents in CI (claude-code-action, Codex, Gemini CLI) that anyone can start or that run any command. In workflows it also finds actions not pinned to a commit, write permissions given to the whole workflow, and checkout tokens left on disk or uploaded. It checks sandbox settings that let commands out, unpinned plugin marketplaces and plugins a repository turns on, and, run on a plugin or marketplace folder, its hooks and plugin sources before you install it | Terminal table |
 | `/haetae:threat-model [feature]` | Threat-models an AI feature at design time | `threat-model.md` |
 
 Everything goes into `.haetae/`, which keeps itself out of git.
