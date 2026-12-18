@@ -130,7 +130,7 @@ def _first(name, word):
 # untracks files.
 _RM = _first("rm", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)(?=\s|$))[^|;&\n]*?[ \t][\"']?"
 # A glob after the closing quote still expands: rm -rf "/"* empties the root.
-_END = r"[\"']?[.?*]*(?=\s|$|[;&|)>])"
+_END = r"[\"']?[.?*]*(?=\s|$|[;&|)>`])"
 # Root, home and parent; system folders and one level below them (/usr/local, /Users/alice); a path that ends in /.. or /.
 # Globs count: ~/* and ~/.??* empty the home folder as surely as ~ does. ${HOME:?} only guards against an empty HOME.
 _RM_TARGET = (r"(?:/+(?:\./+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\"']?(?:/+[.?*]*)?|\.\./?\*?"
@@ -488,7 +488,11 @@ def command_variants(command, depth=0):
         yield joined
     if depth >= 3:
         return
-    runs = RUNS_TEXT.search(_outside_text(decoded))
+    outside = _outside_text(decoded)
+    for inner in _substitutions(outside):  # `...` and $(...) outside quotes run as commands of their own
+        if inner.strip() and inner.strip() != decoded.strip():
+            yield from command_variants(inner, depth + 1)
+    runs = RUNS_TEXT.search(outside)
     for kind, start, end, meta in _spans(decoded):
         body = decoded[start:end]
         if kind == "double":
@@ -505,6 +509,10 @@ def command_variants(command, depth=0):
             inner = _unescape(inner)
             if inner.strip():
                 yield from command_variants(inner, depth + 1)
+                # what the command runs may be a heredoc's output: bash -c "$(cat <<'EOF' ... EOF)"
+                for k, s2, _, m2 in _spans(inner):
+                    if k == "heredoc":
+                        yield from command_variants(inner[s2:m2[3]], depth + 1)
 
 
 RUNNER = re.compile(r"^(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby|php|pwsh|powershell|source|\.)$", re.I)
@@ -650,6 +658,91 @@ def _plainly_text(command):
     return "".join(out)
 
 
+# A heredoc the safety net may leave out of the written command: its delimiter is quoted, so nothing in it
+# runs; it is the message of git or gh (-m "$(cat <<'EOF'", -F -, --body-file -) or cat into a file or the
+# screen; it is the first command on its line or follows only plain words joined by && or ;.
+_ARG = r"(?:[\w./=:@,+%~-]+|\"[^\"$`\\\n]*\"|'[^'\n]*')"
+_GIT_GH = rf"(?:git|gh)(?:[ \t]+{_ARG})*?[ \t]+"
+_INERT_OPEN = re.compile(
+    rf"[ \t]*(?:{_ARG}(?:[ \t]+{_ARG})*[ \t]*(?:&&|;)[ \t]*)*(?:"
+    rf"{_GIT_GH}(?P<msg>(?:-[a-zA-Z]*m|--(?:message|body|title|notes))[ =]?\"\$\([ \t]*cat[ \t]+)"
+    rf"|{_GIT_GH}(?:-F|--file|--body-file)[ \t]*=?[ \t]*-[ \t]+"
+    r"|cat[ \t]+(?:>>?[ \t]*(?P<file>[\w./~-]+)[ \t]+)?"
+    r")<<(?P<dash>-?)[ \t]*(?:'(?P<q1>\w+)'|\"(?P<q2>\w+)\"|\\(?P<q3>\w+))"
+    r"(?:[ \t]+>>?[ \t]*(?P<file2>[\w./~-]+))?[ \t]*$")
+
+
+# A function, an alias or a new PATH can make git or cat run what it reads.
+_REDEFINES = re.compile(r"[\w.-]+[ \t]*\([ \t]*\)|\b(?:function|alias)[ \t]|\bPATH=")
+
+
+def _balanced(text):
+    """Every ) has its ( before it, and " and ` come in pairs."""
+    depth = 0
+    for ch in text:
+        depth += (ch == "(") - (ch == ")")
+        if depth < 0:
+            return False
+    return depth == 0 and text.count('"') % 2 == 0 and text.count("`") % 2 == 0
+
+
+def _inert_heredocs(command):
+    """command without the bodies of heredocs that are only text, for the safety net. A body counts when a
+    plain line-by-line reading and the scanner agree on where it opens and closes, the text before its line
+    has its quotes and brackets closed, and the file it writes is no script and is named nowhere else."""
+    if "<<" not in command or "\n" not in command or _REDEFINES.search(command):
+        return command
+    spans = _spans(command)
+    heredocs = {meta[0]: (start, meta[3]) for kind, start, end, meta in spans if kind == "heredoc"}
+    doubles = {start: end for kind, start, end, _ in spans if kind == "double"}
+    out, last, i, n = [], 0, 0, len(command)
+    while i < n:
+        line_end = command.find("\n", i)
+        if line_end < 0:
+            break
+        line = command[i:line_end]
+        m = _INERT_OPEN.match(line) if "<<" in line and line.count("<<") == 1 else None
+        if not m:
+            i = line_end + 1
+            continue
+        delim = m.group("q1") or m.group("q2") or m.group("q3")
+        body_start, j, body_end = line_end + 1, line_end + 1, None
+        while j <= n:
+            k = command.find("\n", j)
+            k = n if k < 0 else k
+            if (command[j:k].lstrip("\t") if m.group("dash") else command[j:k]) == delim:
+                body_end = j
+                break
+            j = k + 1
+        if body_end is None:
+            break
+        after = command.find("\n", body_end)
+        after = n if after < 0 else after + 1
+        before = "".join(out) + command[last:i]
+        ok = (before.count('"') % 2 == 0 and before.count("'") % 2 == 0 and before.count("`") % 2 == 0
+              and before.count("(") == before.count(")") and before.count("{") == before.count("}"))
+        if ok and m.group("msg"):
+            close = re.match(r'[ \t]*\)"', command[after:])
+            quote = i + m.start("msg") + m.group("msg").index('"')
+            # bash 3.2 (macOS /bin/bash) ends $( at the first ) that is not paired, even inside the heredoc
+            ok = bool(close) and doubles.get(quote) == after + close.end() and _balanced(command[body_start:body_end])
+        elif ok:
+            ok = heredocs.get(i + m.start("dash") - 2) == (body_start, body_end)
+            target = m.group("file") or m.group("file2")
+            if ok and target:
+                # a file is text only when nothing follows that could run it, by name or by a pattern (bash *.md)
+                name = re.escape(os.path.basename(target) or target)
+                rest = command[:body_start] + command[body_end:]
+                ok = (not _RUNS_LATER.search(target) and not command[after:].strip()
+                      and len(re.findall(r"(?<![\w.-])" + name + r"(?![\w.-])", rest)) == 1)
+        if ok:
+            out.append(command[last:body_start])
+            last = body_end
+        i = after if body_end < n else n
+    out.append(command[last:])
+    return "".join(out)
+
+
 def _first_rule(text):
     """(decision, reason) of the rules that match text: a deny at once, else the first ask."""
     found = (None, None)
@@ -688,9 +781,14 @@ def check_bash(command):
         # Reading takes text out; it must never turn a block into a pass. A rule that hits the command as
         # written but not as read may be hitting only text, or text that some command runs, so the user
         # decides. When the command holds what a reader can get wrong (escapes, comments, heredocs,
-        # substitutions, more than one line) the written command counts; on one plain line only quoted
-        # text in a plainly textual place is left out.
-        raw = _first_rule(command if _TRICKY.search(command) else _plainly_text(command))
+        # substitutions, more than one line) the written command counts, less the heredocs that are plainly
+        # text (a commit message, a note written to a file); on one plain line only quoted text in a plainly
+        # textual place is left out.
+        try:
+            net = _inert_heredocs(command) if _TRICKY.search(command) else _plainly_text(command)
+        except Exception:  # the net reads the command as written when its own reading fails  # noqa: BLE001
+            net = command
+        raw = _first_rule(net)
         if raw[0] == "deny":
             return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
     if worst[0] is None and downloads_then_runs(command):
