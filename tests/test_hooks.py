@@ -111,7 +111,11 @@ class LongInputs(unittest.TestCase):
                           ("groups after pipes", "curl x " + "| ( " * (n // 4)), ("braces after pipes", "curl x " + "| { " * (n // 4)),
                           ("paths after pipes", "curl x " + "|/" * (n // 2)), ("shell names as -o values", "bash " + "-o sh " * (n // 6)),
                           ("here-doc marks", "<<" * (n // 2)), ("options ending in a shell", "bash " + "-/bin/sh " * (n // 9)),
-                          ("evals", "eval " * (n // 5))):
+                          ("evals", "eval " * (n // 5)), ("finds in parens", "(find " * (n // 6)),
+                          ("finds in substitutions", "$(find " * (n // 7)), ("braces", "{" * n),
+                          ("find global options", "find" + " -L" * (n // 3)), ("git options with pipes", "git -a|" * (n // 7)),
+                          ("git values with pipes", "git --a=|" * (n // 9)), ("dot options", ". " + "-x|. " * (n // 5)),
+                          ("git config parameters", "GIT_CONFIG_PARAMETERS=" * (n // 22)), ("alias keys", "git -c " + "alias." * (n // 6))):
             start = time.perf_counter()
             check_bash(cmd)
             self.assertLess(time.perf_counter() - start, 3.0, name)

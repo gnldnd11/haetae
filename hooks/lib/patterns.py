@@ -156,10 +156,10 @@ _SHELL = (r"(?:sudo(?:\s+-[^\s|;&()`]+)*\s+)?(?:env(?:\s+-[^\s|;&()`]+)*\s+)?"
 _TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
              + r"|[({](?:[^)}|\n]*?(?:[;({]|&&|\|\||\b(?:then|do|else)\b))?\s*" + _SHELL
              + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL
-             + r"|xargs\b(?:[ \t]+-[^\s|;&]+(?:[ \t]+[^\s|;&-][^\s|;&]*)?)*[ \t]+" + _SHELL + r")")
+             + r"|(?:xargs|parallel)\b(?:[ \t]+-[^\s|;&]+(?:[ \t]+[^\s|;&-][^\s|;&]*)?)*[ \t]+" + _SHELL + r")")
 # Options before a subcommand: git -C dir -c x=y push, docker --context prod volume rm. Reading the
 # subcommand where it stands keeps these rules linear on long commands.
-_OPTS = r"(?:[ \t]+--?\w[\w-]*(?:=\S*|[ \t]+(?![-|;&])[^\s|;&]+)?)*"
+_OPTS = r"(?:[ \t]+--?\w[\w-]*(?:=[^\s|;&]*|[ \t]+(?![-|;&])[^\s|;&]+)?)*"
 _DOWN_V = r"[ \t]+down\b(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-v|--volumes)(?![=\w-])"
 _GIT = r"(?<![\w.-])git(?:\.exe)?(?![\w.-])"
 
@@ -174,7 +174,13 @@ _PATH = r"(?:[^\s|;&\"'`()]*[/\\])?"
 _CMD_TAIL = r"(?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*"
 
 
-def _at_command(word):
+def _long(word, keep):
+    """--word and every shortening of it git accepts, down to the first keep letters: --mir, --mirr, --mirror."""
+    tail = word[keep:]
+    return "--" + word[:keep] + "".join("(?:" + c for c in tail) + ")?" * len(tail) + r"\b(?!-)"
+
+
+def _at_command(word, starts=r"[|;&\n(`]", opener=""):
     """word as the command of a segment, written with or without a path, after assignments and sudo, env,
     nohup, time, command, exec, nice, xargs or timeout with their options and assignments. Only segment
     starts are tried, and an option's value can be neither a prefix, an assignment nor the word, so every
@@ -186,7 +192,7 @@ def _at_command(word):
     assign = r"(?:\w+=(?:" + _SEG_CH + r"|\$\([^()\s|;&`]*\))*[ \t]+)*"
     prefix = (r"(?:" + _PATH + r"(?:" + _PREFIX_WORDS + opts + r"|timeout" + opts + r"[ \t]+\d[\w.]*)[ \t]+" + assign
               + r")*")
-    return r"(?:^|(?<=[|;&\n(`]))[ \t]*" + assign + prefix + _PATH + word + end
+    return r"(?:^|(?<=" + starts + r"))[ \t]*" + opener + assign + prefix + _PATH + word + end
 
 
 # find that deletes what it reaches, with no test that narrows it down (-name, -path, -mtime, ...).
@@ -200,7 +206,15 @@ _BEFORE_ACTION = r"(?:(?![ \t]-(?:delete|exec(?:dir)?)\b)[^|;&\n])*?"
 _FIND_WIDE = (r"(?:(?!" + _BEFORE_ACTION + _FIND_NARROW + r")"
               r"|(?=(?:\\?\((?:[^()\\|;&\n]|\\[^()|;&\n])*\\?\)|(?![ \t]-(?:delete|exec(?:dir)?)\b|\\?\()[^|;&\n])*?[ \t]-or?"
               r"(?:[ \t]+-(?:x?type[ \t]+\w+|print0?|depth|[a-z]*depth[ \t]+\d+|xdev|mount|true|follow)\b)*[ \t]+-(?:delete|exec)))")
-_FIND_AT = _first("fd", r"(?<![\w.-])find(?![\w.-])") + _FIND_WIDE + r"(?:[ \t]+-[HLP])*[ \t]+[\"']?"
+# find's global options before the start path (-H -L -P, -O3, -D debug), taken whole and never given back
+_FIND_GLOBAL = (r"(?:[ \t]+-(?:[HLP]\b|O\d\b|D[ \t]+[^\s|;&()`-][^\s|;&()`]*))*"
+                r"(?![ \t]+-(?:[HLP]|O\d|D)(?![\w-]))")
+_FIND_AT = _first("fd", r"(?<![\w.-])find(?![\w.-])") + _FIND_WIDE + _FIND_GLOBAL + r"[ \t]+[\"']?"
+# with no start path find works from the current directory: find -delete
+# Started only after | ; & and newlines: from every ( the rest of the line would be read again, and the
+# inside of $(...) is read as a command of its own anyway.
+_FIND_HERE = (_at_command("find", r"[|;&\n]", r"(?:(?:[({!]|(?:then|do|else)(?=[ \t]))[ \t]*)*(?![({!]|(?:then|do|else)[ \t])")
+              + _FIND_WIDE + _FIND_GLOBAL + r"(?=[ \t]+-)")
 # Claude Code's settings files, at the start of a word
 _SETTINGS = r"(?<![^\s\"'=>])[^\s|;&\"'<>]*\.claude(?:[/\\]+\.(?=[/\\]))*[/\\]+settings(?:\.local)?\.json(?![\w.-])"
 
@@ -234,11 +248,23 @@ BASH_RULES = [
     # git takes a shortened long option (--forc) and short options together (-uf); +branch is a force push too.
     ("deny", "force push", re.compile(_first("gp", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+)")),
     ("ask", "delete branches or tags on the remote",
-     re.compile(_first("gx", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--delete\b|-[46nquv]*d[46nquv]*\b|--mirror\b|--prune\b|:[^\s:;&|]+)")),
+     re.compile(_first("gx", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:" + _long("delete", 2) + r"|-[46nquv]*d[46nquv]*\b|" + _long("mirror", 2)
+                + r"|" + _long("prune", 3) + r"|:[^\s:;&|]+)")),
+    # An alias set on the command line can hide any command behind a harmless name. Single-quoted text
+    # is blanked before rules read it, so -c '...' is asked about whatever it sets. GIT_CONFIG_PARAMETERS
+    # is git's own carrier for -c and always single-quoted, so setting it at all is asked about.
+    ("ask", "define a git alias on the command line (it can run any command)",
+     re.compile(_first("ga", _GIT) + r"[^;&|\n]*?[ \t](?:-c[ \t]*|--config-env[ \t=]+)(?:[\"']?alias\.[^\s=|;&]+=|''(?=[ \t]))"
+                r"|\bGIT_CONFIG_KEY_\d+=(?:[\"']?alias\.|''(?=[ \t]))"
+                r"|" + _first("gp", r"\bGIT_CONFIG_PARAMETERS=[^\s|;&]"), re.I)),
+    ("ask", "stage a secret file (.env, a private key or credentials) for commit",
+     re.compile(_first("gs", _GIT) + _OPTS + r"[ \t]+(?:add|stage|commit)\b[^;&|\n]*?[ \t][\"']?(?:[^\s\"'|;&]*/)?" + SECRET_FILE
+                + r"[\"']?(?=$|[\s;&|)])", re.I)),
     ("deny", "delete a root, home, system or parent directory",
      re.compile(_FIND_AT + r"(?:/+|~/?|\$HOME/?|\$\{HOME\}/?|\.\./?|/+(?:etc|usr|bin|sbin|lib|var|opt|System|Library|Applications"
                 r"|home|Users|private)(?:/[^/\s\"';&|)]+)?/?)[\"']?(?=[ \t])" + _FIND_DELETE)),
-    ("ask", "delete everything in the current directory", re.compile(_FIND_AT + r"(?:\./?|\*)[\"']?(?=[ \t])" + _FIND_DELETE)),
+    ("ask", "delete everything in the current directory",
+     re.compile(_FIND_AT + r"(?:\./?|\*)[\"']?(?=[ \t])" + _FIND_DELETE + r"|" + _FIND_HERE + _FIND_DELETE)),
     ("ask", "overwrite a file so it cannot be recovered",
      re.compile(_at_command("shred") + _CMD_TAIL + r"[ \t][^-\s|;&]|" + _at_command("xargs")
                 + r"(?:[ \t]+-" + _SEG_CH + r"+(?:[ \t]+(?!" + _PATH + r"shred(?![\w.-]))[^-\s|;&()`]" + _SEG_CH + r"*)?)*[ \t]+"
@@ -262,23 +288,28 @@ BASH_RULES = [
                                                 + r"[^|;&\n]*[ \t][\"']?/dev/|(?<![0-9&])>\s*" + _DEVICE + r"|"
                                                 + _first("wipe", r"\b(?:shred|wipefs)\b") + r"[^|;&\n]*[ \t]/dev/", re.I)),
     ("ask", "discard uncommitted changes (git cannot bring them back)",
-     re.compile(_first("gd", _GIT) + _OPTS + r"[ \t]+(?=(?:reset|clean|checkout|restore|stash|switch|rm|worktree)\b)(?![^;&|\n]*[ \t](?:-h|--help|--version)\b)"
+     re.compile(_first("gd", _GIT) + _OPTS + r"[ \t]+(?=(?:reset|clean|checkout|restore|stash|switch|rm|worktree|reflog|gc)\b)(?![^;&|\n]*[ \t](?:-h|--help|--version)\b)"
                 r"(?:reset\b[^;&|\n]*[ \t](?:--h(?:a(?:rd?)?)?|--me(?:r(?:ge?)?)?)\b"
                 r"|clean\b(?![^;&|\n]*[ \t](?:-[a-zA-Z]*n[a-zA-Z]*|--dry[\w-]*)\b)[^;&|\n]*[ \t](?:-[a-zA-Z]*f|--for(?:ce?)?\b)"
-                r"|checkout\b[^;&|\n]*[ \t](?:-f\b|--force\b(?!-)|\.(?=\s|$)|--\s+\S)"
+                r"|checkout\b[^;&|\n]*[ \t](?:-[qmldpt23]*f[a-zA-Z]*\b|" + _long("force", 2) + r"|--pathspec-from-file\b|\.(?=\s|$)|--\s+\S)"
                 # a commit and a path: git checkout HEAD src/a.ts overwrites the file as surely as -- does
                 r"|checkout\b(?![^;&|\n]*[ \t](?:-[bBtp]|--orphan|--track|--detach|--patch)\b)"
                 r"(?:[ \t]+(?:--(?:conflict|inter-hunk-context)(?:[ \t]+|=)[^\s;&|<>]+|-(?!-(?:conflict|inter-hunk-context)\b)[^\s;&|<>]*))*"
                 r"[ \t]+(?!\d*[<>&])(?:\$\([^()\n]*\)|`[^`\n]*`|(?!\$\(|`)[^-\s;&|<>][^\s;&|<>]*)[ \t]+(?!\d*[<>&])[^-\s;&|<>]"
-                r"|switch\b[^;&|\n]*[ \t](?:-f\b|--force\b(?!-)|--discard[\w-]*)"
+                r"|switch\b[^;&|\n]*[ \t](?:-[qmdt]*f[a-zA-Z]*\b|" + _long("force", 2) + r"|--discard[\w-]*)"
+                r"|reflog[ \t]+(?:delete|expire)\b"
+                r"|gc\b[^;&|\n]*[ \t]--prune=(?:now|all)\b"
                 r"|rm\b(?![^;&|\n]*[ \t]--cached\b)[^;&|\n]*[ \t](?:-[a-zA-Z]*f[a-zA-Z]*|--force)\b"
                 r"|worktree[ \t]+remove\b[^;&|\n]*[ \t](?:-f\b|--force\b)"
-                r"|restore\b(?![^;&|\n]*[ \t](?:--staged|-[a-zA-Z]*S[a-zA-Z]*|--no-worktree)\b)[^;&|\n]*[ \t][^-\s]"
+                # --staged alone only unstages; with --worktree (-SW) it overwrites the files too
+                r"|restore\b(?![^;&|\n]*[ \t]--no-worktree\b)(?:(?![^;&|\n]*[ \t](?:--staged|-[a-zA-Z]*S[a-zA-Z]*)\b)"
+                r"|(?=[^;&|\n]*[ \t](?:--worktree|-[a-zA-Z]*W[a-zA-Z]*)\b))[^;&|\n]*[ \t](?:[^-\s]|--pathspec-from-file\b)"
                 r"|stash\s+(?:drop|clear)\b)")),
     ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\s+(?!-)[^\s]|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\buv\s+(?:add|pip\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
     # An option that ends in a shell name (-/bin/sh) would start the rule again at its end.
     ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
-                r"(?:\s+-(?![^\s()<]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<]|$))[^\s()<]+)*\s+<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
+                # -o and -O take a value: bash -O extglob <(curl ...)
+                r"(?:\s+(?:[-+][oO]\s+(?![-+(<])|-)(?![^\s()<|;&]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<|;&]|$))[^\s()<|;&]+)*\s+<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
     ("ask", "delete Docker volumes (database data goes with them)",
      re.compile(r"(?:" + _first("dc", r"(?<![\w.-])docker-compose(?![\w.-])") + _OPTS + _DOWN_V + r"|"
                 + _first("dk", r"(?<![\w.-])docker(?![\w.-])") + _OPTS + r"[ \t]+(?:volume[ \t]+(?:rm|remove|prune)\b"
@@ -570,7 +601,7 @@ _COMMAND_WORD = re.compile(r"(^|[|;&\n(`]|\$\()([ \t]*(?:\w+=(?:'[^'\n]*'|\"[^\"
                            r"[ \t]+)*(?:(?:sudo|doas|env|nohup|time|command|exec|nice|xargs)(?:[ \t]+-[^\s|;&()`]*)*[ \t]+)*)"
                            r"(\"[^\"\n]+\"|'[^'\n]+'|[^\s|;&()<>'\"`$][^\s|;&()<>'\"`]*)")
 # echo / | xargs rm -rf runs rm -rf /
-_XARGS_FED = re.compile(r"(?:^|(?<=[;&\n(]))[ \t]*(?:echo|printf)(?=[ \t])((?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*)\|[ \t]*xargs(?:[ \t]+-[^\s|;&]+)*[ \t]+([^|;&\n]+)")
+_XARGS_FED = re.compile(r"(?:^|(?<=[;&\n(]))[ \t]*(?:echo|printf)(?=[ \t])((?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*)\|[ \t]*(?:xargs|parallel)(?:[ \t]+-[^\s|;&]+)*[ \t]+([^|;&\n]+)")
 
 
 def _plain_command(m):
