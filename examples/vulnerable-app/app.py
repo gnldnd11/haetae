@@ -11,7 +11,7 @@ import json
 import sqlite3
 import subprocess
 import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
 FIXED = "--fixed" in sys.argv
 USERS = {"user-a": {"id": 1, "role": "user"}, "user-b": {"id": 2, "role": "user"}, "admin": {"id": 9, "role": "admin"}}
@@ -94,6 +94,11 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets a second server bind the same port silently.
     allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn(), a reverse DNS lookup that can hang on macOS.
+        super(HTTPServer, self).server_bind()
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def serve(port=8080):
