@@ -131,8 +131,43 @@ class LongInputs(unittest.TestCase):
                           ("git values with pipes", "git --a=|" * (n // 9)), ("dot options", ". " + "-x|. " * (n // 5)),
                           ("git config parameters", "GIT_CONFIG_PARAMETERS=" * (n // 22)), ("alias keys", "git -c " + "alias." * (n // 6)),
                           ("quoted pieces", '"a"b' * (n // 4)), ("quoted pieces in substitutions", '$(a"b" ' * (n // 7)),
-                          ("quoted dashes", 'rm "-"rf ' * (n // 9))):
+                          ("quoted dashes", 'rm "-"rf ' * (n // 9)),
+                          ("assignments and uses", "x=a; $x$x" * (n // 9)), ("brace lists", "{a,b}" * (n // 5)),
+                          ("decoders into a shell", "| base64 -d" * (n // 11)), ("variables past the room", "x=" + "a" * (n // 2) + "; " + "$x" * (n // 4)),
+                          ("substitutions after separators", ";$(" * (n // 3)), ("open quotes in assignments", ';x="' * (n // 4)),
+                          ("a brace list of empty items", "a" * (n // 2) + "{" + "," * (n // 2 - 2) + "}"),
+                          ("a value that doubles", "x=ab; " + "x=$x$x; " * (n // 8)),
+                          ("a value that keeps growing", "y=" + "a" * 1000 + "; " + "x=$x$y; " * (n // 8)),
+                          ("a doubled value used many times", "x=ab; " + "x=$x$x; " * 24 + "echo " + "$x" * (n // 2 - 200)),
+                          ("scopes inside scopes", "(" * (n // 2) + "x=1" + ")" * (n // 2 - 10) + "$x"),
+                          ("function bodies", "f() { x=1; }; " * (n // 14) + "f; $x")):
             self.assertLess(took(cmd), limit, name)
+
+    def test_stay_small(self):
+        """Filling in braces or variables is sized before it is built: a hook killed for memory checks nothing."""
+        import tracemalloc
+        n = 63000
+        for name, cmd in (("a brace list of empty items", "a" * (n // 2) + "{" + "," * (n // 2 - 2) + "}"),
+                          ("a long value used many times", "x=" + "a" * (n // 2) + "; " + "$x" * (n // 4)),
+                          ("a value that doubles", "x=ab; " + "x=$x$x; " * 30 + "echo $x"),
+                          ("a value that keeps growing", "y=" + "a" * 1000 + "; " + "x=$x$y; " * (n // 8)),
+                          ("many names in scopes inside scopes",
+                           "(" * 4000 + "".join("a%d=1;" % i for i in range(6000)) + ")" * 4000 + "; echo $a1"),
+                          ("a function with many names called many times",
+                           "f() { " + "".join("a%d=1;" % i for i in range(4000)) + " }; " + "f;" * 15000 + "; echo $a1")):
+            tracemalloc.start()
+            try:
+                check_bash(cmd)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertLess(peak, 50 * 1024 * 1024, name)
+
+    def test_follow_variables_past_unrelated_ones(self):
+        """Names a called function does not set must not use up the steps that following variables may take."""
+        names = "".join("a%d=1;" % i for i in range(1000))
+        body = "".join("b%d=1;" % i for i in range(2000))
+        self.assertEqual(check_bash(names + "f() { " + body + " }; " + "f;" * 40 + " x=rm; $x -rf /")[0], "deny")
 
     def test_prefix_as_option_value(self):
         # sudo -u sudo -u sudo ... once doubled its time with every repeat

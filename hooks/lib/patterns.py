@@ -4,6 +4,7 @@ Standard library only. Each pattern is (name, compiled regex).
 A line that contains ALLOW_MARK is never reported.
 """
 import bisect
+import heapq
 import os
 import re
 import shlex
@@ -141,7 +142,7 @@ _RM = _first("rm", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rRf][a
 _END = r"[\"']?[.?*]*(?=\s|$|[;&|)>`])"
 # Root, home and parent; system folders and one level below them (/usr/local, /Users/alice); a path that ends in /.. or /.
 # Globs count: ~/* and ~/.??* empty the home folder as surely as ~ does. ${HOME:?} only guards against an empty HOME.
-_RM_TARGET = (r"(?:/+(?:\./+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\"']?(?:/+[.?*]*)?|\.\./?\*?"
+_RM_TARGET = (r"(?:/+(?:[.?*]+/+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\"']?(?:/+[.?*]+)*/*|\.\./?\*?"
               r"|/+(?:\./+)*(?:etc|usr|bin|sbin|lib|lib64|var|opt|boot|System|Library|Applications|home|Users|private)"
               r"(?:/[^/\s\"';&|)]+)?/?[.?*]*"
               r"|[^\s\"';&|)]*/\.\.?/?)")
@@ -153,6 +154,10 @@ _SHELL = (r"(?:sudo(?:\s+-[^\s|;&()`]+)*\s+)?(?:env(?:\s+-[^\s|;&()`]+)*\s+)?"
 # The pipeline that carries a download into a shell: | bash, | FOO=1 bash, | tee x | sh, | { bash; },
 # | (cd /tmp; bash), | while read l; do sh; done. A ; or && outside such a group ends the pipeline:
 # curl ... | jq .; bash deploy.sh runs the script, not the download.
+# Programs whose output is text made from other text: decoders, rewriters and interpreters.
+_MAKES_TEXT = (r"(?<![\w.-])(?:base64|basenc|base32|openssl|xxd|uudecode|rev|tr|sed|awk|gawk|perl|python[0-9.]*|node|ruby"
+               r"|php|gunzip|gzip|zcat|bzcat|bzip2|xzcat|unxz|xz|zstd|unzstd|zstdcat|iconv)(?![\w.-])")
+_DECODES = r"(?<![\w.-])(?:base64|basenc|base32|openssl|xxd|uudecode|rev|gunzip|zcat|bzcat|xzcat|unxz|zstdcat|unzstd)(?![\w.-])"
 _TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
              + r"|[({](?:[^)}|\n]*?(?:[;({]|&&|\|\||\b(?:then|do|else)\b))?\s*" + _SHELL
              + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL
@@ -223,6 +228,15 @@ BASH_RULES = [
     ("deny", "pipe a download into a shell",
      re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<dl>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=dl)"
                 r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
+    # Text decoded or rewritten on its way into a shell cannot be read here (base64 -d, rev, tr, sed, a
+    # program's output): the shell runs whatever comes out. Asked, since sed ... | sh is sometimes meant.
+    ("ask", "run text that is decoded or generated on its way into a shell (it cannot be checked)",
+     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<gx>(?:[^|;&\n]|\|(?!\|))*?" + _MAKES_TEXT + r"))(?P=gx)"
+                r"[^|;&\n]*(?=\|)" + _TO_SHELL
+                + r"|" + _first("gs", r"(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh|source|eval)(?![\w.-])")
+                + r"[^|;&\n]{0,40}?(?:<\(|\$\()[^)(]{0,300}?" + _DECODES
+                # what eval "$(... | base64 -d)" carries: the decoded text in command position
+                + r"|(?:^|(?<=[;&|\n]))[ \t]*(?:\$\(|`)[^)`(]{0,300}?" + _DECODES, re.I)),
     # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
     ("deny", "pipe a download into an interpreter", re.compile(_first("dl", r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b") + r"[^|;&\n]*\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|perl|ruby|php)(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+-)?(?=\s*(?:$|\n|[;&|)]|\d*>))", re.I)),
@@ -738,6 +752,289 @@ def _rejoined(command):
     return "".join(out)
 
 
+_IFS = re.compile(r"\$\{IFS(?:[:%#/][^}\n]{0,20})?\}|\$IFS(?!\w)")
+_USE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
+# Where a statement can start, and the words that may come first without being its command.
+_STATEMENT = re.compile(r"(?:^|(?<=[;&|\n({]))[ \t]*(?:(?:then|do|else|elif|if|while|until|time|!)[ \t]+)*"
+                        r"(?:(export|local|readonly|declare|typeset)(?:[ \t]+-\w+)*[ \t]+)?")
+_ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=((?:'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\"|\$\([^()\n]*\)|`[^`\n]*`|\\.|[^\s;&|()<>'\"`\\])*)")
+_GAP = re.compile(r"[ \t]+")
+_STATEMENT_END = re.compile(r"[ \t]*(?=[;&|\n)}]|$)")
+# Statements that set a variable to what cannot be read here: the variable is forgotten
+_FORGETS = re.compile(r"(?:for|select)[ \t]+([A-Za-z_]\w*)|(?:read|unset|mapfile|readarray|getopts|let|local|declare|typeset)\b([^;&|\n(){}]*)"
+                      r"|printf[ \t]+-v[ \t]*([A-Za-z_]\w*)|\(\(([^;&|\n(){}]*)")
+_REST = re.compile(r"[^;&|\n(){}]*")
+# name() { ... } and function name { ... }: what the body sets is set only when it is called
+_FUNCTION = re.compile(r"(?:function[ \t]+([^\s;&|()<>'\"`$]+)(?:[ \t]*\([ \t]*\))?|([^\s;&|()<>'\"`$=]+)[ \t]*\([ \t]*\))"
+                       r"[ \t\n]*\{")
+_CALLED = re.compile(r"[^\s;&|()<>'\"`$]+(?=[\s;&|)]|$)")
+_NAME = re.compile(r"[A-Za-z_]\w*")
+_VALUE_PIECE = re.compile(r"'([^']*)'|\"((?:[^\"\\]|\\.)*)\"|\\(.)|([^'\"\\]+)", re.S)
+_DOUBLE_UNESCAPE = re.compile(r"\\([\\\"$`])")
+_ODD_BRACE = re.compile(r"\$\{(?![A-Za-z_]\w*\})")
+_NOT_PLAIN = re.compile(r"['\"\\]")
+# {rm,-rf,/} and ~{,}: a brace list in a bare word, read from the word's start only
+_BRACE_CH = r"[^\s{},'\"$`|;&()<>\\]"
+_BRACES = re.compile(r"(?<![^\s|;&()<>])([^\s{}'\"$`|;&()<>\\]*)\{(" + _BRACE_CH + r"*(?:," + _BRACE_CH + r"*)+)\}("
+                     + _BRACE_CH + r"*)")
+
+
+class _TooLong(Exception):
+    """A variable's value would pass the longest command checked: it is not built."""
+
+
+class _TooMany(Exception):
+    """Following the variables would take more steps than the command has characters: they are dropped."""
+
+
+def _value(raw, env, limit):
+    """What x=raw sets x to, given the variables known so far ({name: (value, plain)}), or None when it
+    cannot be read here: a command's output, an unclosed quote, ${x:-...}. Unknown $NAME stays as written
+    ($HOME is still $HOME). Raises _TooLong, sized before it is built, when it would pass limit."""
+    if "$(" in raw or "`" in raw or _ODD_BRACE.search(raw):
+        return None
+    out, end, size = [], 0, [0]
+
+    def grow(n):
+        size[0] += n
+        if size[0] > limit:
+            raise _TooLong
+
+    def fill(u):
+        known = env.get(u.group(1) or u.group(2))
+        if known is None:
+            return u.group(0)
+        grow(len(known[0]) - len(u.group(0)))
+        return known[0]
+
+    for m in _VALUE_PIECE.finditer(raw):
+        if m.start() != end:
+            return None
+        end = m.end()
+        if m.group(1) is not None:
+            grow(len(m.group(1)))
+            out.append(m.group(1))
+        elif m.group(3) is not None:
+            grow(1)
+            out.append(m.group(3))
+        else:
+            text = _DOUBLE_UNESCAPE.sub(r"\1", m.group(2)) if m.group(2) is not None else m.group(4)
+            grow(len(text))
+            out.append(_USE.sub(fill, text) if "$" in text else text)
+    return "".join(out) if end == len(raw) else None
+
+
+def _scopes(command, spans):
+    """{open: close} of each ( ... ) and of each { ... } outside quotes and comments, as two dicts."""
+    parens, braces, stacks, last = {}, {}, {"(": [], "{": []}, 0
+    for kind, start, end, _ in spans + [("end", len(command), len(command), None)]:
+        for i in range(last, start):
+            c = command[i]
+            if c == "(" or c == "{":
+                stacks[c].append(i)
+            elif c == ")" and stacks["("]:
+                parens[stacks["("].pop()] = i
+            elif c == "}" and stacks["{"]:
+                braces[stacks["{"].pop()] = i
+        last = end
+    return parens, braces
+
+
+def _variables(command):
+    """([(position, name, value, plain)], short): the shell variables the command sets, in order. value is
+    None where the variable is set to what cannot be read here (it is forgotten there); plain is whether
+    the value has no quote or backslash in it. Read as the shell runs it: one statement after the other,
+    x=$x/sub from the x before it. A subshell, or a function body, puts back the variables it set when it
+    ends, and calling a function forgets what its body sets. $((x=1)) is put back too, though the shell
+    keeps it: reading x as unchanged can only ask more. short: True when a value was too long to keep,
+    "many" when there was too much to follow; values were forgotten (the caller asks, or padding could
+    hide $x -rf /)."""
+    spans = _spans(command)
+    quoted = [(a, b) for kind, a, b, _ in spans]
+    parens, braces = _scopes(command, spans)
+    opens = sorted((o, c, None) for o, c in parens.items())
+    events, env, stack, functions = [], {}, [], {}
+    k, q, stored, short = 0, 0, 0, False
+    # events hold memory and are few; looking a called function's names up only takes time, so it may do more
+    limit, room, steps, looks = MAX_CHECKED, 4 * MAX_CHECKED, [2 * len(command) + 64], [16 * len(command) + 1024]
+
+    def step(n=1, left=steps):
+        left[0] -= n
+        if left[0] < 0:
+            raise _TooMany
+
+    def put(pos, name, entry):
+        """Set name to entry ((value, plain), or None to forget it), keeping what it was before the
+        innermost scope that is open, so the scope's end can put it back. Forgetting what is not known
+        changes nothing, and leaves no event."""
+        if stack and name not in stack[-1][1]:
+            stack[-1][1][name] = env.get(name)
+        if entry is None:
+            if env.pop(name, None) is None:
+                return
+            events.append((pos, name, None, False))
+        else:
+            env[name] = entry
+            events.append((pos, name) + entry)
+        step()
+
+    def close():
+        """Put back what the scope changed. The scope outside needs nothing handed on: a name it has not
+        kept was not changed between its opening and this one, so what is put back is its value there too."""
+        end, kept, function = stack.pop()
+        for name, entry in kept.items():
+            if env.get(name) is entry:
+                continue
+            if entry is None:
+                del env[name]
+                events.append((end, name, None, False))
+            else:
+                env[name] = entry
+                events.append((end, name) + entry)
+            step()
+        if function:
+            functions[function] = set(kept)
+
+    try:
+        for m in _STATEMENT.finditer(command):
+            at = m.end()
+            while q < len(quoted) and quoted[q][1] <= at:
+                q += 1
+            if q < len(quoted) and quoted[q][0] < at:
+                continue  # inside quotes: text, not a statement
+            while True:  # scopes that open and close before here, in order
+                if stack and stack[-1][0] <= at and (k >= len(opens) or stack[-1][0] < opens[k][0]):
+                    close()
+                elif k < len(opens) and opens[k][0] < at:
+                    stack.append([opens[k][1], {}, opens[k][2]])
+                    k += 1
+                else:
+                    break
+            fn = _FUNCTION.match(command, at)
+            if fn and braces.get(fn.end() - 1):
+                bisect.insort(opens, (fn.end() - 1, braces[fn.end() - 1], fn.group(1) or fn.group(2)), lo=k)
+                continue
+            words, i = [], at
+            while True:
+                w = _ASSIGN_WORD.match(command, i)
+                if not w:
+                    break
+                words.append(w)
+                g = _GAP.match(command, w.end())
+                if not g or not _ASSIGN_WORD.match(command, g.end()):
+                    i = w.end()
+                    break
+                i = g.end()
+            if words and command.startswith("(", i):
+                for w in words:  # a=(build dist): an array, not read here
+                    put(i, w.group(1), None)
+                continue
+            if words and _STATEMENT_END.match(command, i):
+                for w in words:
+                    name, plus, raw = w.group(1), w.group(2), w.group(3)
+                    try:
+                        value = _value(raw, env, limit)
+                        if value is not None and plus:
+                            if name not in env:
+                                value = None
+                            elif len(env[name][0]) + len(value) > limit:
+                                raise _TooLong
+                            else:
+                                value = env[name][0] + value
+                        if value is not None and stored + len(value) > room:
+                            raise _TooLong
+                    except _TooLong:
+                        value, short = None, True
+                    if value is None:
+                        put(w.end(), name, None)
+                        continue
+                    stored += len(value)
+                    put(w.end(), name, (value, not _NOT_PLAIN.search(value)))
+                continue
+            if words:
+                continue  # x=1 cmd: x is set for cmd only
+            call = _CALLED.match(command, at)
+            if call and call.group(0) in functions:
+                body = functions[call.group(0)]
+                small, big = (env, body) if len(env) < len(body) else (body, env)
+                step(len(small), looks)
+                for name in [n for n in small if n in big]:
+                    put(call.end(), name, None)
+            f = _FORGETS.match(command, at)
+            if f:
+                names, end = " ".join(g or "" for g in f.groups()), f.end()
+            elif m.group(1):
+                rest = _REST.match(command, at)
+                names, end = rest.group(0), rest.end()
+            else:
+                continue
+            for name in _NAME.findall(names):
+                put(end, name, None)
+        while stack:  # scopes that close after the last statement
+            close()
+    except _TooMany:  # too much to follow: every variable is forgotten from the last event on
+        last = max((e[0] for e in events), default=0)
+        events.extend((last, name, None, False) for name in {e[1] for e in events})
+        short = "many"
+    return sorted(events, key=lambda e: e[0]), short
+
+
+def _expanded(command):
+    """The command with what the shell fills in before it runs: $x and ${x} of variables the command sets,
+    ${IFS} as a space and {a,b} brace lists. x=rm; $x -rf / is rm -rf /. A value with a quote or a
+    backslash in it is left as written. Read before the words are joined, so "$W" stays in its quotes."""
+    return _expand(command)[0]
+
+
+def _expand(command):
+    """_expanded(command), and whether it stopped short: the command may grow to the longest one checked,
+    and what would grow it more is left as written. A command that stops short is asked about (check_bash),
+    or padding could use up the room before $x -rf /."""
+    out, budget = command, {"room": max(1000, MAX_CHECKED - len(command)), "short": False}
+
+    def spend(grow):
+        """Whether the command may grow this much more: sized before anything is built."""
+        if grow > budget["room"]:
+            budget["short"] = budget["short"] or True
+            return False
+        budget["room"] -= grow
+        return True
+
+    if "$" in out and "=" in out:
+        events, budget["short"] = _variables(out)
+        if events:
+            env, at = {}, [0]
+
+            def use(m):
+                while at[0] < len(events) and events[at[0]][0] <= m.start():
+                    _, name, value, plain = events[at[0]]
+                    if value is None:
+                        env.pop(name, None)
+                    else:
+                        env[name] = (value, plain)
+                    at[0] += 1
+                known = env.get(m.group(1) or m.group(2))
+                if known is None or not known[1]:
+                    return m.group(0)
+                return known[0] if spend(len(known[0]) - len(m.group(0))) else m.group(0)
+            out = _USE.sub(use, out)
+    if "IFS" in out:
+        out = _IFS.sub(" ", out)
+    if "{" in out and "," in out:
+        def brace(m):
+            items = m.group(2).split(",")
+            grow = (len(m.group(1)) + len(m.group(3)) + 1) * len(items) + len(m.group(2)) - len(m.group(0))
+            if not spend(grow):
+                return m.group(0)
+            return " ".join(m.group(1) + item + m.group(3) for item in items)
+        for _ in range(2):
+            new = _BRACES.sub(brace, out)
+            if new == out:
+                break
+            out = new
+    return out, budget["short"]
+
+
 def command_variants(command, depth=0, _read=None):
     """The command, then the commands it carries inside: $'...' decoded, $(...) inside double quotes,
     heredoc bodies that are kept, and quoted text that the command runs. A text read once at this depth
@@ -756,7 +1053,7 @@ def command_variants(command, depth=0, _read=None):
     # a word in pieces ("-"rf, bas'h', 'rm -r'f' ~') read whole, with all that follows from it. Only a
     # reading more: if it fails, the readings below still run
     try:
-        rejoined = _rejoined(decoded)
+        rejoined = _rejoined(_expanded(decoded))
     except Exception:  # noqa: BLE001
         rejoined = decoded
     if rejoined != decoded:
@@ -908,7 +1205,9 @@ _TRICKY = re.compile(r"[\\#`\n]|<<|\$[('{]")
 # Commands that never run their arguments. echo and printf count only when their output goes to the screen.
 _DATA_COMMANDS = {"echo", "printf", "rm", "rmdir", "mv", "cp", "ls", "cat", "grep", "egrep", "fgrep", "rg", "mkdir", "touch",
                   "chmod", "chown", "head", "tail", "wc", "sort", "uniq", "jq", "diff", "file", "stat", "du", "test", "["}
-_LEAD = re.compile(r"\s*(?:(?:sudo(?:\s+-\S+)*|env(?:\s+-\S+)*|\w+=(?:'[^']*'|\"[^\"]*\"|\S*))\s+)*([^\s'\"]*)")
+# Read from every segment start, so no part of it may cross ; & | ( or >: it would read to the end from each.
+_LEAD = re.compile(r"\s*(?:(?:sudo(?:\s+-[^\s;&|(>]+)*|env(?:\s+-[^\s;&|(>]+)*|\w+=(?:'[^']*'|\"[^\"]*\"|[^\s;&|(>'\"]*))\s+)*"
+                   r"([^\s'\"]*)")
 _TEXT_OPTION = re.compile(r"(?:^|\s)(?:-[a-zA-Z]*m|--(?:message|title|body|notes|subject|description|comment|summary))(?:=|\s+)$")
 _SEP = re.compile(r"[;&|(\n>]")
 
@@ -1057,9 +1356,10 @@ def check_bash(command):
         return "ask", f"a command this long ({len(command)} characters) cannot be checked in time"
     command = command.replace("\\\n", "")  # a line continuation joins two lines into one command
     try:
-        rejoined = _rejoined(command)  # cur'l', "-"rf: the words as the shell reads them
+        expanded, short = _expand(command)
+        rejoined = _rejoined(expanded)  # cur'l', "-"rf, $x, {a,b}: the words as the shell reads them
     except Exception:  # noqa: BLE001
-        rejoined = command
+        rejoined, short = command, False
     worst = (None, None)
     try:
         ruled = set()  # readings often meet in the same text: the rules run once on each
@@ -1094,6 +1394,10 @@ def check_bash(command):
             raw = _first_rule(net)
             if raw[0] == "deny":
                 return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
+    if worst[0] is None and short == "many":
+        worst = ("ask", "a command that sets this many variables cannot be followed in time")
+    elif worst[0] is None and short:
+        worst = ("ask", "a command that fills in this much from variables or braces cannot be checked in time")
     if worst[0] is None and (downloads_then_runs(command) or (rejoined != command and downloads_then_runs(rejoined))):
         # Asked, not denied: official installers say "download, read, then run", and the file stays for review.
         worst = ("ask", "run a script that was just downloaded (read it first)")
