@@ -1,0 +1,10 @@
+{
+  "name": "ai-secure-dev",
+  "version": "0.1.0",
+  "description": "Prevent vulnerabilities at every stage of AI-assisted development: secure coding skills, attacker-minded review agents, blocking hooks, and audit-ready report templates. Maps OWASP (Top 10, API, LLM, Agentic), CWE and the Korean KISA secure coding guide.",
+  "author": {
+    "name": "gnldnd11"
+  },
+  "license": "MIT",
+  "keywords": ["security", "secure-coding", "owasp", "kisa", "llm-security", "agentic-security", "code-review"]
+}

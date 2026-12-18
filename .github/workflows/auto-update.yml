@@ -1,0 +1,40 @@
+name: auto-update
+
+# Optional. When a maintainer adds the "auto-update" label to an issue (for example the
+# weekly watch issue), Claude drafts a pull request. A human still reviews and merges.
+# Requires the repository secret ANTHROPIC_API_KEY. Without it this workflow does nothing.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+
+jobs:
+  draft:
+    if: github.event.label.name == 'auto-update'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check secret
+        id: key
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: echo "present=$([ -n "$KEY" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'yes'
+      - uses: anthropics/claude-code-action@v1
+        if: steps.key.outputs.present == 'yes'
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Read issue #${{ github.event.issue.number }} in this repository. It lists new secret formats,
+            security advisories or standards changes. Follow CONTRIBUTING.md and open ONE pull request that:
+            - adds detection patterns to hooks/lib/patterns.py for new secret formats, with positive and
+              negative cases in tests/, and lists each ID in watch/secret-rules.txt
+            - adds a rule or example to skills/ only when an advisory shows a weakness class the skills do not cover yet
+            - updates skills/standards-map/mapping.md only for a confirmed new edition or renamed item
+            Run `python -m unittest discover tests` and make sure it passes. Skip anything you cannot verify
+            and list it in the PR description. Never weaken an existing rule or delete a test.

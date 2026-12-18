@@ -1,0 +1,27 @@
+name: False positive or false negative
+description: A hook blocked something safe, or missed something it should block
+labels: [bug]
+body:
+  - type: input
+    id: hook
+    attributes:
+      label: Hook or skill
+      placeholder: guard_bash
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input
+      description: The command or text (replace any real secret with a fake one)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: What happened
+      options:
+        - Blocked or warned, but it is safe
+        - Allowed, but it should be blocked
+    validations:
+      required: true

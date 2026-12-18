@@ -1,0 +1,29 @@
+{
+  "window_days": 7,
+  "gitleaks_config": "https://raw.githubusercontent.com/gitleaks/gitleaks/master/config/gitleaks.toml",
+  "standards_repos": {
+    "OWASP/Top10": "OWASP Top 10",
+    "OWASP/API-Security": "OWASP API Security Top 10",
+    "OWASP/www-project-top-10-for-large-language-model-applications": "OWASP LLM Top 10 / GenAI",
+    "OWASP/www-project-agentic-skills-top-10": "OWASP Agentic Skills Top 10"
+  },
+  "critical_ecosystems": ["npm", "pip", "maven", "go"],
+  "ai_packages": [
+    "langchain",
+    "langchain-core",
+    "langchain-community",
+    "llama-index",
+    "llama-index-core",
+    "openai",
+    "anthropic",
+    "@anthropic-ai/sdk",
+    "mcp",
+    "@modelcontextprotocol/sdk",
+    "transformers",
+    "vllm",
+    "ollama",
+    "litellm",
+    "gradio",
+    "streamlit"
+  ]
+}

@@ -1,0 +1,38 @@
+name: security-watch
+
+# Every Monday: look for new secret formats, critical advisories, AI package advisories
+# and changes to the OWASP lists. Results go into one open issue labeled "watch".
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run watch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python watch/watch.py --out report.md
+      - name: Update the watch issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if head -1 report.md | grep -q '^NEW: 0$'; then echo "Nothing new"; exit 0; fi
+          tail -n +3 report.md > body.md
+          gh label create watch --color FBCA04 --description "Weekly security watch" --force
+          num=$(gh issue list --label watch --state open --json number --jq '.[0].number')
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body-file body.md
+          else
+            gh issue create --title "Security watch" --label watch --body-file body.md
+          fi
