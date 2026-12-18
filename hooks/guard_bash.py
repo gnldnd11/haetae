@@ -4,6 +4,8 @@ Blocks: piping downloads into a shell, deleting root or home, chmod 777, reverse
 sending credentials or environment variables over the network, disabling TLS checks,
 skipping git hooks, force push.
 Asks: installing packages, running remote scripts, reading credential files.
+Package installs are looked up on npm / PyPI first (see lib/registry.py): a name that does
+not exist is blocked, and few downloads or known vulnerabilities are added to the question.
 """
 import os
 import sys
@@ -11,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from hookio import pre_tool_decision, read_input  # noqa: E402
 from patterns import check_bash  # noqa: E402
+from registry import check as check_registry  # noqa: E402
 
 
 def main():
@@ -19,6 +22,16 @@ def main():
     if not command:
         return
     decision, reason = check_bash(command)
+    if decision == "deny":
+        pre_tool_decision(decision, f"haetae: {reason}.")
+        return
+    notes, worst = check_registry(command)
+    if worst in ("missing", "malicious"):
+        pre_tool_decision("deny", "haetae: " + " ".join(notes) + " Check the exact package name with the user before installing anything else.")
+        return
+    if notes:
+        pre_tool_decision("ask", "haetae: " + " ".join(notes))
+        return
     if decision:
         pre_tool_decision(decision, f"haetae: {reason}.")
 

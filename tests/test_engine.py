@@ -389,7 +389,7 @@ class Commands(unittest.TestCase):
     def test_command_files(self):
         d = os.path.join(ROOT, "commands")
         names = sorted(os.listdir(d))
-        self.assertEqual(names, ["report.md", "repro.md", "review.md", "scan.md", "threat-model.md", "verify.md"])
+        self.assertEqual(names, ["audit-config.md", "deps.md", "fix.md", "report.md", "repro.md", "review.md", "scan.md", "threat-model.md", "verify.md"])
         for name in names:
             text = read(os.path.join(d, name))
             with self.subTest(name):
@@ -397,7 +397,7 @@ class Commands(unittest.TestCase):
                 head = text.split("---\n")[1]
                 self.assertRegex(head, r"(?m)^description: \S")
                 for sub in re.findall(r'scripts/haetae" (\w+)', text):
-                    self.assertIn(sub, ("scan", "show", "validate", "merge", "report", "repro", "verify"))
+                    self.assertIn(sub, ("scan", "show", "validate", "merge", "report", "repro", "verify", "deps", "audit", "mark"))
 
     def test_launcher(self):
         bash = haetae.find_bash()

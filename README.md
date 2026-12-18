@@ -54,11 +54,14 @@ Blocking works without being called. Reviews run as commands.
 
 | Command | What it does | Output |
 |---|---|---|
-| `/haetae:scan` | Sweeps the repository with 28 pattern rules. No model, no cost | Terminal table |
+| `/haetae:scan` | Sweeps the repository with 27 pattern rules and a secret check. No model, no cost | Terminal table |
 | `/haetae:review [path, branch or PR]` | The review agent follows request values through the code, and confirms or drops scan hits | Terminal table |
 | `/haetae:report` | Writes the findings up as a document; print the HTML to PDF from a browser | `report.md`, `report.html` |
 | `/haetae:repro` | Generates a curl scenario you can run yourself for each finding | `F-01.sh`, `F-01.md` |
 | `/haetae:verify` | Re-runs the scenarios after a fix and tells you what is still open | vulnerable / fixed table |
+| `/haetae:fix [ids...]` | Fixes the findings you pick and records what changed; verify confirms it | Edited code |
+| `/haetae:deps` | Looks up your dependency versions on [OSV](https://osv.dev) for known vulnerabilities and malicious packages | Table with the version to move to |
+| `/haetae:audit-config` | Finds excessive permissions, secrets and unpinned servers in Claude Code and MCP settings | Terminal table |
 | `/haetae:threat-model [feature]` | Threat-models an AI feature at design time | `threat-model.md` |
 
 Everything goes into `.haetae/`, which keeps itself out of git.
@@ -102,9 +105,11 @@ The scenarios are built not to hurt anything:
 |---|---|
 | Writing a file | API keys, private keys, tokens, JWTs, passwords |
 | Running a command | `curl \| sh`, `rm -rf ~`, `chmod 777`, reverse shells, sending credentials out, `--no-verify`, force push |
-| Adding a dependency | asks you before package installs and manifest edits |
+| Adding a dependency | blocks names that do not exist on npm or PyPI (packages the AI made up) and packages listed as malicious; for the rest, shows known vulnerabilities and low download counts and asks you |
 | Reading web or MCP results | tells the agent not to follow hidden instructions it finds |
 | Committing | commits that contain secrets, `.env` or key files |
+
+Package checks send only names and versions to npm, PyPI and OSV, never code, and `/haetae:deps` leaves out your own workspace packages. On a closed network, or if you do not want lookups, set `HAETAE_OFFLINE=1`; haetae then just asks before installs.
 
 Problems that patterns cannot catch, like missing authorization, SQL injection, XSS or SSRF, are handled by the skills and the review agent. See the full list below.
 
@@ -172,7 +177,9 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 - `/haetae:scan` on the same 7 public repositories (6,747 files) reported 70 hits. Most are genuinely risky calls such as pickle, shell commands built from strings, or SQL built with `%`; `/haetae:review` decides whether they can be exploited. About 2,000 files take around 10 seconds.
 - CI starts the example app and checks that `/haetae:repro` and `/haetae:verify` report "vulnerable" before the fix and "fixed" after it.
 - `/haetae:review` detection is measured on 3 apps (Spring, Express, Flask) with 14 planted flaws and 11 safe look-alikes. haiku, sonnet, opus and fable each found all 14. Each model flagged 1 to 3 of the look-alikes, mostly minor hardening points such as a missing size limit.
-- All six commands were run in real Claude Code sessions and finish without permission prompts. One `/haetae:review` on sonnet cost about $0.10.
+- `/haetae:fix` is tested on the example app with the answers removed. Asked to fix 2 of its 5 problems, all four models closed exactly those 2, and normal requests from the admin and the order's owner still worked. This was checked by starting the edited app and sending requests.
+- The install check was run on 55 popular npm and PyPI packages and wrongly blocked none.
+- All nine commands were run in real Claude Code sessions and finish without permission prompts. One `/haetae:review` on sonnet cost about $0.10.
 - CI runs the tests on Linux, macOS and Windows with Python 3.8 and 3.12.
 
 <details>
@@ -188,6 +195,8 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | An exposure whose status code never changes was marked "fixed" | live session (`/haetae:verify`) |
 | `eval` inside strings and non-SQL `execute` calls were flagged (React: 166 → 42) | public repository scan |
 | macOS's bash 3.2 dropped the token from scenario requests | CI (macOS) |
+| `axios`, which once had a single hijacked release, was blocked as malicious altogether | false-positive run on popular packages |
+| Names of private yarn workspaces were included in vulnerability lookups | wider test cases |
 | On macOS `localhost` resolved to IPv6 first and scenario requests could not connect | CI (macOS) |
 
 To run them yourself:
@@ -197,6 +206,7 @@ python -m unittest discover tests
 python tests/bench/fp_scan.py <folder>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # uses API credits
 MODELS="sonnet" bash tests/bench/review/run.sh                 # detection rate, uses API credits
+MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. Uses API credits
 ```
 
 </details>

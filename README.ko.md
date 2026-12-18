@@ -54,11 +54,14 @@ bash <haetae 경로>/hooks/git/install.sh
 
 | 커맨드 | 하는 일 | 결과물 |
 |---|---|---|
-| `/haetae:scan` | 패턴 규칙 28개로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
+| `/haetae:scan` | 패턴 규칙 27개와 비밀값 검사로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
 | `/haetae:review [경로·브랜치·PR]` | 점검 에이전트가 요청 값을 코드 끝까지 따라가며 확인해요. scan 결과가 진짜인지도 가려요 | 터미널 표 |
 | `/haetae:report` | 결과를 문서로 뽑아요. 브라우저에서 PDF 로 저장할 수 있어요 | `report.md`, `report.html` |
 | `/haetae:repro` | 문제마다 직접 돌려 볼 curl 시나리오를 만들어요 | `F-01.sh`, `F-01.md` |
 | `/haetae:verify` | 고친 뒤 시나리오를 다시 돌려 막혔는지 확인해요 | 취약·조치됨 표 |
+| `/haetae:fix [ID...]` | 찾은 문제를 골라 고치고, 무엇을 바꿨는지 기록해요. 확인은 verify 로 이어져요 | 고친 코드 |
+| `/haetae:deps` | 의존성 버전에 알려진 취약점이나 악성 패키지가 있는지 [OSV](https://osv.dev)에서 찾아요 | 올려야 할 버전 표 |
+| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요 | 터미널 표 |
 | `/haetae:threat-model [기능]` | AI 기능의 위협을 설계 단계에서 정리해요 | `threat-model.md` |
 
 결과는 모두 `.haetae/` 폴더에 쌓여요. 이 폴더는 스스로 git 에서 빠져요.
@@ -102,9 +105,11 @@ curl -i \
 |---|---|
 | 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호 |
 | 명령 실행 | `curl \| sh`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push |
-| 의존성 추가 | 패키지 설치나 의존성 파일 수정 전에 사용자에게 확인 |
+| 의존성 추가 | npm·PyPI 에 없는 이름(AI 가 지어낸 패키지)과 악성으로 등록된 패키지는 차단. 나머지는 취약점과 다운로드 수를 알려 주고 사용자에게 확인 |
 | 웹·MCP 결과 읽기 | 숨어 있는 지시문을 찾으면 에이전트에게 따르지 말라고 알림 |
 | 커밋 | 비밀값, `.env`, 키 파일이 들어간 커밋 |
+
+패키지를 확인할 때는 이름과 버전만 npm, PyPI, OSV 로 보내요. 코드는 보내지 않고, 내 워크스페이스 패키지 이름은 `/haetae:deps` 에서 빼요. 폐쇄망이거나 조회를 원하지 않으면 `HAETAE_OFFLINE=1` 을 주세요. 이때는 조회 없이 사용자에게 확인만 받아요.
 
 인가 누락, SQL 삽입, XSS, SSRF처럼 패턴만으로 잡을 수 없는 문제는 스킬과 점검 에이전트가 맡아요. 전체 목록은 아래를 펼쳐 보세요.
 
@@ -172,7 +177,9 @@ flowchart LR
 - `/haetae:scan` 을 같은 공개 저장소 7개(파일 6,747개)에 돌렸을 때 나온 결과는 70건이었어요. 대부분 pickle, 셸 명령 조립, `%` 로 만든 SQL 처럼 실제로 위험한 호출이에요. 악용할 수 있는지는 `/haetae:review` 가 가려요. 파일 2천 개 정도면 10초 안팎이 걸려요.
 - 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
 - `/haetae:review` 탐지율은 취약점 14개와, 안전하지만 비슷하게 생긴 미끼 코드 11곳을 심은 앱 3개(Spring, Express, Flask)로 재요. haiku, sonnet, opus, fable 모두 14개를 다 찾았어요. 미끼를 잘못 짚은 건 모델마다 1~3건이고, 대부분 크기 제한 없음 같은 가벼운 강화 항목이에요.
-- 6개 커맨드 모두 실제 Claude Code 세션에서 돌려 봤고, 권한 요청 없이 끝까지 돌아요. `/haetae:review` 는 sonnet 으로 한 번에 약 0.1달러가 들었어요.
+- `/haetae:fix` 는 정답을 지운 예제 앱에서 시험해요. 문제 5개 중 2개만 고치라고 했을 때 네 모델 모두 그 2개만 막았고, 관리자와 주문 주인의 정상 요청은 그대로 됐어요. 확인은 고친 앱을 띄워 요청을 보내서 했어요.
+- 설치 확인은 많이 쓰는 npm·PyPI 패키지 55개를 조회했을 때 잘못 막은 게 0건이었어요.
+- 9개 커맨드 모두 실제 Claude Code 세션에서 돌려 봤고, 권한 요청 없이 끝까지 돌아요. `/haetae:review` 는 sonnet 으로 한 번에 약 0.1달러가 들었어요.
 - CI에서 Linux, macOS, Windows와 Python 3.8, 3.12로 시험해요.
 
 <details>
@@ -188,6 +195,8 @@ flowchart LR
 | 상태 코드가 그대로인 노출 문제를 "조치됨" 으로 잘못 판정 | 실제 세션 시험(`/haetae:verify`) |
 | 문서·문자열 속 `eval`, SQL 이 아닌 `execute` 를 잡음 (React 166건 → 42건) | 공개 저장소 오탐 측정 |
 | macOS 기본 bash 3.2 에서 재현 요청에 토큰이 빠짐 | CI(macOS) |
+| 한 버전만 침해됐던 `axios` 를 통째로 악성으로 보고 막음 | 인기 패키지 오탐 측정 |
+| yarn 워크스페이스의 비공개 패키지 이름이 취약점 조회에 섞여 나감 | 시험 사례 확대 |
 | macOS 에서 `localhost` 가 IPv6 로 먼저 풀려 재현 요청이 연결되지 않음 | CI(macOS) |
 
 직접 돌려 보려면:
@@ -197,6 +206,7 @@ python -m unittest discover tests
 python tests/bench/fp_scan.py <폴더>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 들어요
 MODELS="sonnet" bash tests/bench/review/run.sh                 # 탐지율, API 비용이 들어요
+MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. API 비용이 들어요
 ```
 
 </details>

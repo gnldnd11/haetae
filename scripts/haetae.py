@@ -2,7 +2,10 @@
 """haetae command line. Standard library only.
 
   haetae.py scan     [path] [--lang ko|en] [--include-tests]
-  haetae.py show     [--lang ko|en] [--all]
+  haetae.py deps     [path] [--lang ko|en]
+  haetae.py audit    [path] [--user] [--lang ko|en]
+  haetae.py show     [ids...] [--json] [--source scan|review|deps]
+  haetae.py mark     <ids...> --patched "what changed"
   haetae.py validate [file]
   haetae.py merge    <review.json>
   haetae.py report   [--lang ko|en]
@@ -12,7 +15,9 @@
 Everything is written under .haetae/ in the current directory. That folder ignores itself
 in git (.haetae/.gitignore = "*") because reports describe open vulnerabilities.
 
-Finding IDs: S-nn from scan (pattern match), F-nn from review (traced by the agent).
+Finding IDs: S-nn from scan (pattern match), F-nn from review (traced by the agent),
+D-nn from deps (known vulnerabilities in dependency versions, via OSV.dev),
+C-nn from audit (Claude Code and MCP configuration).
 """
 import argparse
 import datetime as dt
@@ -30,6 +35,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks", "lib"))
 from rules import RULES  # noqa: E402
 from patterns import find_secrets  # noqa: E402
+import deps as depcheck  # noqa: E402
+import audit as cfgaudit  # noqa: E402
 
 OUT = ".haetae"
 FINDINGS = os.path.join(OUT, "findings.json")
@@ -50,6 +57,7 @@ L = {
         "none": "발견된 문제가 없어요.",
         "report_title": "보안 점검 보고서", "scope": "점검 범위", "date": "작성일", "method": "점검 방법",
         "method_scan": "패턴 점검(코드 실행 없음)", "method_review": "소스코드 흐름 점검",
+        "method_deps": "의존성 버전 취약점 조회(OSV.dev)", "method_config": "Claude Code·MCP 설정 점검",
         "counts": "등급별", "list": "발견 목록", "detail": "상세", "fix": "조치 방법", "evidence": "근거 코드",
         "abuse": "악용 예", "repro": "재현", "cat": "유형", "checked": "마지막 확인", "reason": "이유", "fixed_n": "조치됨",
         "verdict_VULNERABLE": "취약", "verdict_FIXED": "조치됨", "verdict_ERROR": "연결 실패",
@@ -57,6 +65,7 @@ L = {
         "verify_cols": ("ID", "결과", "응답", "요청", "문제"),
         "limits": "이 보고서는 소스코드를 기준으로 작성했어요. 운영 설정과 인프라는 점검하지 않았어요.",
         "scan_note": "패턴 점검 결과는 후보예요. /haetae:review 로 실제 문제인지 확인하세요.",
+        "patched": "수정함", "patch": "수정 내용",
     },
     "en": {
         "high": "High", "medium": "Medium", "low": "Low",
@@ -67,6 +76,7 @@ L = {
         "none": "No findings.",
         "report_title": "Security Review Report", "scope": "Scope", "date": "Date", "method": "Method",
         "method_scan": "Pattern scan (no code execution)", "method_review": "Source code flow review",
+        "method_deps": "Dependency versions checked against OSV.dev", "method_config": "Claude Code and MCP configuration audit",
         "counts": "By severity", "list": "Findings", "detail": "Details", "fix": "Fix", "evidence": "Evidence",
         "abuse": "Abuse example", "repro": "Reproduce", "cat": "Category", "checked": "Last check", "reason": "Reason", "fixed_n": "Fixed",
         "verdict_VULNERABLE": "vulnerable", "verdict_FIXED": "fixed", "verdict_ERROR": "no connection",
@@ -74,6 +84,7 @@ L = {
         "verify_cols": ("ID", "Result", "Status", "Request", "Problem"),
         "limits": "This report is based on source code. Runtime configuration and infrastructure were not tested.",
         "scan_note": "Scan results are leads. Run /haetae:review to confirm them.",
+        "patched": "patched", "patch": "Patch",
     },
 }
 
@@ -121,8 +132,8 @@ def validate(data):
         if f.get("id") in seen:
             errs.append(f"{where}: duplicate id")
         seen.add(f.get("id"))
-        if f.get("id") and not re.fullmatch(r"[SF]-\d{2,}", f["id"]):
-            errs.append(f"{where}: id must look like F-01 or S-01")
+        if f.get("id") and not re.fullmatch(r"[SFDC]-\d{2,}", f["id"]):
+            errs.append(f"{where}: id must look like F-01, S-01, D-01 or C-01")
         if f.get("severity") not in SEVERITIES:
             errs.append(f"{where}: severity must be one of {SEVERITIES}")
         if f.get("confidence", "suspected") not in CONFIDENCE:
@@ -235,6 +246,14 @@ def sort_key(f):
     return (SEVERITIES.index(f["severity"]), f["id"])
 
 
+def status_label(f, t):
+    st = f.get("status", "open")
+    p, v = f.get("patch"), f.get("verified")
+    if st == "open" and p and not (v and v.get("at", "") >= p.get("at", "")):
+        return t["patched"]
+    return t[st]
+
+
 def print_findings(findings, lang, show_status=False):
     t = L[lang]
     if not findings:
@@ -248,7 +267,7 @@ def print_findings(findings, lang, show_status=False):
     for f in sorted(findings, key=sort_key):
         r = [f["id"], t[f["severity"]], loc_label(f), f["title"], std_label(f), t.get(f.get("confidence", "suspected"))]
         if show_status:
-            r.append(t[f.get("status", "open")])
+            r.append(status_label(f, t))
         rows.append(r)
     print(table(headers, rows, max_widths=[5, 6, 38, 46, 30, 9, 9]))
 
@@ -395,14 +414,14 @@ def report_md(data, lang):
            f"| | |", "|---|---|",
            f"| {t['scope']} | {data.get('scope', '-')} |",
            f"| {t['date']} | {dt.date.today().isoformat()} |",
-           f"| {t['method']} | {', '.join(t['method_' + m] for m in methods) or '-'} |",
+           f"| {t['method']} | {', '.join(t.get('method_' + m, m) for m in methods) or '-'} |",
            f"| {t['counts']} ({t['open']}) | {t['summary'].format(**c)} |",
            f"| {t['fixed_n']} | {sum(1 for f in fs if f.get('status') == 'fixed')} |", "",
            f"## {t['list']}", "",
            f"| {t['id']} | {t['sev']} | {t['loc']} | {t['problem']} | {t['std']} | {t['status']} |",
            "|---|---|---|---|---|---|"]
     for f in fs:
-        out.append(f"| {f['id']} | {t[f['severity']]} | `{loc_label(f)}` | {esc_md(f['title'])} | {std_label(f)} | {t[f.get('status', 'open')]} |")
+        out.append(f"| {f['id']} | {t[f['severity']]} | `{loc_label(f)}` | {esc_md(f['title'])} | {std_label(f)} | {status_label(f, t)} |")
     out += ["", f"## {t['detail']}", ""]
     for f in fs:
         out += [f"### {f['id']} {esc_md(f['title'])}", "",
@@ -420,6 +439,8 @@ def report_md(data, lang):
             out += [f"**{t['abuse']}**: {f['abuse']}", ""]
         if f.get("fix"):
             out += [f"**{t['fix']}**: {f['fix']}", ""]
+        if f.get("patch"):
+            out += [f"**{t['patch']}**: {f['patch']['summary']} ({f['patch']['at']})", ""]
         if f.get("repro"):
             out += [f"**{t['repro']}**", "", "```bash", curl_line(f["repro"]), "```", ""]
         if f.get("verified"):
@@ -449,7 +470,7 @@ def report_html(data, lang):
     rows = "".join(
         f"<tr><td>{e(f['id'])}</td><td><span class='sev {f['severity']}'>{e(t[f['severity']])}</span></td>"
         f"<td><code>{e(loc_label(f))}</code></td><td>{e(f['title'])}</td><td>{e(std_label(f))}</td>"
-        f"<td>{e(t[f.get('status', 'open')])}</td></tr>" for f in fs)
+        f"<td>{e(status_label(f, t))}</td></tr>" for f in fs)
     details = []
     for f in fs:
         parts = [f"<section id='{e(f['id'])}'><h3><span class='sev {f['severity']}'>{e(t[f['severity']])}</span> {e(f['id'])} {e(f['title'])}</h3>",
@@ -492,7 +513,7 @@ section{{border:1px solid var(--line);border-radius:10px;padding:16px 18px;margi
 <h1>{e(t['report_title'])}</h1>
 <table class="info"><tr><td>{e(t['scope'])}</td><td>{e(str(data.get('scope', '-')))}</td></tr>
 <tr><td>{e(t['date'])}</td><td>{dt.date.today().isoformat()}</td></tr>
-<tr><td>{e(t['method'])}</td><td>{e(', '.join(t['method_' + m] for m in methods) or '-')}</td></tr></table>
+<tr><td>{e(t['method'])}</td><td>{e(', '.join(t.get('method_' + m, m) for m in methods) or '-')}</td></tr></table>
 <div class="cards"><div class="card"><span class="sev high">{e(t['high'])}</span><b>{c['high']}</b></div><div class="card"><span class="sev medium">{e(t['medium'])}</span><b>{c['medium']}</b></div><div class="card"><span class="sev low">{e(t['low'])}</span><b>{c['low']}</b></div><div class="card"><span class="sev done">{e(t['fixed_n'])}</span><b>{n_fixed}</b></div></div>
 <h2>{e(t['list'])}</h2>
 <table><tr><th>{e(t['id'])}</th><th>{e(t['sev'])}</th><th>{e(t['loc'])}</th><th>{e(t['problem'])}</th><th>{e(t['std'])}</th><th>{e(t['status'])}</th></tr>{rows}</table>
@@ -776,7 +797,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="haetae")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("scan"); p.add_argument("path", nargs="?", default="."); p.add_argument("--lang", choices=tuple(L)); p.add_argument("--include-tests", action="store_true")
-    p = sub.add_parser("show"); p.add_argument("--lang", choices=tuple(L)); p.add_argument("--source", choices=("scan", "review"))
+    p = sub.add_parser("show"); p.add_argument("ids", nargs="*"); p.add_argument("--lang", choices=tuple(L)); p.add_argument("--source", choices=("scan", "review", "deps", "config")); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("mark"); p.add_argument("ids", nargs="+"); p.add_argument("--patched", required=True); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("deps"); p.add_argument("path", nargs="?", default="."); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("audit"); p.add_argument("path", nargs="?", default="."); p.add_argument("--user", action="store_true"); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("validate"); p.add_argument("file", nargs="?", default=FINDINGS)
     p = sub.add_parser("merge"); p.add_argument("file"); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("report"); p.add_argument("--lang", choices=tuple(L))
@@ -796,9 +820,57 @@ def main(argv=None):
             print(L[lang]["scan_note"])
         return 0
 
+    if a.cmd == "deps":
+        t = L[lang]
+        if os.environ.get("HAETAE_OFFLINE") == "1":
+            print("HAETAE_OFFLINE=1: dependency check is off" if lang == "en" else "HAETAE_OFFLINE=1 이라 의존성 점검을 하지 않았어요.")
+            return 0
+        try:
+            found, n = depcheck.findings(a.path, lang)
+        except (OSError, ValueError) as e:
+            print(("could not reach api.osv.dev: " if lang == "en" else "api.osv.dev 에 연결하지 못했어요: ") + str(e))
+            return 2
+        data = replace_source(load(), "deps", found)
+        data.setdefault("scope", os.path.abspath(a.path))
+        save(data)
+        print(f"{n:,} packages · {len(found)} vulnerable → {FINDINGS}" if lang == "en" else f"패키지 {n:,}개 · 취약 {len(found)}개 → {FINDINGS}")
+        print_findings(found, lang)
+        return 0
+
+    if a.cmd == "audit":
+        found, n = cfgaudit.audit(a.path, lang, a.user)
+        data = replace_source(load(), "config", found)
+        data.setdefault("scope", os.path.abspath(a.path))
+        save(data)
+        print(f"{n} config files · {len(found)} findings → {FINDINGS}" if lang == "en" else f"설정 파일 {n}개 · 발견 {len(found)}개 → {FINDINGS}")
+        print_findings(found, lang)
+        return 0
+
     if a.cmd == "show":
         fs = [f for f in visible(load().get("findings", [])) if not a.source or f.get("source") == a.source]
-        print_findings(fs, lang, show_status=True)
+        if a.ids:
+            want = {i.upper() for i in a.ids}
+            fs = [f for f in fs if f["id"] in want]
+        if a.json:
+            if not a.ids:
+                fs = [f for f in fs if f.get("status", "open") == "open"]
+            print(json.dumps(sorted(fs, key=sort_key), ensure_ascii=False, indent=2))
+        else:
+            print_findings(fs, lang, show_status=True)
+        return 0
+
+    if a.cmd == "mark":
+        data = load()
+        by_id = {f["id"]: f for f in data.get("findings", [])}
+        missing = [i for i in a.ids if i.upper() not in by_id]
+        if missing:
+            print("unknown id: " + ", ".join(missing))
+            return 1
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        for i in a.ids:
+            by_id[i.upper()]["patch"] = {"at": now, "summary": one_line(a.patched)[:300]}
+        save(data)
+        print_findings([by_id[i.upper()] for i in a.ids], lang, show_status=True)
         return 0
 
     if a.cmd == "validate":

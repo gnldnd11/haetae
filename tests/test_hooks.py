@@ -25,6 +25,7 @@ def run_hook(script, payload):
         input=json.dumps(payload).encode("utf-8"),
         capture_output=True,
         check=True,
+        env=dict(os.environ, HAETAE_OFFLINE="1"),  # registry lookups are tested with fakes in test_supply_chain
     ).stdout.decode("utf-8").strip()
     return json.loads(out)["hookSpecificOutput"] if out else None
 
