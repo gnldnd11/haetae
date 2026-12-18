@@ -186,6 +186,8 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | The review agent ran in the background, so saving its result lost its permission | live session (`/haetae:review`) |
 | An exposure whose status code never changes was marked "fixed" | live session (`/haetae:verify`) |
 | `eval` inside strings and non-SQL `execute` calls were flagged (React: 166 → 42) | public repository scan |
+| macOS's bash 3.2 dropped the token from scenario requests | CI (macOS) |
+| On macOS `localhost` resolved to IPv6 first and scenario requests could not connect | CI (macOS) |
 
 To run them yourself:
 

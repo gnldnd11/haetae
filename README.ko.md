@@ -186,6 +186,8 @@ flowchart LR
 | 점검 에이전트가 백그라운드로 돌아 결과 저장 권한이 사라짐 | 실제 세션 시험(`/haetae:review`) |
 | 상태 코드가 그대로인 노출 문제를 "조치됨" 으로 잘못 판정 | 실제 세션 시험(`/haetae:verify`) |
 | 문서·문자열 속 `eval`, SQL 이 아닌 `execute` 를 잡음 (React 166건 → 42건) | 공개 저장소 오탐 측정 |
+| macOS 기본 bash 3.2 에서 재현 요청에 토큰이 빠짐 | CI(macOS) |
+| macOS 에서 `localhost` 가 IPv6 로 먼저 풀려 재현 요청이 연결되지 않음 | CI(macOS) |
 
 직접 돌려 보려면:
 
