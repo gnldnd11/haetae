@@ -195,6 +195,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | An exposure whose status code never changes was marked "fixed" | live session (`/haetae:verify`) |
 | `eval` inside strings and non-SQL `execute` calls were flagged (React: 166 → 42) | public repository scan |
 | macOS's bash 3.2 dropped the token from scenario requests | CI (macOS) |
+| On a busy machine a hook could pass its 10-second limit and let a secret write through (limit raised to 60) | live session |
 | `axios`, which once had a single hijacked release, was blocked as malicious altogether | false-positive run on popular packages |
 | Names of private yarn workspaces were included in vulnerability lookups | wider test cases |
 | On macOS `localhost` resolved to IPv6 first and scenario requests could not connect | CI (macOS) |
