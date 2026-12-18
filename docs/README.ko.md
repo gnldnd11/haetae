@@ -111,7 +111,9 @@ python tests/bench/fp_scan.py <폴더>                     # 오탐 측정
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # 실제 세션(API 비용 발생)
 ```
 
-미검증: `guard_deps`·`flag_injection` 실제 세션, macOS·Linux(CI 에서 확인 예정), 에이전트 탐지율
+탐지 규칙 시험은 CI 에서 Linux·macOS·Windows, Python 3.8·3.12 로 돌립니다.
+
+미검증: `guard_deps`·`flag_injection` 실제 세션, 에이전트 탐지율
 
 ## 업데이트·기여
 

@@ -111,7 +111,9 @@ python tests/bench/fp_scan.py <folder>                   # false-positive scan
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # live sessions (uses API credits)
 ```
 
-Not yet verified: live tests for `guard_deps` and `flag_injection`, macOS and Linux (CI will cover), agent detection rate
+CI runs the detection tests on Linux, macOS and Windows with Python 3.8 and 3.12.
+
+Not yet verified: live tests for `guard_deps` and `flag_injection`, agent detection rate
 
 ## Updates and contributing
 
