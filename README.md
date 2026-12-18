@@ -103,10 +103,10 @@ The scenarios are built not to hurt anything:
 
 | When | Blocked |
 |---|---|
-| Writing a file | API keys, private keys, tokens, JWTs, passwords |
-| Running a command | `curl \| sh`, `rm -rf ~`, `chmod 777`, reverse shells, sending credentials out, `--no-verify`, force push |
+| Writing a file | API keys, private keys, tokens, JWTs, passwords, whether written by the file tools or by `echo`, `tee` or `sed -i` |
+| Running a command | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, reverse shells, sending credentials out, `--no-verify`, force push. Running a script right after saving it (`curl -o x.sh … && bash x.sh`) asks you first |
 | Adding a dependency | blocks names that do not exist on npm or PyPI (packages the AI made up) and packages listed as malicious; for the rest, shows known vulnerabilities and low download counts and asks you |
-| Reading web or MCP results | tells the agent not to follow hidden instructions it finds |
+| Reading web or MCP results, files and command output | tells the agent not to follow hidden instructions it finds, including in a cloned repository's README or a page fetched with `curl` |
 | Committing | commits that contain secrets, `.env` or key files |
 
 Package checks send only names and versions to npm, PyPI and OSV, never code, and `/haetae:deps` leaves out your own workspace packages. On a closed network, or if you do not want lookups, set `HAETAE_OFFLINE=1`; haetae then just asks before installs.
@@ -138,7 +138,7 @@ Problems that patterns cannot catch, like missing authorization, SQL injection, 
 | Information exposure through errors | K4-01 | A10 | 209 | skill, review |
 | Deserialization of untrusted data | K5-05 | A08 | 502 | skill, review |
 | Leftover debug code | K6-02 | A02 | 489 | review |
-| Vulnerable API or dependency | K7-02 | A03 | 1104 | ask, review |
+| Vulnerable API or dependency | K7-02 | A03 | 1104, 1395 | ask, review |
 | Mass assignment | - | A01, API3 | 915 | skill, review |
 | Unrestricted resource consumption | - | API4, LLM10 | 770 | skill, review |
 | Credential or env exfiltration | - | LLM02, ASI02 | 200 | block |
@@ -171,7 +171,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 237 cases, covering both what must be caught and what must not.
+- The detection rules are tested with 293 cases, covering both what must be caught and what must not.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
 - `/haetae:scan` on the same 7 public repositories (6,747 files) reported 70 hits. Most are genuinely risky calls such as pickle, shell commands built from strings, or SQL built with `%`; `/haetae:review` decides whether they can be exploited. About 2,000 files take around 10 seconds.
@@ -199,6 +199,9 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | `axios`, which once had a single hijacked release, was blocked as malicious altogether | false-positive run on popular packages |
 | Names of private yarn workspaces were included in vulnerability lookups | wider test cases |
 | On macOS `localhost` resolved to IPv6 first and scenario requests could not connect | CI (macOS) |
+| IDOR was labeled KISA K3-02 (infinite loop) and card number exposure K2-07 (key size). merge now rejects a KISA code that does not list the finding's CWE | code review |
+| `curl -o x.sh … && bash x.sh`, `curl \| python3` and `echo 'KEY=…' >> config.env` got past the hooks | code review |
+| The injection warning did not look at files read or command output | code review |
 
 To run them yourself:
 

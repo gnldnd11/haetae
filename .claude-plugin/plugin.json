@@ -1,7 +1,7 @@
 {
   "name": "haetae",
-  "version": "0.2.0",
-  "description": "Security plugin for Claude Code. Blocks secrets, curl | sh and other dangerous commands before the agent runs them, flags prompt injection in web and MCP output, and reviews code for OWASP and CWE flaws with /haetae:scan, /haetae:review, curl repro scripts, verify and reports. Maps OWASP Top 10, API, LLM and Agentic Top 10, CWE and KISA.",
+  "version": "0.3.0",
+  "description": "Security plugin for Claude Code. Blocks secrets, curl | sh and other dangerous commands before the agent runs them, flags prompt injection in web pages, MCP results, files and command output, and reviews code for OWASP and CWE flaws with /haetae:scan, /haetae:review, curl repro scripts, verify and reports. Maps OWASP Top 10, API, LLM and Agentic Top 10, CWE and KISA.",
   "author": {
     "name": "gnldnd11"
   },
