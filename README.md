@@ -15,8 +15,8 @@
 
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin">
-  <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT">
+  <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
 haetae is a Claude Code plugin that stops security mistakes at the moment an AI agent writes code or runs a command.

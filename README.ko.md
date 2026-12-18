@@ -15,8 +15,8 @@
 
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin">
-  <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT">
+  <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
 haetae는 AI 에이전트가 코드를 쓰고 명령을 실행하는 순간에 보안약점을 막아 주는 Claude Code 플러그인이에요.
