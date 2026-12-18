@@ -27,7 +27,7 @@ jobs:
           KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: echo "present=$([ -n "$KEY" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
       # persist-credentials stays on: the agent pushes its branch with these credentials to open the pull request
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.key.outputs.present == 'yes'
       - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         if: steps.key.outputs.present == 'yes'
