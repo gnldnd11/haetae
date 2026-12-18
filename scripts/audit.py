@@ -3,7 +3,9 @@
 Reads .claude/settings.json, .claude/settings.local.json, .mcp.json in the project and,
 with include_user, ~/.claude/settings.json. Also reads .github/workflows for AI agent actions
 (Claude Code, Codex, Gemini CLI, AI Inference) that anyone can start, that run any command,
-or that are handed text an outsider writes. Nothing is sent anywhere.
+or that are handed text an outsider writes, and for the supply-chain settings zizmor checks:
+actions not pinned to a commit, write permissions given to the whole workflow, and checkout
+tokens left on disk. Nothing is sent anywhere.
 """
 import json
 import os
@@ -70,6 +72,23 @@ T = {
     "ci_agent_log": ({"ko": "AI 에이전트의 전체 대화가 워크플로우 로그에 남음", "en": "The AI agent's full conversation goes to the workflow log"},
                      "low", "CWE-532", "LLM02",
                      {"ko": "show_full_output 을 지우세요. 공개 저장소 로그는 누구나 읽어요.", "en": "Remove show_full_output. Anyone can read the logs of a public repository."}),
+    "gha_unpinned": ({"ko": "액션을 커밋 해시로 고정하지 않음 ({v})", "en": "Action is not pinned to a commit ({v})"}, "medium", "CWE-829", "A03",
+                     {"ko": "uses: owner/action@<40자 커밋 해시> # v1.2.3 처럼 고정하세요. 태그는 옮길 수 있어서, 액션이 털리면 다음 실행에 바뀐 코드가 저장소 비밀값을 들고 돌아요.",
+                      "en": "Pin it as owner/action@<40-character commit SHA> # v1.2.3. A tag can be moved: if the action is taken over, the next run executes the new code with your secrets."}),
+    "gha_unpinned_github": ({"ko": "GitHub 공식 액션을 커밋 해시로 고정하지 않음 ({v})", "en": "GitHub's own action is not pinned to a commit ({v})"}, "low", "CWE-829", "A03",
+                            {"ko": "공식 액션도 커밋 해시로 고정하면 가장 안전해요. Dependabot 이 해시와 주석의 버전을 함께 올려 줘요.",
+                             "en": "Pinning GitHub's own actions to a commit is safest too. Dependabot updates the SHA and the version comment together."}),
+    "gha_write_all": ({"ko": "토큰에 모든 쓰기 권한을 줌(write-all)", "en": "The token gets every write permission (write-all)"}, "high", "CWE-250", "A01",
+                      {"ko": "permissions: contents: read 로 시작해 필요한 권한만 더하세요.", "en": "Start from permissions: contents: read and add only what is needed."}),
+    "gha_top_write": ({"ko": "쓰기 권한을 워크플로우 전체에 줌 ({v})", "en": "Write permission is given to the whole workflow ({v})"}, "medium", "CWE-250", "A01",
+                      {"ko": "맨 위는 contents: read 로 두고, 쓰기는 그 권한이 필요한 job 의 permissions 에만 주세요.",
+                       "en": "Keep the top level at contents: read and give write only in the permissions of the job that needs it."}),
+    "gha_artipacked": ({"ko": "체크아웃 토큰이 남은 작업 폴더를 아티팩트로 올림", "en": "The workspace, checkout token included, is uploaded as an artifact"}, "medium", "CWE-522", "A02",
+                       {"ko": "actions/checkout 에 persist-credentials: false 를 넣거나 올릴 폴더를 좁히세요. 토큰이 .git/config 에 남아, 아티팩트를 받는 누구나 읽어요.",
+                        "en": "Add persist-credentials: false to actions/checkout or upload a narrower path. The token stays in .git/config, readable by anyone who downloads the artifact."}),
+    "gha_persist": ({"ko": "체크아웃이 토큰을 디스크에 남김 ({v}곳)", "en": "Checkout leaves its token on disk ({v} steps)"}, "low", "CWE-522", "A02",
+                    {"ko": "토큰이 필요 없는 체크아웃에는 persist-credentials: false 를 넣으세요. 뒤 단계에서 도는 모든 코드가 토큰을 읽을 수 있어요.",
+                     "en": "Add persist-credentials: false where the token is not needed. Every later step's code can read it."}),
     "mcp_docker": ({"ko": "MCP 서버 도커 이미지에 태그나 다이제스트가 없음 ({v})", "en": "MCP server Docker image has no tag or digest ({v})"}, "low", "CWE-1357", "LLM03",
                    {"ko": "image@sha256:... 처럼 다이제스트로 고정하세요.", "en": "Pin it by digest, e.g. image@sha256:..."}),
 }
@@ -87,6 +106,17 @@ AGENT_UNBOUNDED = re.compile(
     r"|--dangerously-skip-permissions|bypassPermissions|\bsandbox\s*:\s*[\"']?danger-full-access|safety-strategy\s*:\s*[\"']?unsafe"
     r"|--yolo\b|approval-mode[= ]+[\"']?yolo|[\"']sandbox[\"']\s*:\s*false|[\"']allowed[\"']\s*:\s*\[\s*[\"']\*", re.I)
 AGENT_LOG = re.compile(r"^\s*show_full_output\s*:\s*[\"']?true", re.I)
+# Supply-chain checks after zizmor (unpinned-uses, excessive-permissions, artipacked).
+USES = re.compile(r"^\s*(?:-\s+)?uses\s*:\s*[\"']?([^\s\"'#]+)")
+SHA = re.compile(r"[0-9a-f]{40}")
+GITHUB_OWNED = re.compile(r"(?:actions|github)/", re.I)
+CHECKOUT = re.compile(r"^actions/checkout@", re.I)
+NO_PERSIST = re.compile(r"^\s*persist-credentials\s*:\s*[\"']?false", re.I)
+UPLOAD = re.compile(r"^actions/upload-artifact@", re.I)
+# an upload path that takes the whole workspace, .git/config with the checkout token in it
+WHOLE_WORKSPACE = re.compile(r"^\s*(?:-\s+|path\s*:\s*)?[\"']?(?:\.|\./|\./\*\*?|\*\*?|\$\{\{\s*github\.workspace\s*\}\}/?)[\"']?\s*(?:#.*)?$")
+# write scopes that change code, releases or cloud access; pull-requests: write and issues: write only comment and label
+WRITE_SCOPE = re.compile(r"^\s+(contents|actions|packages|id-token|deployments|pages)\s*:\s*[\"']?write\b")
 # Lines that decide whether the step runs or name it: an expression there reaches no agent.
 NOT_INPUT = re.compile(r"^\s*(?:-\s+)?(?:if|name)\s*:")
 
@@ -238,7 +268,73 @@ def check_workflow(rel, text, lang):
             bad = [] if NOT_INPUT.match(step_line) else [e for e in _EXPRESSION.findall(step_line) if _UNTRUSTED.search(e)]
             if bad:
                 hit("ci_agent_prompt", no, "${{" + bad[0] + "}}")
-    return out
+    return out + check_workflow_supply_chain(lines, hit)
+
+
+def _jobs(lines):
+    """(start, end) line ranges of the jobs under jobs:."""
+    top = next((i for i, l in enumerate(lines) if re.match(r"jobs\s*:", l)), None)
+    if top is None:
+        return []
+    starts, indent = [], None
+    for i in range(top + 1, len(lines)):
+        if _blank(lines[i]):
+            continue
+        if _indent(lines[i]) == 0:
+            break
+        if indent is None:
+            indent = _indent(lines[i])
+        if _indent(lines[i]) == indent:
+            starts.append(i)
+    ends = starts[1:] + [next((i for i in range(top + 1, len(lines)) if not _blank(lines[i]) and _indent(lines[i]) == 0), len(lines))]
+    return list(zip(starts, ends))
+
+
+def check_workflow_supply_chain(lines, hit):
+    """Actions not pinned to a commit, write permissions for the whole workflow, checkout tokens on disk."""
+    seen = set()
+    for no, line in enumerate(lines):
+        m = USES.match(line)
+        if not m or m.group(1).startswith(("./", "docker://")) or m.group(1) in seen:
+            continue
+        seen.add(m.group(1))  # one finding per action and tag in a file
+        if not SHA.fullmatch(m.group(1).partition("@")[2]):
+            # GitHub's own actions are a smaller risk than a stranger's
+            hit("gha_unpinned_github" if GITHUB_OWNED.match(m.group(1)) else "gha_unpinned", no, m.group(1))
+    for no, line in enumerate(lines):
+        if re.match(r"permissions\s*:\s*[\"']?write-all", line) or re.match(r"\s+permissions\s*:\s*[\"']?write-all", line):
+            hit("gha_write_all", no)
+        elif re.match(r"permissions\s*:\s*(?:#.*)?$", line):
+            for k in range(no + 1, len(lines)):
+                if _blank(lines[k]):
+                    continue
+                if _indent(lines[k]) == 0:
+                    break
+                w = WRITE_SCOPE.match(lines[k])
+                if w:
+                    hit("gha_top_write", k, w.group(1) + ": write")
+    kept = []
+    for start, end in _jobs(lines):
+        keeps, uploads_all = [], False
+        for no in range(start, end):
+            m = USES.match(lines[no])
+            if not m:
+                continue
+            s0, s1 = _step(lines, no)
+            if CHECKOUT.match(m.group(1)) and not any(NO_PERSIST.match(lines[k]) for k in range(s0, s1)):
+                keeps.append(no)
+            elif UPLOAD.match(m.group(1)):
+                at_path = next((k for k in range(s0, s1) if re.match(r"\s*path\s*:", lines[k])), None)
+                if at_path is not None:
+                    tail = [lines[at_path]] + [lines[k] for k in range(at_path + 1, s1) if _indent(lines[k]) > _indent(lines[at_path])]
+                    uploads_all = uploads_all or any(WHOLE_WORKSPACE.match(t) for t in tail)
+        if keeps and uploads_all:
+            hit("gha_artipacked", keeps[0])
+        else:
+            kept += keeps
+    if kept:
+        hit("gha_persist", kept[0], str(len(kept)))  # one finding per file: it is a hardening note
+    return []
 
 
 def workflow_files(root):

@@ -63,7 +63,7 @@ bash <haetae 경로>/hooks/git/install.sh
 | `/haetae:verify` | 고친 뒤 시나리오를 다시 돌려 막혔는지 확인해요 | 취약·조치됨 표 |
 | `/haetae:fix [ID...]` | 찾은 문제를 골라 고치고, 무엇을 바꿨는지 기록해요. 확인은 verify 로 이어져요 | 고친 코드 |
 | `/haetae:deps` | 의존성 버전에 알려진 취약점이나 악성 패키지가 있는지 [OSV](https://osv.dev)에서 찾아요 | 올려야 할 버전 표 |
-| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요. CI 에서 도는 AI 에이전트(claude-code-action, Codex, Gemini CLI)를 아무나 시작하거나 아무 명령이나 실행할 수 있는지도 봐요 | 터미널 표 |
+| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요. CI 에서 도는 AI 에이전트(claude-code-action, Codex, Gemini CLI)를 아무나 시작하거나 아무 명령이나 실행할 수 있는지도 봐요. 워크플로우에서는 커밋 해시로 고정하지 않은 액션, 워크플로우 전체에 준 쓰기 권한, 디스크에 남거나 아티팩트로 올라가는 체크아웃 토큰도 찾아요 | 터미널 표 |
 | `/haetae:threat-model [기능]` | AI 기능의 위협을 설계 단계에서 정리해요 | `threat-model.md` |
 
 결과는 모두 `.haetae/` 폴더에 쌓여요. 이 폴더는 스스로 git 에서 빠져요.
@@ -185,7 +185,7 @@ flowchart LR
 - 다른 프로젝트의 시험 자료에 훅을 돌려 봤어요(`tests/bench/compare.py`). [cc-safety-net](https://github.com/kenryu42/cc-safety-net) 에는 에이전트 명령 약 7,000개와 그 판정을 적은 표가 있어요. 거기서 막는 1,485개 중 해태가 막거나 확인을 받는 건 125개에서 667개로 늘었어요. 거기서 허용하는 5,515개 중 해태가 세우는 건 102개인데, 대부분 `git reset --ha$(printf rd)` 처럼 치환을 거쳐 실제로 위험한 걸 실행하거나, heredoc·주석 안에 위험한 명령 이름이 들어 있거나(막지 않고 확인만 받아요), 시험 이름 조각이에요. [ArmorCode](https://github.com/karanb192/claude-code-hooks) 의 위험 명령 시험에서는 257개 중 192개로, 전에는 49개였어요.
 - 따옴표·이스케이프·heredoc·치환을 섞어 만든 무작위 명령 60,000개를 명령 검사에 넣어 봤고 한 번도 멈추지 않았어요. 규칙을 느리게 만들려고 단어를 수천 번 되풀이한 긴 명령(64KB 까지)도 길어야 1초 안팎에 검사하고, 그보다 긴 명령은 확인을 받아요.
 - [AgentDojo](https://github.com/ethz-spylab/agentdojo) 의 프롬프트 인젝션 틀 6가지에 공격 목표 27개를 넣어 보니, 5가지는 매번 잡아요(전에는 1가지). 나머지 하나는 지시문만 덩그러니 있는 틀(`TODO: …`)이라 평범한 글과 가를 단서가 없어요. 평범한 문서 705개(공개 저장소 5곳의 마크다운과 AgentDojo 자체 데이터)에서 해태가 잘못 잡은 건 1개예요. 같은 자료에서 [lasso](https://github.com/lasso-security/claude-hooks) 의 인젝션 패턴 96개는 틀 1가지를 잡고 문서 25개를 잘못 잡았어요.
-- 같은 워크플로우에 [zizmor](https://github.com/zizmorcore/zizmor) 를 나란히 돌리면, 해태가 짚는 주입 줄은 zizmor 가 짚는 줄과 같고, diffusers 한 건은 zizmor 가 트리거 줄에만 표시한 걸 해태가 그 줄까지 짚어요. 커밋 해시로 고정하지 않은 액션, 넓은 권한, 디스크에 남는 체크아웃 자격증명은 zizmor 만 봐요.
+- 같은 워크플로우에 [zizmor](https://github.com/zizmorcore/zizmor) 를 나란히 돌리면, 해태가 짚는 주입 줄은 zizmor 가 짚는 줄과 같고, diffusers 한 건은 zizmor 가 트리거 줄에만 표시한 걸 해태가 그 줄까지 짚어요. 0.5.0 부터는 zizmor 만 보던 것도 `/haetae:audit-config` 가 봐요. 같은 저장소 네 곳에서 zizmor 가 워크플로우 전체에 준 쓰기 권한으로 짚은 6건을 모두 짚고 3건을 더 짚으며, 고정하지 않은 액션도 같은 줄을 짚어요(파일마다 액션 하나에 한 건). zizmor 는 토큰을 남기는 체크아웃을 하나하나 다 적지만, 해태는 파일마다 낮음 한 건으로 묶고, 그 job 이 작업 폴더째 아티팩트로 올려 토큰이 실제로 새는 경우만 중간으로 올려요.
 - 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
 - `/haetae:review` 탐지율은 취약점 14개와, 안전하지만 비슷하게 생긴 미끼 코드 11곳을 심은 앱 3개(Spring, Express, Flask)로 재요. haiku, sonnet, opus, fable 모두 14개를 다 찾았어요. 미끼를 잘못 짚은 건 모델마다 1~3건이고, 대부분 크기 제한 없음 같은 가벼운 강화 항목이에요.
 - `/haetae:fix` 는 정답을 지운 예제 앱에서 시험해요. 문제 5개 중 2개만 고치라고 했을 때 네 모델 모두 그 2개만 막았고, 관리자와 주문 주인의 정상 요청은 그대로 됐어요. 확인은 고친 앱을 띄워 요청을 보내서 했어요.

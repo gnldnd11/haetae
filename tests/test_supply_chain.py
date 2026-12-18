@@ -348,12 +348,63 @@ jobs:
         for args, hit in (('"--allowedTools Read,Bash"', True), ('"--allowedTools \'Read Bash\'"', True),
                           ('"--allowedTools Bash(npm test) --disallowedTools Bash"', False), ('"--allowedTools Bash(gh:*)"', False)):
             step = "    steps:\n      - uses: anthropics/claude-code-action@v1\n        with:\n          claude_args: " + args + "\n"
-            self.assertEqual(bool(audit.check_workflow("w.yml", step, "en")), hit, args)
-        got = sorted((f["rule"], f["location"]["file"], f["location"]["line"]) for f in found)
+            self.assertEqual(any(f["key"].startswith("ci_agent") for f in audit.check_workflow("w.yml", step, "en")), hit, args)
+        got = sorted((f["rule"], f["location"]["file"], f["location"]["line"]) for f in found if f["rule"].startswith("ci_agent"))
         c = ".github/workflows/claude.yml"
         self.assertEqual(got, sorted([("ci_agent_anyone", c, 18), ("ci_agent_unbounded", c, 20), ("ci_agent_prompt", c, 22),
                                       ("ci_agent_log", c, 23), ("ci_agent_unbounded", c, 26), ("ci_agent_bots", c, 27),
                                       ("ci_agent_unbounded", c, 30)]))
+        self.assertEqual(haetae.validate({"findings": found}), [])
+
+    def test_workflow_supply_chain(self):
+        write(".github/workflows/release.yml", """on: push
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: some/action@v1
+      - uses: some/action@v1
+      - uses: other/action@0123456789abcdef0123456789abcdef01234567 # v2
+      - uses: ./.github/actions/local
+      - uses: actions/upload-artifact@v4
+        with:
+          path: .
+  lint:
+    runs-on: ubuntu-latest
+    permissions: write-all
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
+        with:
+          persist-credentials: false
+""")
+        write(".github/workflows/safe.yml", """on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
+        with:
+          persist-credentials: false
+      - uses: actions/upload-artifact@0123456789abcdef0123456789abcdef01234567
+        with:
+          path: |
+            dist/
+            ./coverage
+""")
+        found, _ = audit.audit(".", "en")
+        got = sorted((f["rule"], f["severity"], f["location"]["file"][-11:], f["location"]["line"]) for f in found)
+        r = "release.yml"
+        self.assertEqual(got, sorted([("gha_top_write", "medium", r, 3), ("gha_unpinned_github", "low", r, 9), ("gha_unpinned", "medium", r, 10),
+                                      ("gha_unpinned_github", "low", r, 14), ("gha_artipacked", "medium", r, 9),
+                                      ("gha_write_all", "high", r, 19), ("gha_persist", "low", r, 21)]))
         self.assertEqual(haetae.validate({"findings": found}), [])
 
     def test_local_hooks_are_not_flagged(self):
