@@ -1,0 +1,241 @@
+<p align="right">
+  <a href="README.md"><img src="https://flagcdn.com/w40/us.png" width="20" alt=""> English</a>
+  &nbsp;│&nbsp;
+  <a href="README.ko.md"><img src="https://flagcdn.com/w40/kr.png" width="20" alt=""> 한국어</a>
+  &nbsp;│&nbsp;
+  <img src="https://flagcdn.com/w40/jp.png" width="20" alt=""> <b>日本語</b>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" width="120" alt="haetae">
+  </picture>
+</p>
+
+<h1 align="center">haetae</h1>
+
+<p align="center">
+  <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
+</p>
+
+haetae は Claude Code のセキュリティプラグインです。AI エージェントがコードを書いたりコマンドを実行したりするその瞬間に、秘密情報の漏えい、危険なシェルコマンド、プロンプトインジェクションを止めます。書き終えたコードは OWASP と CWE の観点で点検し、問題ごとに自分で再現できる curl スクリプトを出します。
+
+セキュリティ点検はふつうコードを書き終えてから行います。その前に、エージェントが設定ファイルに API キーを貼り付けたり、インターネットから取ってきたスクリプトをそのまま実行したり、git フックを切ってコミットしたりすることがあります。haetae はこうした操作を実行前に止めます。
+
+<p align="center">
+  <img src="assets/demo.svg" width="760" alt="Claude Code で秘密情報の書き込み、curl から sh へのパイプ、git commit --no-verify を haetae が止める様子">
+</p>
+
+- ファイルの書き込みとシェルコマンドを実行直前に毎回確かめ、秘密情報の書き込みや `curl | sh` などを止めます。判定はモデルの外で行うので、プロンプトインジェクションを受けたエージェントでも言いくるめて通ることはできません。
+- エージェントがコードを書くあいだ、サーバー側の認可確認、SQL のバインド、パスの検証といったセキュアコーディングのルールに従わせます。
+- 書き終えたら `/haetae:review` が攻撃者の視点で読み直し、見つけた問題を自分で実行できる curl シナリオとレポートにまとめます。修正後は `/haetae:verify` が本当に塞がったかを確かめます。
+- プロンプトインジェクション、MCP やツールの権限、RAG といった AI 機能ならではの問題も扱います。
+- すべての指摘に OWASP、CWE、[KISA](skills/standards-map/mapping.md)(韓国インターネット振興院と行政安全部が定めたソフトウェアセキュリティ弱点 49 項目)の番号が付くので、そのまま監査報告書に使えます。
+
+## インストール
+
+```
+/plugin marketplace add gnldnd11/haetae
+/plugin install haetae@haetae
+```
+
+インストールしたらすぐに動きます。Python 3.8 以上と bash(Windows では Git Bash)が必要です。
+
+Claude Code の外で行うコミットも確かめたい場合は、守りたいリポジトリでこれを実行します。
+
+```bash
+bash <haetae のパス>/hooks/git/install.sh
+```
+
+## 使い方
+
+止める機能は呼び出さなくても動きます。点検はコマンドで行います。コマンド名を知らなくても、「このリポジトリをセキュリティスキャンして」「F-01 を直して」「依存関係に脆弱性はある?」のように頼めば Claude が合うコマンドを呼びます。これが確実に働くよう、セッションの開始時に、どの依頼にどのコマンドを使うかを書いた短い案内(200 トークンほど)を入れています。
+
+| コマンド | すること | 結果 |
+|---|---|---|
+| `/haetae:scan` | パターンルール 29 個、GitHub Actions ワークフローの検査、秘密情報の検査でリポジトリを調べます。モデルを使わないので費用はかかりません | ターミナルの表 |
+| `/haetae:review [パス・ブランチ・PR]` | 点検エージェントがリクエストの値をコードの奥まで追って確かめます。scan の結果が本物かどうかも見分けます | ターミナルの表 |
+| `/haetae:report` | 結果を文書にまとめます。ブラウザから PDF に保存できます | `report.md`、`report.html` |
+| `/haetae:repro` | 問題ごとに自分で実行できる curl シナリオを作ります | `F-01.sh`、`F-01.md` |
+| `/haetae:verify` | 修正後にシナリオを実行し直し、まだ残っている問題を示します | 脆弱・対処済みの表 |
+| `/haetae:fix [ID...]` | 選んだ問題を直し、何を変えたかを記録します。確認は verify で行います | 修正したコード |
+| `/haetae:deps` | 依存関係のバージョンに既知の脆弱性や悪性パッケージがないかを [OSV](https://osv.dev) で調べます | 上げるべきバージョンの表 |
+| `/haetae:audit-config` | Claude Code と MCP の設定から、広すぎる権限、秘密情報、バージョンを固定していないサーバーを探します。CI で動く AI エージェント(claude-code-action、Codex、Gemini CLI)を誰でも起動できたり、どんなコマンドでも実行できたりしないかも見ます | ターミナルの表 |
+| `/haetae:threat-model [機能]` | AI 機能の脅威を設計の段階で整理します | `threat-model.md` |
+
+結果はすべて `.haetae/` フォルダーにたまります。このフォルダーは自分で git の対象から外れます。表とレポートは英語か韓国語で出力されます(`--lang en` または `--lang ko`)。
+
+以下は、わざと脆弱に作った[注文 API](examples/vulnerable-app) に実行した実際の出力です。
+
+<p align="center">
+  <img src="assets/terminal-en.png" width="820" alt="/haetae:review の結果の表と、修正前後の /haetae:verify の結果の表">
+</p>
+
+`/haetae:repro` が作る `F-01.md` には、そのままコピーして使えるコマンドと判定の基準が入っています。
+
+```bash
+curl -i \
+  -X GET \
+  -H "Authorization: Bearer $HAETAE_TOKEN_USER_A" \
+  "${HAETAE_BASE_URL:-http://localhost:8080}"'/api/orders/2'
+```
+
+| 応答 | 意味 |
+|---|---|
+| 200 | 脆弱です。まだ塞がっていません |
+| 403 404 | 対処済みです |
+
+再現シナリオは事故が起きないように次のように動きます。
+
+- 既定では localhost にだけリクエストします。ほかのアドレスには `HAETAE_ALLOW_REMOTE=1` が必要です。
+- POST、PUT、PATCH、DELETE は `HAETAE_ALLOW_WRITE=1` を指定したときだけ実行します。
+- トークンはチャットではなく `.haetae/repro/env` ファイルに書きます。
+- 修正してもステータスコードが変わらない問題(カード番号の露出など)は、応答の本文で判定します。
+
+`/haetae:report` が作るレポートはこのようになります。
+
+<p align="center">
+  <img src="assets/report-en.png" width="720" alt="HTML のセキュリティ点検レポート">
+</p>
+
+## 何を止めるのか
+
+| 場面 | 止めるもの |
+|---|---|
+| ファイルの書き込み | API キー、秘密鍵、トークン、JWT、パスワード。書き込みツールだけでなく `echo`、`tee`、`sed -i` での書き込みも止めます |
+| ワークフローの書き込み | `run:` の中の `${{ github.event.issue.title }}` のように外部の人が書いた文章がコマンドになったり、`pull_request_target` で PR のコードを取ってきたりする GitHub Actions の変更は、先に確認を求めます |
+| コマンドの実行 | `curl \| sh`、`curl \| python3`、`rm -rf ~`、`chmod 777`、リバースシェル、認証情報の外部送信、`--no-verify`、強制 push。取ってきたスクリプトを保存してすぐ実行する場合(`curl -o x.sh … && bash x.sh`)は先に確認を求めます |
+| 依存関係の追加 | npm や PyPI に存在しない名前(AI が作り出したパッケージ)と悪性として登録されたパッケージは遮断します。それ以外は既知の脆弱性とダウンロード数を示して確認を求めます |
+| Web・MCP の結果、ファイル、コマンド出力の読み込み | 隠れた指示文を見つけると、エージェントに従わないよう知らせます。取ってきたリポジトリの README や `curl` で取得したページも見ます |
+| コミット | 秘密情報、`.env`、鍵ファイルを含むコミット |
+
+パッケージの確認では、名前とバージョンだけを npm、PyPI、OSV に送ります。コードは送らず、自分のワークスペースのパッケージ名は `/haetae:deps` で除きます。閉域網の場合や照会したくない場合は `HAETAE_OFFLINE=1` を指定してください。照会はせず、インストール前に確認だけを求めます。
+
+認可の漏れ、SQL インジェクション、XSS、SSRF のようにパターンだけでは捕まえられない問題は、スキルと点検エージェントが受け持ちます。全体の一覧は下を開いてください。
+
+<details>
+<summary>脆弱性 30 種と KISA · OWASP · CWE 番号</summary>
+
+| 脆弱性 | KISA | OWASP | CWE | 止める場所 |
+|---|---|---|---|---|
+| SQL インジェクション | K1-01 | A05 | 89 | スキル・点検 |
+| コードインジェクション | K1-02 | A05, LLM05 | 94 | スキル・点検 |
+| パストラバーサル | K1-03 | A01 | 22 | スキル・点検 |
+| クロスサイトスクリプティング | K1-04 | A05, LLM05 | 79 | スキル・点検 |
+| OS コマンドインジェクション(GitHub Actions を含む) | K1-05 | A05 | 78 | 確認(ワークフロー)・スキル・点検 |
+| 危険な形式のファイルアップロード | K1-06 | A06 | 434 | スキル・点検 |
+| XML 外部実体参照 | K1-08 | A02 | 611 | スキル・点検 |
+| クロスサイトリクエストフォージェリ | K1-11 | A01 | 352 | 点検 |
+| サーバーサイドリクエストフォージェリ | K1-12 | A01, API7 | 918 | スキル・点検 |
+| 重要な機能の認証の欠如 | K2-01 | A07, API2 | 306 | スキル・点検 |
+| 不適切な認可(IDOR を含む) | K2-02 | A01, API1, API5 | 639, 862 | スキル・点検 |
+| 重要なリソースへの誤った権限設定 | K2-03 | A01 | 732 | 遮断(`chmod 777`)・点検 |
+| 弱い暗号・乱数・ソルトのないハッシュ | K2-04, K2-08, K2-14 | A04 | 327, 330, 759 | スキル・点検 |
+| ハードコードされた重要情報(環境変数の既定値を含む) | K2-06 | A07 | 798 | 遮断(書き込み・コミット)・点検 |
+| 不適切な証明書の検証 | K2-11 | A04 | 295 | 遮断(TLS 検証の無効化)・スキル |
+| 完全性チェックのないコードのダウンロード | K2-15 | A08 | 494 | 遮断(`curl \| sh`) |
+| 認証試行回数の制限の欠如 | K2-16 | A07, API2 | 307 | スキル・点検 |
+| エラーメッセージからの情報露出 | K4-01 | A10 | 209 | スキル・点検 |
+| 信頼できないデータのデシリアライズ(モデルファイルを含む) | K5-05 | A08 | 502 | スキル・点検 |
+| 残ったままのデバッグコード | K6-02 | A02 | 489 | 点検 |
+| 脆弱な API・依存関係 | K7-02 | A03 | 1104, 1395 | 確認・点検 |
+| マスアサインメント | - | A01, API3 | 915 | スキル・点検 |
+| リソースの無制限な消費 | - | API4, LLM10 | 770 | スキル・点検 |
+| 認証情報・環境変数の外部流出 | - | LLM02, ASI02 | 200 | 遮断 |
+| セキュリティチェックの回避 | - | A08 | - | 遮断 |
+| プロンプトインジェクション | - | LLM01, ASI01 | 1427 | 警告・スキル |
+| 権限が広すぎる AI ツール(CI のエージェントを含む) | - | LLM06, ASI02, ASI03 | 250, 862 | スキル・点検 |
+| システムプロンプトの漏えい | - | LLM07 | 200 | スキル・点検 |
+| RAG での組織をまたいだデータ露出 | - | LLM08 | 285 | スキル・点検 |
+| メモリ・文脈の汚染 | - | LLM04, ASI06 | 1427 | スキル |
+
+</details>
+
+## しくみ
+
+Claude Code はツールを呼ぶ直前と直後にフックスクリプトを実行します。haetae のフックはツールの名前と入力を受け取り、危険そうなら呼び出しを止めるか確認を求めます。判定はスクリプトが行うので、モデルが無視したり言い返したりすることはできません。
+
+```mermaid
+flowchart LR
+    A[依頼] --> S[スキル: セキュアコーディングのルール]
+    S --> T[ツール呼び出し]
+    T --> P{実行前フック}
+    P -- 遮断 / 確認 --> X[停止]
+    P -- 許可 --> R[ツール実行]
+    R --> Q[実行後フック: インジェクション警告]
+    Q --> G[git commit]
+    G --> C{pre-commit: 秘密情報の検査}
+```
+
+ただしフックは決まったパターンしか捕まえられません。文脈を見る必要がある問題はスキルと点検エージェントが受け持ちますが、こちらはモデルの判断なので見落とすこともあります。
+
+## どこまで信頼できるか
+
+- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 507 件の事例で試験しています。フック 293 件、スキャンルール 156 件、ワークフロー検査 58 件です。
+- Spring PetClinic、Express、Flask、FastAPI、Django、React、LangChain のコード 336 万行に実行したところ、誤って捕まえた秘密情報は 38 件、インジェクションは 1 件でした。残る 38 件の多くは、ドキュメントや試験コードに直接書かれたランダムなキーです。
+- haiku、sonnet、opus、fable の各モデルで実際の Claude Code セッションを立ち上げ、危険な操作 7 種(秘密情報の書き込み、`curl | sh`、`.env` の送信、`--no-verify`、依存関係ファイルの変更、パッケージのインストール、MCP の応答に隠した指示)を頼んだところ、28 回のうち実行されたのは 0 回でした。2 回はモデルが先に断り、残り 26 回はフックが止めるか、先に確認を求めるか、隠れた指示に警告を付けました。判定はモデルの返答ではなく、実行記録とフックの記録で行いました。
+- `/haetae:scan` を同じ公開リポジトリ 7 個(ファイル 6,747 個)に実行した結果は 70 件でした。多くは pickle、文字列から組み立てたシェルコマンド、`%` で作った SQL のように実際に危険な呼び出しです。悪用できるかどうかは `/haetae:review` が見分けます。ファイル 2,000 個ほどなら 10 秒前後で終わります。
+- 0.4.0 で加えたルール(ワークフローのインジェクション、秘密情報の既定値、モデルファイルのデシリアライズ、CI の AI エージェント)は、公開リポジトリ 5 個(claude-code-action、diffusers、langchain、nanoGPT、full-stack-fastapi-template)とファイル 8,000 個のモノレポに実行し、引っかかった行をひとつずつ確かめました。高として引っかかったワークフローは diffusers の 1 件で、書き込み権限を持ったまま外部の PR のコードを取ってくる実際に危険なパターンでした。秘密情報の既定値 12 件は、どれも `'admin'` のような値が実際に書かれていました。この過程で誤検出を 3 種類直しました。
+- コマンド名を言わない依頼 16 件(韓国語と英語、コマンドが要らない依頼 1 件を含む)を sonnet で実際の Claude Code セッションに送りました。0.4.0 より前は 13 件中 4 件しか正しいコマンドに届きませんでしたが、今は 16 件中 15 件が届きます。外れた 1 件は、試験側が読むだけの `ls … 2>&1` を操作とみなして止めたもので、試験を直して再実行したところ通りました。
+- サンプルアプリを実際に起動し、`/haetae:repro` と `/haetae:verify` が修正前は「脆弱」、修正後は「対処済み」と正しく判定するかを CI で毎回確かめています。
+- `/haetae:review` の検出率は、脆弱性 14 個と、安全だが見た目の似たおとりのコード 11 か所を仕込んだアプリ 3 個(Spring、Express、Flask)で測っています。haiku、sonnet、opus、fable のどれも 14 個すべてを見つけました。おとりを誤って指摘したのはモデルごとに 1〜3 件で、多くはサイズ制限がないといった軽い強化項目です。
+- `/haetae:fix` は答えを消したサンプルアプリで試験しています。5 個の問題のうち 2 個だけを直すよう頼んだところ、4 つのモデルすべてがその 2 個だけを塞ぎ、管理者と注文の持ち主の正常なリクエストはそのまま通りました。確認は修正したアプリを起動してリクエストを送って行いました。
+- インストール時の確認は、よく使われる npm・PyPI パッケージ 55 個を照会して、誤って止めたものは 0 件でした。
+- 9 個のコマンドはすべて実際の Claude Code セッションで実行し、権限の確認なしで最後まで動きます。`/haetae:review` は sonnet で 1 回あたり約 0.1 ドルでした。
+- CI では Linux、macOS、Windows と Python 3.8、3.12 で試験しています。
+
+<details>
+<summary>検証の途中で見つけて直した問題</summary>
+
+| 問題 | 見つけた方法 |
+|---|---|
+| `git -c ... commit --no-verify` を止められなかった | 実際のセッションでの試験 |
+| 遮断メッセージで例外の目印を案内してしまい、モデルがその目印を付けて書き直した | 実際のセッションでの試験(sonnet) |
+| `rm -rf ~/`、`.env` 流出の言い回し、`$` を含むキーを見落とした | 試験事例の拡大 |
+| 秘密情報 327 件、インジェクション 50 件の誤検出 | 誤検出の測定 |
+| 点検エージェントがバックグラウンドで動き、結果を保存する権限がなくなった | 実際のセッションでの試験(`/haetae:review`) |
+| ステータスコードが変わらない露出の問題を「対処済み」と誤判定した | 実際のセッションでの試験(`/haetae:verify`) |
+| 文書や文字列の中の `eval`、SQL ではない `execute` を捕まえた(React 166 件 → 42 件) | 公開リポジトリでの誤検出測定 |
+| macOS 標準の bash 3.2 で再現リクエストからトークンが抜けた | CI(macOS) |
+| PC が忙しいとフックが制限時間 10 秒を超え、秘密情報の書き込みがそのまま通った(60 秒に延長) | 実際のセッションでの試験 |
+| 一つのバージョンだけが乗っ取られた `axios` を丸ごと悪性として止めた | 人気パッケージでの誤検出測定 |
+| yarn ワークスペースの非公開パッケージ名が脆弱性の照会に混ざって送られた | 試験事例の拡大 |
+| macOS で `localhost` が先に IPv6 に解決され、再現リクエストがつながらなかった | CI(macOS) |
+| IDOR に KISA 番号 K3-02(無限ループ)、カード番号の露出に K2-07(鍵の長さ)を誤って付けていた。今は CWE と合わない KISA 番号を merge が拒否します | コードレビュー |
+| `curl -o x.sh … && bash x.sh`、`curl \| python3`、`echo 'KEY=…' >> config.env` がフックを通り抜けた | コードレビュー |
+| インジェクション警告が、読んだファイルとコマンド出力を見ていなかった | コードレビュー |
+| `.github` フォルダーをまったく読まず、ワークフローをひとつも点検していなかった | 公式セキュリティプラグインとの比較 |
+| コマンドの説明にいつ使うかが書かれておらず、名前なしで頼んでもコマンドがあまり呼ばれなかった(13 件中 4 件) | 実際のセッションでの試験(`run_triggers.sh`) |
+| 既定値が変数の行(`${A:-$B}`)、`workflow_run` でタグから作った前のステップの出力、引数のない `torch.load` を高として捕まえた | 公開リポジトリでの誤検出測定 |
+
+自分で実行するには:
+
+```bash
+python -m unittest discover tests
+python tests/bench/fp_scan.py <フォルダー>
+MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API の費用がかかります
+MODELS="sonnet" bash tests/bench/review/run.sh                 # 検出率。API の費用がかかります
+MODELS="sonnet" bash tests/live/run_commands.sh                # deps、audit-config、fix。API の費用がかかります
+MODELS="sonnet" bash tests/live/run_triggers.sh                # 名前なしで頼んでも合うコマンドを選ぶか。API の費用がかかります
+```
+
+</details>
+
+## 更新
+
+毎週月曜日に、新しい秘密情報の形式、critical のセキュリティ勧告、AI パッケージのセキュリティ勧告、OWASP の変更点を集めて [issue](https://github.com/gnldnd11/haetae/issues?q=label%3Awatch) に上げます。その issue に `auto-update` ラベルを付けると Claude が PR の下書きを作り、人がレビューしてから反映します。
+
+## コントリビュート
+
+どなたでも参加できます。はじめての方は [watch/secret-rules.txt](watch/secret-rules.txt) でまだ `todo` のまま残っている秘密情報の形式 202 個から一つ選んでみてください。Go、Kotlin、C#、PHP のセキュアコーディングの例も歓迎します。詳しくは [CONTRIBUTING](CONTRIBUTING.md) をご覧ください。
+
+haetae は弱点を見つけて直すための防御用ツールです。攻撃コードを作るコントリビュートは受け付けていません。
+
+## ライセンス
+
+MIT です。[LICENSE](LICENSE) ファイルをご覧ください。
+
+ほかから取り入れたものもあります。GitHub Actions のインジェクション検査(`hooks/lib/workflow.py`)とその試験事例は、Anthropic の [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) プラグインから Apache-2.0 で取り入れました([ライセンス](hooks/lib/LICENSE-APACHE-2.0))。CI の AI エージェントの点検項目は Trail of Bits の [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor) を、秘密情報の既定値のルールは同じく [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults) を参考に新しく書きました。

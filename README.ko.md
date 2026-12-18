@@ -2,6 +2,8 @@
   <a href="README.md"><img src="https://flagcdn.com/w40/us.png" width="20" alt=""> English</a>
   &nbsp;│&nbsp;
   <img src="https://flagcdn.com/w40/kr.png" width="20" alt=""> <b>한국어</b>
+  &nbsp;│&nbsp;
+  <a href="README.ja.md"><img src="https://flagcdn.com/w40/jp.png" width="20" alt=""> 日本語</a>
 </p>
 
 <p align="center">
@@ -50,18 +52,18 @@ bash <haetae 경로>/hooks/git/install.sh
 
 ## 사용하기
 
-막는 기능은 따로 부르지 않아도 동작해요. 점검은 커맨드로 해요.
+막는 기능은 따로 부르지 않아도 동작해요. 점검은 커맨드로 해요. 커맨드 이름을 몰라도 "보안 스캔 돌려 줘", "F-01 고쳐 줘", "의존성 취약점 확인해 줘"처럼 말하면 Claude 가 맞는 커맨드를 불러요. 이게 잘 되도록 세션을 시작할 때 어떤 요청에 어떤 커맨드를 쓰는지 짧은 안내(200토큰쯤)를 넣어 둬요.
 
 | 커맨드 | 하는 일 | 결과물 |
 |---|---|---|
-| `/haetae:scan` | 패턴 규칙 27개와 비밀값 검사로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
+| `/haetae:scan` | 패턴 규칙 29개, GitHub Actions 워크플로우 검사, 비밀값 검사로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
 | `/haetae:review [경로·브랜치·PR]` | 점검 에이전트가 요청 값을 코드 끝까지 따라가며 확인해요. scan 결과가 진짜인지도 가려요 | 터미널 표 |
 | `/haetae:report` | 결과를 문서로 뽑아요. 브라우저에서 PDF 로 저장할 수 있어요 | `report.md`, `report.html` |
 | `/haetae:repro` | 문제마다 직접 돌려 볼 curl 시나리오를 만들어요 | `F-01.sh`, `F-01.md` |
 | `/haetae:verify` | 고친 뒤 시나리오를 다시 돌려 막혔는지 확인해요 | 취약·조치됨 표 |
 | `/haetae:fix [ID...]` | 찾은 문제를 골라 고치고, 무엇을 바꿨는지 기록해요. 확인은 verify 로 이어져요 | 고친 코드 |
 | `/haetae:deps` | 의존성 버전에 알려진 취약점이나 악성 패키지가 있는지 [OSV](https://osv.dev)에서 찾아요 | 올려야 할 버전 표 |
-| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요 | 터미널 표 |
+| `/haetae:audit-config` | Claude Code 와 MCP 설정에서 과한 권한, 비밀값, 버전을 고정하지 않은 서버를 찾아요. CI 에서 도는 AI 에이전트(claude-code-action, Codex, Gemini CLI)를 아무나 시작하거나 아무 명령이나 실행할 수 있는지도 봐요 | 터미널 표 |
 | `/haetae:threat-model [기능]` | AI 기능의 위협을 설계 단계에서 정리해요 | `threat-model.md` |
 
 결과는 모두 `.haetae/` 폴더에 쌓여요. 이 폴더는 스스로 git 에서 빠져요.
@@ -104,6 +106,7 @@ curl -i \
 | 상황 | 막는 것 |
 |---|---|
 | 파일 쓰기 | API 키, 개인키, 토큰, JWT, 비밀번호. 쓰기 도구뿐 아니라 `echo`, `tee`, `sed -i` 로 쓰는 것도 막아요 |
+| 워크플로우 쓰기 | `run:` 안의 `${{ github.event.issue.title }}` 처럼 외부인이 쓴 글이 명령이 되거나, `pull_request_target` 에서 PR 코드를 받아 오는 GitHub Actions 변경은 먼저 확인을 받아요 |
 | 명령 실행 | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push. 받은 스크립트를 저장해서 바로 실행하면(`curl -o x.sh … && bash x.sh`) 먼저 확인을 받아요 |
 | 의존성 추가 | npm·PyPI 에 없는 이름(AI 가 지어낸 패키지)과 악성으로 등록된 패키지는 차단. 나머지는 취약점과 다운로드 수를 알려 주고 사용자에게 확인 |
 | 웹·MCP 결과, 파일, 명령 출력 읽기 | 숨어 있는 지시문을 찾으면 에이전트에게 따르지 말라고 알림. 받아 온 저장소의 README 나 `curl` 로 받은 페이지도 봐요 |
@@ -122,7 +125,7 @@ curl -i \
 | 코드 삽입 | K1-02 | A05, LLM05 | 94 | 스킬·점검 |
 | 경로 조작 및 자원 삽입 | K1-03 | A01 | 22 | 스킬·점검 |
 | 크로스사이트 스크립트 | K1-04 | A05, LLM05 | 79 | 스킬·점검 |
-| 운영체제 명령어 삽입 | K1-05 | A05 | 78 | 스킬·점검 |
+| 운영체제 명령어 삽입(GitHub Actions 포함) | K1-05 | A05 | 78 | 확인(워크플로우)·스킬·점검 |
 | 위험한 형식 파일 업로드 | K1-06 | A06 | 434 | 스킬·점검 |
 | 부적절한 XML 외부 개체 참조 | K1-08 | A02 | 611 | 스킬·점검 |
 | 크로스사이트 요청 위조 | K1-11 | A01 | 352 | 점검 |
@@ -131,12 +134,12 @@ curl -i \
 | 부적절한 인가(IDOR 포함) | K2-02 | A01, API1, API5 | 639, 862 | 스킬·점검 |
 | 중요한 자원에 대한 잘못된 권한 설정 | K2-03 | A01 | 732 | 차단(`chmod 777`)·점검 |
 | 취약한 암호화·난수·솔트 없는 해시 | K2-04, K2-08, K2-14 | A04 | 327, 330, 759 | 스킬·점검 |
-| 하드코드된 중요정보 | K2-06 | A07 | 798 | 차단(쓰기·커밋)·점검 |
+| 하드코드된 중요정보(환경변수 기본값 포함) | K2-06 | A07 | 798 | 차단(쓰기·커밋)·점검 |
 | 부적절한 인증서 유효성 검증 | K2-11 | A04 | 295 | 차단(TLS 검증 끄기)·스킬 |
 | 무결성 검사 없는 코드 다운로드 | K2-15 | A08 | 494 | 차단(`curl \| sh`) |
 | 반복된 인증시도 제한 기능 부재 | K2-16 | A07, API2 | 307 | 스킬·점검 |
 | 오류 메시지 정보노출 | K4-01 | A10 | 209 | 스킬·점검 |
-| 신뢰할 수 없는 데이터의 역직렬화 | K5-05 | A08 | 502 | 스킬·점검 |
+| 신뢰할 수 없는 데이터의 역직렬화(모델 파일 포함) | K5-05 | A08 | 502 | 스킬·점검 |
 | 제거되지 않고 남은 디버그 코드 | K6-02 | A02 | 489 | 점검 |
 | 취약한 API·의존성 | K7-02 | A03 | 1104, 1395 | 확인·점검 |
 | 대량 할당 | - | A01, API3 | 915 | 스킬·점검 |
@@ -144,7 +147,7 @@ curl -i \
 | 자격증명·환경변수 외부 유출 | - | LLM02, ASI02 | 200 | 차단 |
 | 보안 검사 우회 | - | A08 | - | 차단 |
 | 프롬프트 인젝션 | - | LLM01, ASI01 | 1427 | 경고·스킬 |
-| 과도한 권한의 AI 도구 | - | LLM06, ASI02, ASI03 | 250 | 스킬·점검 |
+| 과도한 권한의 AI 도구(CI 의 에이전트 포함) | - | LLM06, ASI02, ASI03 | 250, 862 | 스킬·점검 |
 | 시스템 프롬프트 유출 | - | LLM07 | 200 | 스킬·점검 |
 | RAG 기관 간 데이터 노출 | - | LLM08 | 285 | 스킬·점검 |
 | 메모리·문맥 오염 | - | LLM04, ASI06 | 1427 | 스킬 |
@@ -171,10 +174,12 @@ flowchart LR
 
 ## 얼마나 믿을 수 있나요
 
-- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 293개 사례로 시험하고 있어요.
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 507개 사례로 시험하고 있어요. 훅 293개, 스캔 규칙 156개, 워크플로우 검사 58개예요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
 - `/haetae:scan` 을 같은 공개 저장소 7개(파일 6,747개)에 돌렸을 때 나온 결과는 70건이었어요. 대부분 pickle, 셸 명령 조립, `%` 로 만든 SQL 처럼 실제로 위험한 호출이에요. 악용할 수 있는지는 `/haetae:review` 가 가려요. 파일 2천 개 정도면 10초 안팎이 걸려요.
+- 0.4.0 에 새로 넣은 규칙(워크플로우 주입, 비밀값 기본값, 모델 파일 역직렬화, CI 의 AI 에이전트)은 공개 저장소 5개(claude-code-action, diffusers, langchain, nanoGPT, full-stack-fastapi-template)와 파일 8천 개짜리 모노레포에 돌려 걸린 줄을 하나씩 봤어요. 높음으로 걸린 워크플로우는 diffusers 의 1건으로, 쓰기 권한을 가진 채 외부 PR 코드를 받아 오는 실제 위험 패턴이었어요. 비밀값 기본값 12건은 모두 `'admin'` 같은 값이 실제로 박힌 곳이었어요. 이 과정에서 오탐 3종을 고쳤어요.
+- 커맨드 이름을 대지 않은 요청 16개(한국어·영어, 커맨드가 필요 없는 요청 하나 포함)를 sonnet 으로 실제 Claude Code 세션에 보냈어요. 0.4.0 전에는 13개 중 4개만 맞는 커맨드로 갔고, 지금은 16개 중 15개가 가요. 빗나간 하나는 시험 쪽이 읽기만 하는 `ls … 2>&1` 를 동작으로 보고 멈춘 것이라 시험을 고쳤고, 다시 돌렸을 때 통과했어요.
 - 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
 - `/haetae:review` 탐지율은 취약점 14개와, 안전하지만 비슷하게 생긴 미끼 코드 11곳을 심은 앱 3개(Spring, Express, Flask)로 재요. haiku, sonnet, opus, fable 모두 14개를 다 찾았어요. 미끼를 잘못 짚은 건 모델마다 1~3건이고, 대부분 크기 제한 없음 같은 가벼운 강화 항목이에요.
 - `/haetae:fix` 는 정답을 지운 예제 앱에서 시험해요. 문제 5개 중 2개만 고치라고 했을 때 네 모델 모두 그 2개만 막았고, 관리자와 주문 주인의 정상 요청은 그대로 됐어요. 확인은 고친 앱을 띄워 요청을 보내서 했어요.
@@ -202,6 +207,9 @@ flowchart LR
 | IDOR 에 KISA 번호를 K3-02(무한 반복문)로, 카드번호 노출에 K2-07(키 길이)로 잘못 붙임. 지금은 CWE 와 맞지 않는 KISA 번호를 merge 가 거부해요 | 코드 검토 |
 | `curl -o x.sh … && bash x.sh`, `curl \| python3`, `echo 'KEY=…' >> config.env` 가 훅을 통과함 | 코드 검토 |
 | 인젝션 경고가 읽은 파일과 명령 출력은 보지 않음 | 코드 검토 |
+| `.github` 폴더를 아예 읽지 않아 워크플로우를 하나도 점검하지 않음 | 공식 보안 플러그인과 비교 |
+| 커맨드 설명에 언제 쓰는지가 없어, 이름 없이 말하면 커맨드가 잘 불리지 않음(13개 요청 중 4개) | 실제 세션 시험(`run_triggers.sh`) |
+| 기본값이 변수(`${A:-$B}`)인 줄, `workflow_run` 에서 태그로 만든 앞 단계 출력, 인자 없는 `torch.load` 를 높음으로 잡음 | 공개 저장소 오탐 측정 |
 
 직접 돌려 보려면:
 
@@ -211,6 +219,7 @@ python tests/bench/fp_scan.py <폴더>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 들어요
 MODELS="sonnet" bash tests/bench/review/run.sh                 # 탐지율, API 비용이 들어요
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. API 비용이 들어요
+MODELS="sonnet" bash tests/live/run_triggers.sh                # 이름 없이 말해도 맞는 커맨드를 고르는지. API 비용이 들어요
 ```
 
 </details>
@@ -228,3 +237,5 @@ haetae는 약점을 찾고 고치는 방어용 도구예요. 공격 코드를 �
 ## 라이선스
 
 MIT. [LICENSE](LICENSE) 파일을 참고해 주세요.
+
+가져온 것도 있어요. GitHub Actions 주입 검사(`hooks/lib/workflow.py`)와 그 시험 사례는 Anthropic 의 [security-guidance](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance) 플러그인에서 Apache-2.0 으로 가져왔어요([라이선스](hooks/lib/LICENSE-APACHE-2.0)). CI 의 AI 에이전트 점검 항목은 Trail of Bits 의 [agentic-actions-auditor](https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor), 비밀값 기본값 규칙은 [insecure-defaults](https://github.com/trailofbits/skills/tree/main/plugins/insecure-defaults)를 참고해 새로 썼어요.
