@@ -8,6 +8,8 @@ import os
 import re
 import shlex
 
+import vendor_tokens
+
 ALLOW_MARK = "secret-scan:allow"
 
 # Values that look like secrets but are placeholders.
@@ -71,6 +73,12 @@ SECRET_HINTS = {
     "credential in connection string": ("://",),
     "secret assigned to a literal": ("passw", "pwd", "secret", "token", "api", "private", "access", "credential"),
 }
+
+# Token formats of other vendors (from gitleaks), placed before the two generic patterns
+# so a hit carries the vendor's name.
+_VENDOR = vendor_tokens.compiled()
+SECRET_PATTERNS[-2:-2] = [(name, rx) for name, rx, _ in _VENDOR]
+SECRET_HINTS.update((name, hints) for name, _, hints in _VENDOR)
 
 
 def find_secrets(text, honor_allow=True):

@@ -40,10 +40,118 @@ SECRET_POSITIVE = [
     j("client_secret=\"", "AbCdEf123456GhIjKl789", "\""),
     j("access_key: '", "wJalrXUtnFEMI-K7MDENG-bPxRfiCY", "'"),
     j("String token = \"", "e8f1c0a7d3b94e2f8a6c5d1b", "\";"),
+    # other vendors' token formats (hooks/lib/vendor_tokens.py), one per gitleaks rule
+    j("cfg(key=pplx-", "a1B2c3D4" * 6, ", x=1)"),
+    j("토큰hf_", "abcdefghij" * 3, "abcd "),
+    j('token = "', 'A3-', 'UJZDE8-GXD6NCF10EP-F91DH-ODZDO-C9IS0', '"'),  # 1password-secret-key
+    j('token = "', 'ops', '_eyJjIhKtJ0RlgLKOmxgJTeKdNnFRIBXuDL7DxtpYlSXpfKtHF4vUCsMehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1f8rESQedUStPKR0CsTy4Qwb8DwkNhFdnXsiVpzz63FfkCzJr4i0B3JrTAwR4y9ojfljoQoaF1LlqsajAIxNKu8iS2G8NPRVdD53X83RZJzzzzgEOzdmenCkhvMdgaKjIg8xNbe3nNyjOq9wMxEhh2FDEEtfjgVvVqE1SkH', '"'),  # 1password-service-account-token
+    j('token = "', 'p8e', "-BN88hXJsi6BwhTp3Fs2QhX6KWxOiixgV'", '"'),  # adobe-client-secret
+    j('token = "', 'AGE', '-SECRET-KEY-1V0EWVLKPP37SVKUKH9WXW7V4D7Q7K98CV7TM49EAE922GPFAF7KFGPQXGM', '"'),  # age-secret-key
+    j('token = "', 'pat', '3M03NBQNSgPwlU.27eb587eea8faefe9db49db102bd8ac8402891208e7d684c17c03de5e2e81d69', '"'),  # airtable-personnal-access-token
+    j('token = "', 'LTA', 'IKq1OKtbgZVaMWUFuXBVj ', '"'),  # alibaba-access-key-id
+    j('token = "', 'AKC', 'pctBYVhnSg9EH6yO4GFQRC5xLRwI0b26r08QZJi6gkfsUFRDzsLb5ER8BoFzQFm2OEQ3Hd', '"'),  # artifactory-api-key
+    j('token = "', 'cmV', 'mdAVja76RnIChtP8HKQDLM7ToThwNScgrLRWzBQCABugjMgeP7cGq0pbqfi14', '"'),  # artifactory-reference-token
+    j('token = "', 'sc_', 'ZgTsN.OVM1.acc_ZWD1IAEov4.QbKDFq1Y3gqSmPsSCdLKRcAQX9VjUP', '"'),  # authress-service-client-access-key
+    j('token = "', 'ABS', 'K94TNWLAVYFeRgpMPgxAFQ0FJZlCZBTToOFl9h2wJq5ty4mYwUufJSunpJC01t5gobuszgI6hwgk10zB0rlz5tr9spOFBCIoX9GY1cjDoBoirP ', '"'),  # aws-amazon-bedrock-api-key-long-lived
+    j('token = "', 'bed', 'rock-api-key-YmVkcm9jay5hbWF6b25hd3MuY29t', '"'),  # aws-amazon-bedrock-api-key-short-lived
+    j('token = "', 'qaD', '1Q~V7G5IfQHeVVEqZe2qpUWnoVPDF2yeE6', '"'),  # azure-ad-client-secret
+    j('token = "', '4b1', 'drSxCnopMEmJVQpvsTnkIAeDfRrGsNrfSthSddd', '"'),  # clickhouse-cloud-api-secret-key
+    j('token = "', 'CLO', 'JARS_h9mtf4bs3e62rynnefj7qxi6rhxo55zbka52ztj0wyuhvauvzhmasqxezyex', '"'),  # clojars-api-token
+    j('token = "', 'v1.', '0-72b2db3e1274057a60cb78e3-9bef974332261396dffc0918487e01cf4c41520a7670624b925e0c2166873aeb799ac6881d1eed8cbae1b3e27ddc30621aa38241911a73ba097c217519b47560a3c0903018123d9f19 ', '"'),  # cloudflare-origin-ca-key
+    j('token = "', 'dap', 'ibe6b0ae7bbf684dcf40f8b36548fdac2', '"'),  # databricks-api-token
+    j('token = "', 'doo', '_v1_57d06537cb90580459a716b6b8cb20c4524b2423aca1d986279e9fa3e14485c0 ', '"'),  # digitalocean-access-token
+    j('token = "', 'dop', '_v1_f17cb94f7dc2c0d798f1e781d3322522081f11e304c6211d8bda9185b31db00c"', '"'),  # digitalocean-pat
+    j('token = "', 'dor', '_v1_f82ad50b54eb02b0a475f3c0b99c7d6ecf627337b3577a50660a7f7dc658feab;', '"'),  # digitalocean-refresh-token
+    j('token = "', 'dp.', 'pt.Jpz6ZFkn7XvgKJWSKhK7EGYfwzy9zMTI18C6eUDm7oY', '"'),  # doppler-api-token
+    j('token = "', 'duf', 'fel_test_F5tns05Koy2OnZn2M1eLkNCZ8hKYWHJPu05MC4j1wrC', '"'),  # duffel-api-token
+    j('token = "', 'dt0', 'c01.q1UHYmdj2oxTpaTlPbYqXcgc.LBAnfdPcwnx0d1LzeZGEIWbXFzcggqCCoIF7uUxugFDwg5Yp8yIB2Enus0HMI4fS', '"'),  # dynatrace-api-token
+    j('token = "', 'EZA', 'K9z6yKryu7OE1WnwQKU5nR50dJQg96eNlQngPUXCMLZKo7RrU5YKyyQ', '"'),  # easypost-api-token
+    j('token = "', 'EZT', 'KHxhDo2X93cjhls45GQio2ZvzXQYXkJXVwFcOLnv9DS0hQTo93l7q5U', '"'),  # easypost-test-api-token
+    j('token = "', 'EAA', 'MvCOJSnobagX5DIfOnpCBDAkWTGhWiOalTlINXn1eKIA7zPtJcGEoJ3qyRZzQ9ADp0j5Wmplcm7hufPK5ACDiBZLPKD6xGAnjq8MJ ', '"'),  # facebook-page-access-token
+    j('token = "', 'FLW', 'SECK_TEST-G034044f3F0b', '"'),  # flutterwave-encryption-key
+    j('token = "', 'FLW', 'PUBK_TEST-Cb4B79h61Aef7gC74gFHDaH4BDc76a6B-X', '"'),  # flutterwave-public-key
+    j('token = "', 'FLW', 'SECK_TEST-a415f590ab4GC0AFaH7GF7cGec3He465-X', '"'),  # flutterwave-secret-key
+    j('token = "', 'fo1', '_1IEE1HSa2bB9UoK4tYnzNLeK6kjcbhgN7kwjSbbciSP', '"'),  # flyio-access-token
+    j('token = "', 'fio', '-u-sEvCE2lwXM090i5qE43w6t8YGPNNHCC826zwoF0wooSeGIGywpNSUVbQBWQ7SDtw', '"'),  # frameio-api-token
+    j('token = "', "'se", 'cret_key\'=>\'sk_2sNVbYAbBHXgwETdIKnT30fK0skBa"', '"'),  # freemius-secret-key
+    j('token = "', 'glc', 'bt-i_MM30mv6vIOQbZvBmZRwg', '"'),  # gitlab-cicd-job-token
+    j('token = "', 'gld', 't-AYaiQdYIeva7YEN5vOIz', '"'),  # gitlab-deploy-token
+    j('token = "', 'glf', 'fct-O6Ekm6pXpVUL5rUF1ndj', '"'),  # gitlab-feature-flag-client-token
+    j('token = "', 'glf', 't-grVywaoUEeYt8yCMIMCF', '"'),  # gitlab-feed-token
+    j('token = "', 'gli', 'mt-2mBkx9TRsGzLkatsINgBe8ltF', '"'),  # gitlab-incoming-mail-token
+    j('token = "', 'gla', 'gent-UIfwchjMJQRD9K9fKkCxmafkZcgZK6aZG6co99OjKjrhc6EW6h', '"'),  # gitlab-kubernetes-agent-token
+    j('token = "', 'glo', 'as-dUot20pSOrIewEit19gCLp0LfWSrIABLFqSeGKFUUNFIBSeHbF7trkgEI6VqfOpJ', '"'),  # gitlab-oauth-app-secret
+    j('token = "', 'glp', 'tt-58dfe0d5a0cf318656b3e6f0bade65c3b188cc10', '"'),  # gitlab-ptt
+    j('token = "', 'GR1', '348941eA6AOSRwLqgotVz89HoZ', '"'),  # gitlab-rrt
+    j('token = "', 'glr', 't-Zptda8XN4PPEcuFzKeQZ', '"'),  # gitlab-runner-authentication-token
+    j('token = "', 'glr', 't-t2_mGERQOQqtiMzF8NRumOSehJoHgr.bu0hmfjku', '"'),  # gitlab-runner-authentication-token-routable
+    j('token = "', 'gls', 'oat-vrDE5GVn9XjSo35QAVkO', '"'),  # gitlab-scim-token
+    j('token = "', '_gi', 'tlab_session=8xm00d4ig69ebsm9dpya5zjcvdx5s7z7', '"'),  # gitlab-session-cookie
+    j('token = "', 'eyJ', 'rIjoiQaO0IefjDed5JsfPfKim3vAK1UdskfqS1dXba9rELoXopBBnCrv7VzGgefw5JCNtaoIVG3"', '"'),  # grafana-api-key
+    j('token = "', 'glc', '_Vexhjx6NSbVbQjD0SSW0fZVgR3gWNpfy', '"'),  # grafana-cloud-api-token
+    j('token = "', 'gls', 'a_VMUtTIloFyCZuj4ZikDZTGACM06emxqD_45707E89;', '"'),  # grafana-service-account-token
+    j('token = "', 'pat', '.4RfncQODOWlgQl3cAXg67P.ax30iYtJTq3tlAcubBKPL76d.FKHc0hXZAKS6zCeaRyML', '"'),  # harness-api-key
+    j('token = "', 'j40', '9gf4nja1aah.atlasv1.fnhi4brp2ldxjfs953qdcadafyttk5dux24kjhxk04y2rvsrdvajt1pyyyo2', '"'),  # hashicorp-tf-api-token
+    j('token = "', 'HRK', 'U-AAiI0kghraBWQMUO2iR9PUTA9hSPPzHNWvmy5yzvPocOMKXejC3HptJdXgBM', '"'),  # heroku-api-key-v2
+    j('token = "', 'hf_', 'yYdiFizWxEOZlhQhUeglMMNMFLzsSXkkWZ;', '"'),  # huggingface-access-token
+    j('token = "', 'api', '_org_JPCfXGXodyFJUmBWRhmBGCNkflkNQxRbGc;', '"'),  # huggingface-organization-api-token
+    j('token = "', 'ico', '-0M9iq1cvmlyfbdcJx3TDF8265e3MOz7h', '"'),  # infracost-api-token
+    j('token = "', 's-s', '4t2ud-241c6f8f511fb25bab29bde4a038d94526d596f81ea80bf1c5e8d6ac84419d5e"', '"'),  # intra42-client-secret
+    j('token = "', 'lin', '_api_OvDLtcj4Jc3JRaaPJBRk1SVzKQfGUd5eHJgDo5yq', '"'),  # linear-api-key
+    j('token = "', '7Nj', 'e1S_HQwMXbQP7PGYSa5KD1uSJoBczgVgI_mmk ', '"'),  # maxmind-license-key
+    j('token = "', 'htt', 'ps://a.webhook.office.com/webhookb2/7slx1c0n-rlil-7olm-ff5r-lnimtmae70d7@wvs5fa04-irpl-xckx-aw72-7ehwpuydsg52/IncomingWebhook/6b78ibpfolkgtq9bbgmqb37p2gwglcrh/356rhhhz-i8oo-j3zk-by07-czdxvzpv1uz9', '"'),  # microsoft-teams-webhook
+    j('token = "', 'ntn', '_05825360518LEUbMgqBOIaZx7doCz44CC3pnR6rnRoiz7C;', '"'),  # notion-api-token
+    j('token = "', 'npm', "_gqh7a1pcshtwkhd6rf38j2h6is0srpf8s3oy'", '"'),  # npm-access-token
+    j('token = "', '<ad', 'd key="Password"value="aaaaaaaa"/>', '"'),  # nuget-config-password
+    j('token = "', 'API', '-9X39T44TBPVOM68YZAWKPU9U5R"', '"'),  # octopus-deploy-api-key
+    j('token = "', 'sha', '256~4nsdXbkJeM3wCQdHy1CwVWgHo9RV7jAvQwiRmNN2r01 ', '"'),  # openshift-user-token
+    j('token = "', 'ppl', 'x-V2V7WErYOTO6TiA3gaAXJLhFz9KjA2Yr3NMhy2CSDsUwswzH;', '"'),  # perplexity-api-key
+    j('token = "', 'psc', 'ale_tkn_MyPuaYV2FyCtlItZjBKyLof06vu1M1p9"', '"'),  # planetscale-api-token
+    j('token = "', 'psc', 'ale_oauth_nB569abdqK5Ft6IXtINBH0HURByDwcMR"', '"'),  # planetscale-oauth-token
+    j('token = "', 'psc', 'ale_pw_C8aReHogAxGzPJ7Kj4m9AFzCXN5LvSHV', '"'),  # planetscale-password
+    j('token = "', 'PMA', "K-FfefCd4FD8de418F4d4a4a1F-B867Df688B1AAd5Ad0D6A9AaF356c854E6'", '"'),  # postman-api-token
+    j('token = "', 'pnu', '_AMhjkHWGgbgek8HF0DNBZZdPaRXLujTpwrkc"', '"'),  # prefect-api-token
+    j('token = "', 'pul', '-dc5086ab16b8b111bff4a83729c1617369a1cff5 ', '"'),  # pulumi-api-token
+    j('token = "', 'pyp', 'i-AgEIcHlwaS5vcmcla4szJxhvI3yvzPe9hB06wJpymDswpBcrQbvZjpTifmrI1YiJC', '"'),  # pypi-upload-token
+    j('token = "', 'rdm', 'e_3pkxwnzynt46no2iq2x8pz6nih6f8rybjtayfloumge9x6tmetfosizswz3irlbxw0b3pz"', '"'),  # readme-api-token
+    j('token = "', 'rub', 'ygems_df3d21b6bf703e6b3f19275ad3bb1db405c7612c57848b07;', '"'),  # rubygems-api-token
+    j('token = "', 'tk-', 'us-27XiFWmc8S0ZJqlIkXOpIqp9dkwwAfmOtiiRTFQEpTpaGSCi"', '"'),  # scalingo-api-token
+    j('token = "', 'SG.', 'sTI4tJlkPVo0Hjbw8KrqJmd1xZ1NHsSAXfNCD5RTMHsTc9HKUcdkXSKjECAdwfFvtV;', '"'),  # sendgrid-api-token
+    j('token = "', 'xke', "ysib-2d97904a5c321ceaa6e35ffd346f5415e521bbd6b0979f3ce1fe86cb89005ab7-JSEqDgta4VEcAq90'", '"'),  # sendinblue-api-token
+    j('token = "', 'snt', 'rys_eyJpYXQiO5UkysaCZKRLCJyZWdpb25fdXJswKmEfIuHDB_I6O3jz9MNfZZdURvMQtKKA8xEQPit3vH4Ob2moRVCSf ', '"'),  # sentry-org-token
+    j('token = "', 'snt', 'ryu_5751862d1f0d12d029181dc7c8edd86f09ce5b61b5ba083de7c0d5f54a2d1559', '"'),  # sentry-user-token
+    j('token = "', 'sm_', 'aat_0MwgwJuZMhc76Rpq"', '"'),  # settlemint-application-access-token
+    j('token = "', 'sm_', "pat_mSCb1LChYbFheZql'", '"'),  # settlemint-personal-access-token
+    j('token = "', 'sm_', 'sat_J7s3RQy1jL4qISWZ"', '"'),  # settlemint-service-access-token
+    j('token = "', 'shi', 'ppo_live_2aaEe343bbcf789703f20B74cFE4ADe67bAfF2E6 ', '"'),  # shippo-api-token
+    j('token = "', 'shp', 'at_0FEaE63EBaB27b8e9eC0Cc4CF6646eb5', '"'),  # shopify-access-token
+    j('token = "', 'shp', 'ca_dA1868dFDBe9cDEF48BF50EbE9E34FBB', '"'),  # shopify-custom-access-token
+    j('token = "', 'shp', 'pa_FeeAa920206Df6ceDDC659EcA6c6fD6F', '"'),  # shopify-private-app-access-token
+    j('token = "', 'shp', 'ss_2F1c3EfCC5af8CBaAb02A7D48dABbe7b', '"'),  # shopify-shared-secret
+    j('token = "', 'http', '://cc4ea02a:4a044a96@gems.contribsys.com:', '"'),  # sidekiq-sensitive-url
+    j('token = "', 'xap', 'p-5-L-0-0', '"'),  # slack-app-token
+    j('token = "', 'xoxe.x', 'oxb-1-V5ZQ3ABUUD0VKFBJNJ7FWX1W89JVOQ4CT939RX77RIQA94GXJOZFBIHD86N9LQXJLK7BWP25NWY3NUBGAEZWDOY0YOBQBQ1POWNU1RT5NK4RITSFVA5PKU2NDNXC2L1ITBHJAITJ6WGK3ZF0VZVCPMACI6O1GBDUEHH', '"'),  # slack-config-access-token
+    j('token = "', 'xox', 'e-7-I71ALO8J86H7W5EWNOERLAQRECM6D09XRAUC38S9V0RZ1U80YJYY0JAP6QYPMHFCDZ9U29U3A446V8YPYWEZ7RUE8OQQ4W74OJE7X7N7KXPLJ3LCUYX1H0JQYGXW77T2FRZS2H24L7JAIX57PX', '"'),  # slack-config-refresh-token
+    j('token = "', 'hoo', 'ks.slack.com/services/hVzYQBjMAkQDlLTtiR6UQPQ1cFhof2FMIb9ySnxX6Ct', '"'),  # slack-webhook-url
+    j('token = "', 'EAA', 'ACyxcTWsABPMZqwpy2Li7Nm;', '"'),  # square-access-token
+    j('token = "', 'hvb', '.xeQnv3efWCyzHAF75PWYbgLKD7DS1BAEl4eCzFiGW0aQoVmzIc7RsJvXyXDhfo2eK0agFf2WnKDd0RmTvE3dJSVA1LiA0d3OjuvmHalIrHqfuyqQ2tJzG4ARdttp3yZB2IqtmidnIP"', '"'),  # vault-batch-token
+    j('token = "', 'hvs', '.7DQFTLjx7ZvmD6TJQdUuaIeA8K0ucroYCsmTnZLNDz7UCn4ndlB2Ohdi34e0MFla7UJVZkFoRURVsZnI1kjX6TnHgD', '"'),  # vault-service-token
 ]
 
 # ---------------------------------------------------------------- secrets: must NOT be caught
 SECRET_NEGATIVE = [
+    # NuGet reads the password from the environment: gitleaks allows %VAR%
+    '<add key="ClearTextPassword" value="%NUGET_AUTH_TOKEN%" />',
+    '<add key="Password" value="$(NUGET_PASSWORD)" />',
+    # near misses of the vendor token formats
+    'from huggingface_hub import hf_hub_download',
+    'pattern = pat.compile(r"[A-Za-z0-9]{14}")',
+    'headers["API-VERSION"] = "2024-01-01"',
+    'commit 3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'webhook = "https://hooks.slack.com/services/T000/B000/XXXX"',
+    j("NPM_TOKEN=npm_", "X" * 36),
+    'shasum = "sha256~short"',
+    '<add key="Password" value="${NUGET_PASSWORD}" />',
     'password = "${DB_PASSWORD}"',
     "password: ${DB_PASSWORD:changeme}",
     'api_key = "your-api-key-here"',
