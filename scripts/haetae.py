@@ -550,7 +550,7 @@ haetae_request() {
     fi ;;
   esac
   out=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/haetae.$$")
-  local args=(-s -o "$out" -w '%{http_code}' -X "$method" --max-time 10)
+  local args=(-s -o "$out" -w '%{http_code}' -X "$method" --connect-timeout 3 --max-time 10)
   if [ "$actor" != "anonymous" ]; then
     var="HAETAE_TOKEN_$(printf '%s' "$actor" | tr '[:lower:]-' '[:upper:]_')"
     token="${!var:-}"
@@ -569,6 +569,11 @@ haetae_request() {
   fi
   code=$(curl "${args[@]}" "$BASE$path" 2>/dev/null)
   code="${code:-000}"
+  # localhost may resolve to ::1 first (macOS) while the app listens on IPv4 only.
+  case "$code:$BASE" in 000:*://localhost*)
+    code=$(curl "${args[@]}" "${BASE/localhost/127.0.0.1}$path" 2>/dev/null)
+    code="${code:-000}" ;;
+  esac
   verdict=UNEXPECTED
   [ "$code" = "000" ] && verdict=ERROR
   for c in $vuln; do [ "$code" = "$c" ] && verdict=VULNERABLE; done

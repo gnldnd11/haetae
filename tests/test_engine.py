@@ -311,14 +311,17 @@ class EndToEnd(InTempDir):
         self.proc.wait(5)
 
     def verify(self, port, **env):
-        os.environ.update({"HAETAE_BASE_URL": f"http://localhost:{port}", "HAETAE_TOKEN_USER_A": "user-a"}, **env)
+        # 127.0.0.1, not localhost: macOS resolves localhost to ::1 first and the app listens on IPv4.
+        os.environ.update({"HAETAE_BASE_URL": f"http://127.0.0.1:{port}", "HAETAE_TOKEN_USER_A": "user-a"}, **env)
         try:
-            rc, out = run("verify")
+            rc, out = run("verify", "--lang", "ko")
         finally:
             for k in ["HAETAE_BASE_URL", "HAETAE_TOKEN_USER_A"] + list(env):
                 os.environ.pop(k, None)
         self.assertEqual(rc, 0, out)
-        return {f["id"]: f for f in haetae.load()["findings"]}, out
+        fs = {f["id"]: f for f in haetae.load()["findings"]}
+        self.last_out = out
+        return fs, out
 
     def setUp(self):
         super().setUp()
@@ -329,7 +332,7 @@ class EndToEnd(InTempDir):
         port = self.start(fixed=False)
         try:
             fs, out = self.verify(port)
-            self.assertEqual(fs["F-01"]["verified"]["result"], "VULNERABLE")
+            self.assertEqual(fs["F-01"].get("verified", {}).get("result"), "VULNERABLE", out)
             self.assertEqual(fs["F-02"]["verified"]["result"], "VULNERABLE")
             self.assertEqual(fs["F-05"]["verified"]["result"], "VULNERABLE")  # 200 both ways; body decides
             self.assertNotIn("verified", fs["F-03"])  # write request skipped without HAETAE_ALLOW_WRITE
@@ -347,6 +350,14 @@ class EndToEnd(InTempDir):
             self.assertEqual(fs[fid]["status"], "fixed")
         self.assertEqual(fs["F-04"]["status"], "open")
 
+    def test_localhost_name_works(self):
+        port = self.start(fixed=False)
+        try:
+            fs, out = self.verify(port, HAETAE_BASE_URL=f"http://localhost:{port}")
+        finally:
+            self.stop()
+        self.assertEqual(fs["F-01"].get("verified", {}).get("result"), "VULNERABLE", out)
+
     def test_remote_target_refused(self):
         fs, out = self.verify(9, HAETAE_BASE_URL="http://192.0.2.10:9")
         self.assertTrue(all("verified" not in f for f in fs.values()))
@@ -361,12 +372,12 @@ class EndToEnd(InTempDir):
         port = self.start(fixed=False)
         try:
             with open(".haetae/repro/env", "w") as fh:
-                fh.write(f"HAETAE_BASE_URL=http://localhost:{port}\nHAETAE_TOKEN_USER_A=user-a\n")
-            rc, out = run("verify")
+                fh.write(f"HAETAE_BASE_URL=http://127.0.0.1:{port}\nHAETAE_TOKEN_USER_A=user-a\n")
+            rc, out = run("verify", "--lang", "ko")
         finally:
             self.stop()
         fs = {f["id"]: f for f in haetae.load()["findings"]}
-        self.assertEqual(fs["F-01"]["verified"]["result"], "VULNERABLE", out)
+        self.assertEqual(fs["F-01"].get("verified", {}).get("result"), "VULNERABLE", out)
 
 
 class Commands(unittest.TestCase):
