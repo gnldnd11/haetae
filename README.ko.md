@@ -10,7 +10,7 @@
 
 <h1 align="center">haetae</h1>
 
-<p align="center"><b>AI 에이전트가 취약한 코드를 쓰기 전에 막는 수호신</b><br><sub>옳고 그름을 가려 재앙을 막는 해태에서 이름을 따왔습니다.</sub></p>
+<p align="center"><b>AI 에이전트가 취약한 코드를 쓰기 전에 막습니다.</b></p>
 
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>

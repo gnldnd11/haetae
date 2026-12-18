@@ -10,7 +10,7 @@
 
 <h1 align="center">haetae</h1>
 
-<p align="center"><b>The guardian that stops your AI agent before it writes a vulnerability.</b><br><sub>Named after the Haetae (해태), the Korean guardian that tells right from wrong and wards off disaster.</sub></p>
+<p align="center"><b>Stop the vulnerability before your AI agent writes it.</b></p>
 
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
