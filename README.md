@@ -177,7 +177,8 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 730 cases, covering both what must be caught and what must not: 516 for the hooks, 156 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,152 cases, covering both what must be caught and what must not: 938 for the hooks, 156 for the scan rules and 58 for the workflow check.
+- The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
 - `/haetae:scan` on the same 7 public repositories (6,747 files) reported 70 hits. Most are genuinely risky calls such as pickle, shell commands built from strings, or SQL built with `%`; `/haetae:review` decides whether they can be exploited. About 2,000 files take around 10 seconds.

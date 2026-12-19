@@ -26,7 +26,7 @@ If no row fits, give the CWE only. Never invent a KISA item or an OWASP ID.
 | OWASP API Security Top 10 | 2023 | API1..API10 |
 | OWASP Top 10 for LLM Applications | 2025 | LLM01..LLM10 |
 | OWASP Top 10 for Agentic Applications | 2026 | ASI01..ASI10 |
-| KISA / MOIS SW security weaknesses (소프트웨어 보안약점 진단가이드) | 2021 | 49 items in 7 types |
+| KISA / MOIS SW security weaknesses (소프트웨어 보안약점 진단가이드; Python·JavaScript 시큐어코딩 가이드 2023) | 2021 | 49 items in 7 types |
 | CWE | 4.x | CWE-n |
 
 Editions change. When a list publishes a new edition, update [mapping.md](mapping.md) and this table together.

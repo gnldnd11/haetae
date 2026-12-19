@@ -154,6 +154,53 @@ class Validate(unittest.TestCase):
             with self.subTest(ok):
                 self.assertEqual(haetae.validate(finding(kisa=ok)), [])
 
+    def test_kisa_follows_the_guides(self):
+        """Item names and the CWE each guide cites, from KISA 소프트웨어 보안약점 진단가이드(2021) and the
+        Python·JavaScript 시큐어코딩 가이드(2023). A finding labeled the way the guide labels it must be
+        accepted, and a report must cite the item by a name the guide uses (spaces aside)."""
+        text = read(haetae.MAPPING)
+        rows = re.findall(r"^\|\s*(K\d-\d{2})\s*\|\s*([^|]+?)\s*\|", text, re.M)
+        self.assertEqual([code for code, _ in rows], list(KISA_GUIDES))
+        table = haetae.kisa_table()
+        for code, name in rows:
+            names, cwes = KISA_GUIDES[code]
+            with self.subTest(code):
+                self.assertIn(re.sub(r"\s+", "", name), [re.sub(r"\s+", "", n) for n in names.split("|")])
+                for cwe in cwes:
+                    self.assertEqual(haetae.kisa_errors({"kisa": code, "cwe": f"CWE-{cwe}"}, table), [], cwe)
+
+
+# Each KISA item: the names the guides give it (| between wordings), and every CWE they cite for it, but
+# CWE-918 under K5-05: the 2021 guide copied K1-12's references there by mistake (see mapping.md).
+KISA_GUIDES = {
+    "K1-01": ("SQL 삽입", (89,)), "K1-02": ("코드 삽입", (94, 95)), "K1-03": ("경로 조작 및 자원 삽입", (22, 99)),
+    "K1-04": ("크로스사이트 스크립트", (79,)), "K1-05": ("운영체제 명령어 삽입", (78,)),
+    "K1-06": ("위험한 형식 파일 업로드", (434,)),
+    "K1-07": ("신뢰되지 않은 URL 주소로 자동접속 연결|신뢰되지 않는 URL 주소로 자동접속 연결", (601,)),
+    "K1-08": ("부적절한 XML 외부 개체 참조", (611,)), "K1-09": ("XML 삽입", (643, 652)), "K1-10": ("LDAP 삽입", (90,)),
+    "K1-11": ("크로스사이트 요청 위조", (352,)), "K1-12": ("서버사이드 요청 위조", (918,)), "K1-13": ("HTTP 응답분할", (113,)),
+    "K1-14": ("정수형 오버플로우", (190,)), "K1-15": ("보안기능 결정에 사용되는 부적절한 입력값", (807,)),
+    "K1-16": ("메모리 버퍼 오버플로우", (119,)), "K1-17": ("포맷 스트링 삽입", (134,)),
+    "K2-01": ("적절한 인증 없는 중요 기능 허용", (306,)), "K2-02": ("부적절한 인가", (285,)),
+    "K2-03": ("중요한 자원에 대한 잘못된 권한 설정", (732,)), "K2-04": ("취약한 암호화 알고리즘 사용", (327,)),
+    "K2-05": ("암호화되지 않은 중요정보", (312, 319)), "K2-06": ("하드코드된 중요정보", (259, 321)),
+    "K2-07": ("충분하지 않은 키 길이 사용", (326,)), "K2-08": ("적절하지 않은 난수 값 사용", (330,)),
+    "K2-09": ("취약한 비밀번호 허용|취약한 패스워드 허용", (521,)), "K2-10": ("부적절한 전자서명 확인", (347,)),
+    "K2-11": ("부적절한 인증서 유효성 검증", (295,)),
+    "K2-12": ("사용자 하드디스크에 저장되는 쿠키를 통한 정보 노출", (539,)),
+    "K2-13": ("주석문 안에 포함된 시스템 주요정보", (615,)),
+    "K2-14": ("솔트 없이 일방향 해쉬 함수 사용|솔트 없이 일방향 해시 함수 사용", (759,)),
+    "K2-15": ("무결성 검사 없는 코드 다운로드", (494,)), "K2-16": ("반복된 인증시도 제한 기능 부재", (307,)),
+    "K3-01": ("경쟁조건: 검사 시점과 사용 시점(TOCTOU)", (367,)), "K3-02": ("종료되지 않는 반복문 또는 재귀 함수", (674, 835)),
+    "K4-01": ("오류 메시지 정보노출", (209,)), "K4-02": ("오류상황 대응 부재", (390,)), "K4-03": ("부적절한 예외 처리", (754,)),
+    "K5-01": ("Null Pointer 역참조", (476,)), "K5-02": ("부적절한 자원 해제", (404,)), "K5-03": ("해제된 자원 사용", (416,)),
+    "K5-04": ("초기화되지 않은 변수 사용", (457,)), "K5-05": ("신뢰할 수 없는 데이터의 역직렬화", (502,)),
+    "K6-01": ("잘못된 세션에 의한 데이터 정보 노출", (488, 543)), "K6-02": ("제거되지 않고 남은 디버그 코드", (489,)),
+    "K6-03": ("Public 메소드로부터 반환된 Private 배열|Public 메소드부터 반환된 Private 배열", (495,)),
+    "K6-04": ("Private 배열에 Public 데이터 할당", (496,)),
+    "K7-01": ("DNS lookup에 의존한 보안결정", (247, 350)), "K7-02": ("취약한 API 사용", (242, 246, 382, 676)),
+}
+
 
 class Scan(InTempDir):
     def test_example_app(self):
