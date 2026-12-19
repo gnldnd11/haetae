@@ -25,6 +25,9 @@ PLACEHOLDER = re.compile(
 # A literal assigned to a secret-named variable must look random to count:
 # at least one digit and one letter. Plain words like "set-password" are not secrets.
 LOOKS_RANDOM = re.compile(r"^(?=.*\d)(?=.*[A-Za-z]).+$")
+# Values that are not secrets whatever the name says: words for people (a translated tooltip has
+# letters outside ASCII; keys and passwords made by machines do not) and a public chain address.
+NOT_A_SECRET_VALUE = re.compile(r"[^\x00-\x7f]|^0x[0-9a-fA-F]{40}$")
 
 SECRET_PATTERNS = [
     ("private key block", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
@@ -106,6 +109,7 @@ def find_secrets(text, honor_allow=True):
             groups = m.groupdict()
             if groups.get("name") and (
                 NOT_A_SECRET_NAME.search(groups["name"]) or not LOOKS_RANDOM.match(groups["value"])
+                or NOT_A_SECRET_VALUE.search(groups["value"])
             ):
                 continue
             value = groups.get("value") or (m.group(m.lastindex) if m.lastindex else m.group(0))

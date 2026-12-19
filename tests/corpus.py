@@ -10,6 +10,12 @@ def j(*parts):
 
 # ---------------------------------------------------------------- secrets: must be caught
 SECRET_POSITIVE = [
+    # names that end in a word for text, holding the value itself
+    j('PASSWORD_PLAINTEXT = "', "Xk9mQ2vL", "7pW4zR8t", '"'),
+    j('secretText = "', "Xk9mQ2vL", "7pW4zR8t", '"'),
+    j('token_context = "', "Xk9mQ2vL", "7pW4zR8t", '"'),
+    # an Ethereum private key is 64 hex digits, not an address
+    j('private_key = "0x', "4c0883a69102937d6231471b5dbb6204fe512961", "708279f1d8b2e0c1a7b3d4e5", '"'),
     j("AWS_ACCESS_KEY_ID=", "AKIA", "Q7RZM2XKP9WDL4TB"),
     j("aws_key = '", "ASIA", "J3KD8FHQ2LZP0WMX", "'"),
     j("-----BEGIN ", "RSA PRIVATE KEY-----"),
@@ -140,6 +146,9 @@ SECRET_POSITIVE = [
 
 # ---------------------------------------------------------------- secrets: must NOT be caught
 SECRET_NEGATIVE = [
+    # words shown to people, and public chain addresses, under names that contain TOKEN
+    '"INITIAL_TOKEN_TOOLTIP": "從authenticator輸入的驗證碼必須有6個字元",',
+    "const BeeTokenAddress = '0x36435796Ca9be2bf150CE0dECc2D8Fab5C4d6E13'",
     # NuGet reads the password from the environment: gitleaks allows %VAR%
     '<add key="ClearTextPassword" value="%NUGET_AUTH_TOKEN%" />',
     '<add key="Password" value="$(NUGET_PASSWORD)" />',
