@@ -41,6 +41,8 @@ A diff is small enough to read whole. A directory or a whole repository is not, 
 5. Record what you read. For /haetae:review, this is the `coverage` field below.
 
 One finding is one flaw. Two different problems are two findings, even in the same file or on the same line; do not join them in one title.
+Test each title before you write it: when it joins two weaknesses with "and" or a comma, or they would take two different CWEs, write two findings.
+"Any user can delete any comment, and the comment id goes into the query unescaped" is two: CWE-639 and CWE-89.
 The same mistake in several handlers is one finding per handler, so each can be fixed and checked on its own.
 
 ## Step 1: Authorization (most common, most severe)
@@ -53,6 +55,7 @@ The same mistake in several handlers is one finding per handler, so each can be 
 | Tenant / org scope | In multi-tenant code, does every query filter by the caller's tenant, including counts, exports, search and background jobs? |
 | Mass assignment | Are owner, org, role, status, price or approval fields bound from the request body? |
 | Sensitive actions | Do password change, email change, key issue and account deletion re-authenticate? |
+| Verification decides | Wherever code checks a signature, token, passkey or OTP, a webhook signature, a captcha or a password: does a failed check stop the session, payment or action? A result that is computed and then only logged, stored or used for a side effect, or an exception caught and passed over, is no check |
 
 ## Step 2: Input handling
 
@@ -76,6 +79,7 @@ The same mistake in several handlers is one finding per handler, so each can be 
 - Weak hashing (MD5, SHA-1, unsalted SHA-256 for passwords), `Math.random` / `java.util.Random` for tokens, disabled TLS verification.
 - Missing brute-force limits on login, OTP, password reset. A limit keyed on a value the client sends (`X-Forwarded-For`, another header, a body field) is no limit.
 - Account recovery by security questions whose answers can be looked up or guessed.
+- Registration and password change that accept any password: no minimum length, no check against common or breached passwords (CWE-521).
 
 ## Step 4: LLM and agent features
 
