@@ -68,6 +68,7 @@ L = {
         "limits": "이 보고서는 소스코드를 기준으로 작성했어요. 운영 설정과 인프라는 점검하지 않았어요.",
         "scan_note": "패턴 점검 결과는 후보예요. /haetae:review 로 실제 문제인지 확인하세요.",
         "patched": "수정함", "patch": "수정 내용",
+        "coverage": "읽은 파일", "unread": "안 읽음", "more": "외 {n}개",
     },
     "en": {
         "high": "High", "medium": "Medium", "low": "Low",
@@ -87,6 +88,7 @@ L = {
         "limits": "This report is based on source code. Runtime configuration and infrastructure were not tested.",
         "scan_note": "Scan results are leads. Run /haetae:review to confirm them.",
         "patched": "patched", "patch": "Patch",
+        "coverage": "Files read", "unread": "not read", "more": "and {n} more",
     },
 }
 
@@ -158,6 +160,8 @@ def validate(data, check_kisa=True):
     table = kisa_table() if check_kisa else {}
     if not isinstance(data.get("findings"), list):
         return ["'findings' must be a list"]
+    if data.get("coverage") is not None:
+        errs += coverage_errors(data["coverage"])
     for i, d in enumerate(data.get("dismissed", [])):
         if not (isinstance(d, dict) and re.fullmatch(r"S-\d{2,}", str(d.get("id", ""))) and d.get("reason")):
             errs.append(f"dismissed[{i}]: needs a scan id like S-01 and a reason")
@@ -216,6 +220,36 @@ def validate(data, check_kisa=True):
             if not SAFE_ACTOR.fullmatch(str(rp.get("as", "anonymous"))):
                 errs.append(f"{where}: repro.as must be a role name like user-a (letters, digits, - and _)")
     return errs
+
+
+def coverage_errors(cov):
+    """`coverage` says how much of the scope the review read: {"files": 61, "read": 59, "unread": [two paths]}."""
+    if not isinstance(cov, dict):
+        return ["coverage must be an object like {\"files\": 61, \"read\": 61, \"unread\": []}"]
+    files, read, unread = cov.get("files"), cov.get("read"), cov.get("unread", [])
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (files, read)):
+        return ["coverage.files and coverage.read must be whole numbers"]
+    if read > files:
+        return ["coverage.read cannot be more than coverage.files"]
+    if not (isinstance(unread, list) and all(isinstance(u, str) and u for u in unread)):
+        return ["coverage.unread must be a list of file paths"]
+    if len(set(unread)) != len(unread):
+        return ["coverage.unread names a file twice"]
+    if len(unread) != files - read:
+        return [f"coverage.unread lists {len(unread)} paths, but files - read is {files - read}"]
+    return []
+
+
+def coverage_text(cov, t, most=5):
+    """'59/61 · not read: a.ts, b.ts': how much of its scope the last review read."""
+    out = f"{cov['read']}/{cov['files']}"
+    unread = cov.get("unread", [])
+    if unread:
+        names = ", ".join(unread[:most])
+        if len(unread) > most:
+            names += " " + t["more"].format(n=len(unread) - most)
+        out += f" · {t['unread']}: {names}"
+    return out
 
 
 # ------------------------------------------------------------------ terminal table
@@ -318,6 +352,9 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", ".grad
 TEST_HINT = re.compile(r"(^|[\\/])([\w-]*[_-]tests?|tests?|__tests__|specs?|testdata|fixtures?|examples?|samples?|demos?|docs?(?:[_-][\w-]*)?|e2e|mocks?)([\\/]|$)|[._-](test|spec)\.[a-z]+$|_test\.py$|(^|[\\/])test_[^\\/]*\.py$|Tests?\.java$|conftest\.py$", re.I)
 
 
+MINIFIED = re.compile(r"[.-]min\.(?:js|mjs|cjs|css)$", re.I)
+
+
 def iter_files(root, include_tests):
     for dirpath, dirnames, filenames in os.walk(root):
         # Hidden folders are skipped, except .github: its workflows run with the repository's secrets.
@@ -390,7 +427,8 @@ def scan(root, lang, include_tests):
         ext = os.path.splitext(rel)[1].lower() or os.path.basename(rel).lower()
         low = text.lower()
         in_workflow = workflow.is_workflow(rel)  # read whole by the workflow check below, not line by line
-        rules = [r for r in RULES if ext in r["exts"] and not in_workflow
+        # A minified file is someone else's library: its code hits are not this code's, but a key in it still is.
+        rules = [r for r in RULES if ext in r["exts"] and not in_workflow and not MINIFIED.search(rel)
                  and not (r["only_in"] and not r["only_in"].search(text))
                  and not (r["not_file"] and r["not_file"].search(rel))
                  and any(h in low for h in r["hint"])]
@@ -421,7 +459,7 @@ def scan(root, lang, include_tests):
             "rule": rule["id"],
             "severity": rule["severity"],
             "title": rule["title"][lang],
-            "location": {"file": rel, "line": no},
+            "location": {"file": shown_path(root, rel), "line": no},
             "cwe": rule["cwe"],
             "owasp": rule["owasp"],
             "kisa": rule["kisa"],
@@ -431,6 +469,26 @@ def scan(root, lang, include_tests):
             "fix": rule["fix"][lang],
         })
     return findings, files
+
+
+def from_here(path):
+    """A path inside the current folder, written from it with forward slashes; any other path as given.
+    The path is tried as written, then with the links in its folders resolved (/tmp is /private/tmp on
+    macOS). The file itself is never resolved, so a link inside the project keeps its own name."""
+    if os.path.isabs(path):
+        full = os.path.abspath(path)
+        base = os.path.join(os.path.realpath("."), "")  # ends in a separator, also at / or C:\\
+        for cand in (full, os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))):
+            if os.path.normcase(cand).startswith(os.path.normcase(base)):
+                path = os.path.relpath(cand, base)
+                break
+    return path.replace("\\", "/")
+
+
+def shown_path(root, rel):
+    """The path from the current folder, so `scan src` and `/haetae:review` name a file the same way."""
+    path = from_here(os.path.join(os.path.abspath(root), rel))
+    return rel if os.path.isabs(path) else path
 
 
 def mask(s):
@@ -462,6 +520,7 @@ def report_md(data, lang):
            f"| {t['scope']} | {data.get('scope', '-')} |",
            f"| {t['date']} | {dt.date.today().isoformat()} |",
            f"| {t['method']} | {', '.join(t.get('method_' + m, m) for m in methods) or '-'} |",
+           *([f"| {t['coverage']} | {esc_md(coverage_text(data['coverage'], t))} |"] if data.get("coverage") else []),
            f"| {t['counts']} ({t['open']}) | {t['summary'].format(**c)} |",
            f"| {t['fixed_n']} | {sum(1 for f in fs if f.get('status') == 'fixed')} |", "",
            f"## {t['list']}", "",
@@ -514,6 +573,8 @@ def report_html(data, lang):
     c = counts([f for f in fs if f.get("status", "open") == "open"])
     n_fixed = sum(1 for f in fs if f.get("status") == "fixed")
     e = html.escape
+    cov_row = (f"<tr><td>{e(t['coverage'])}</td><td>{e(coverage_text(data['coverage'], t))}</td></tr>"
+               if data.get("coverage") else "")
     rows = "".join(
         f"<tr><td>{e(f['id'])}</td><td><span class='sev {f['severity']}'>{e(t[f['severity']])}</span></td>"
         f"<td><code>{e(loc_label(f))}</code></td><td>{e(f['title'])}</td><td>{e(std_label(f))}</td>"
@@ -560,7 +621,7 @@ section{{border:1px solid var(--line);border-radius:10px;padding:16px 18px;margi
 <h1>{e(t['report_title'])}</h1>
 <table class="info"><tr><td>{e(t['scope'])}</td><td>{e(str(data.get('scope', '-')))}</td></tr>
 <tr><td>{e(t['date'])}</td><td>{dt.date.today().isoformat()}</td></tr>
-<tr><td>{e(t['method'])}</td><td>{e(', '.join(t.get('method_' + m, m) for m in methods) or '-')}</td></tr></table>
+<tr><td>{e(t['method'])}</td><td>{e(', '.join(t.get('method_' + m, m) for m in methods) or '-')}</td></tr>{cov_row}</table>
 <div class="cards"><div class="card"><span class="sev high">{e(t['high'])}</span><b>{c['high']}</b></div><div class="card"><span class="sev medium">{e(t['medium'])}</span><b>{c['medium']}</b></div><div class="card"><span class="sev low">{e(t['low'])}</span><b>{c['low']}</b></div><div class="card"><span class="sev done">{e(t['fixed_n'])}</span><b>{n_fixed}</b></div></div>
 <h2>{e(t['list'])}</h2>
 <table><tr><th>{e(t['id'])}</th><th>{e(t['sev'])}</th><th>{e(t['loc'])}</th><th>{e(t['problem'])}</th><th>{e(t['std'])}</th><th>{e(t['status'])}</th></tr>{rows}</table>
@@ -933,17 +994,14 @@ def main(argv=None):
         if errs:
             print("\n".join(errs))
             return 1
-        cwd = os.path.abspath(".")
         for f in new["findings"]:
             loc = f["location"]
-            if os.path.isabs(loc["file"]):
-                full = os.path.abspath(loc["file"])
-                if os.path.normcase(full).startswith(os.path.normcase(cwd) + os.sep):
-                    loc["file"] = os.path.relpath(full, cwd)
-            loc["file"] = loc["file"].replace("\\", "/")
+            loc["file"] = from_here(loc["file"])
             f.setdefault("source", "review")
             f.setdefault("status", "open")
             f.setdefault("confidence", "suspected")
+        if new.get("coverage"):
+            new["coverage"]["unread"] = [from_here(u) for u in new["coverage"].get("unread", [])]
         data = replace_source(load(), "review", [f for f in new["findings"] if f["source"] == "review"])
         reasons = {d["id"]: d["reason"] for d in new.get("dismissed", [])}
         for f in data["findings"]:
@@ -955,8 +1013,14 @@ def main(argv=None):
                     f.pop("dismissed_reason", None)
         if new.get("scope"):
             data["scope"] = new["scope"]
+        if new.get("coverage"):  # it describes the latest review only
+            data["coverage"] = new["coverage"]
+        else:
+            data.pop("coverage", None)
         save(data)
         print_findings([f for f in data["findings"] if f.get("source") == "review"], lang)
+        if data.get("coverage"):
+            print(f"{L[lang]['coverage']} {coverage_text(data['coverage'], L[lang])}")
         return 0
 
     data = load()

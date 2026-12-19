@@ -56,8 +56,8 @@ Blocking works without being called. Reviews run as commands. You do not need th
 
 | Command | What it does | Output |
 |---|---|---|
-| `/haetae:scan` | Sweeps the repository with 29 pattern rules, a GitHub Actions workflow check and a secret check. No model, no cost | Terminal table |
-| `/haetae:review [path, branch or PR]` | The review agent follows request values through the code, and confirms or drops scan hits | Terminal table |
+| `/haetae:scan` | Sweeps the repository with 32 pattern rules, a GitHub Actions workflow check and a secret check. No model, no cost | Terminal table |
+| `/haetae:review [path, branch or PR]` | The review agent follows request values through the code, and confirms or drops scan hits. For a folder it lists the files in scope, reads them in order of risk, and says how many it read and which it did not | Terminal table |
 | `/haetae:report` | Writes the findings up as a document; print the HTML to PDF from a browser | `report.md`, `report.html` |
 | `/haetae:repro` | Generates a curl scenario you can run yourself for each finding | `F-01.sh`, `F-01.md` |
 | `/haetae:verify` | Re-runs the scenarios after a fix and tells you what is still open | vulnerable / fixed table |
@@ -177,7 +177,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 1,152 cases, covering both what must be caught and what must not: 938 for the hooks, 156 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,168 cases, covering both what must be caught and what must not: 944 for the hooks, 166 for the scan rules and 58 for the workflow check.
 - The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
@@ -190,6 +190,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 - Next to [zizmor](https://github.com/zizmorcore/zizmor) on the same workflows, the injection lines haetae reports are the ones zizmor reports, plus the diffusers one that zizmor marks only at its trigger. Since 0.6.0 `/haetae:audit-config` also checks what only zizmor checked before. On the same four repositories it flags every write permission zizmor flags at the workflow level (6) plus 3 more, and the same unpinned actions: others' actions once per action and file, GitHub's own in one low finding for the repository. zizmor lists each checkout that keeps its token; haetae gives one low finding for the repository and a medium one when the job uploads the whole workspace, which is how the token leaks.
 - CI starts the example app and checks that `/haetae:repro` and `/haetae:verify` report "vulnerable" before the fix and "fixed" after it.
 - `/haetae:review` detection is measured on 3 apps (Spring, Express, Flask) with 14 planted flaws and 11 safe look-alikes. haiku, sonnet, opus and fable each found all 14. Each model flagged 1 to 3 of the look-alikes, mostly minor hardening points such as a missing size limit.
+- It is also measured on [OWASP Juice Shop](https://github.com/juice-shop/juice-shop), a shop app whose maintainers mark the vulnerable lines of their coding challenges in the source. The marks were taken out, along with the solutions, the tests and the checks that award each challenge (they hold the answers), and four sonnet sessions reviewed four parts of the app at once (`tests/bench/review/juice/run.sh`, about $2 in all). Of the 33 marked flaws, 15 were found, counting a finding only when it is within five lines of the marked line and names that flaw. Leaving out five that are puzzles rather than flaws in code (hidden pages, old addresses on a list) and counting five guessable security questions in one file as one, that is 15 of 24.
 - `/haetae:fix` is tested on the example app with the answers removed. Asked to fix 2 of its 5 problems, all four models closed exactly those 2, and normal requests from the admin and the order's owner still worked. This was checked by starting the edited app and sending requests.
 - The install check was run on 55 popular npm and PyPI packages and wrongly blocked none.
 - All nine commands were run in real Claude Code sessions and finish without permission prompts. One `/haetae:review` on sonnet cost about $0.10.
@@ -229,6 +230,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | Rules read across line breaks and past `;` after a download (`curl … \| jq .; bash deploy.sh`) | code review |
 | A word split into quoted pieces (`rm "-"rf ~`, `bas'h' -c '…'`, `sh -c "rm -r"f" /"`) got through. Words are now also read whole, as the shell joins them | quote-splitting fuzzing |
 | Commands built from variables, IFS or braces (`x=rm; $x -rf /`, `rm${IFS}-rf${IFS}/`, `{rm,-rf,/}`) and text decoded into a shell (`base64 -d \| sh`, `rev \| sh`) got through. What the shell fills in is now filled in before reading, and decoded or rewritten text sent to a shell is asked about | evasion survey |
+| Reviewing a whole folder, the agent read part of it and stopped without saying so. It now lists the files in scope and reads them in order of risk, and records how many it read and which it did not. The scan, run first, now also catches Angular's `bypassSecurityTrust…`, MongoDB `$where` and directory listing | Juice Shop |
 
 To run them yourself:
 
@@ -237,6 +239,7 @@ python -m unittest discover tests
 python tests/bench/fp_scan.py <folder>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # uses API credits
 MODELS="sonnet" bash tests/bench/review/run.sh                 # detection rate, uses API credits
+MODELS="sonnet" bash tests/bench/review/juice/run.sh           # detection rate on Juice Shop, uses API credits
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. Uses API credits
 MODELS="sonnet" bash tests/live/run_triggers.sh                # plain requests reach the right command. Uses API credits
 python tests/bench/compare.py ccsn <cc-safety-net checkout>    # also: armorcode, agentdojo

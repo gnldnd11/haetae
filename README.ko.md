@@ -56,8 +56,8 @@ bash <haetae 경로>/hooks/git/install.sh
 
 | 커맨드 | 하는 일 | 결과물 |
 |---|---|---|
-| `/haetae:scan` | 패턴 규칙 29개, GitHub Actions 워크플로우 검사, 비밀값 검사로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
-| `/haetae:review [경로·브랜치·PR]` | 점검 에이전트가 요청 값을 코드 끝까지 따라가며 확인해요. scan 결과가 진짜인지도 가려요 | 터미널 표 |
+| `/haetae:scan` | 패턴 규칙 32개, GitHub Actions 워크플로우 검사, 비밀값 검사로 저장소를 훑어요. 모델을 쓰지 않아서 비용이 들지 않아요 | 터미널 표 |
+| `/haetae:review [경로·브랜치·PR]` | 점검 에이전트가 요청 값을 코드 끝까지 따라가며 확인해요. scan 결과가 진짜인지도 가려요. 폴더를 맡기면 범위 안 파일 목록을 만들어 위험한 것부터 읽고, 몇 개를 읽었는지와 못 읽은 파일을 알려 줘요 | 터미널 표 |
 | `/haetae:report` | 결과를 문서로 뽑아요. 브라우저에서 PDF 로 저장할 수 있어요 | `report.md`, `report.html` |
 | `/haetae:repro` | 문제마다 직접 돌려 볼 curl 시나리오를 만들어요 | `F-01.sh`, `F-01.md` |
 | `/haetae:verify` | 고친 뒤 시나리오를 다시 돌려 막혔는지 확인해요 | 취약·조치됨 표 |
@@ -177,7 +177,7 @@ flowchart LR
 
 ## 얼마나 믿을 수 있나요
 
-- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,152개 사례로 시험하고 있어요. 훅 938개, 스캔 규칙 156개, 워크플로우 검사 58개예요.
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,168개 사례로 시험하고 있어요. 훅 944개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
 - KISA 번호는 KISA 원문 세 권(「소프트웨어 보안약점 진단가이드(2021)」, 「Python·JavaScript 시큐어코딩 가이드(2023 개정본)」)과 49개 항목을 한 줄씩 대조했어요. 항목 이름과 순서가 원문과 같고, 원문이 항목마다 인용한 CWE 로 단 결과를 받아요(2021년판이 다른 항목의 참고자료를 잘못 옮겨 적은 한 곳은 빼요). 시험이 매번 확인해요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
@@ -190,6 +190,7 @@ flowchart LR
 - 같은 워크플로우에 [zizmor](https://github.com/zizmorcore/zizmor) 를 나란히 돌리면, 해태가 짚는 주입 줄은 zizmor 가 짚는 줄과 같고, diffusers 한 건은 zizmor 가 트리거 줄에만 표시한 걸 해태가 그 줄까지 짚어요. 0.6.0 부터는 zizmor 만 보던 것도 `/haetae:audit-config` 가 봐요. 같은 저장소 네 곳에서 zizmor 가 워크플로우 전체에 준 쓰기 권한으로 짚은 6건을 모두 짚고 3건을 더 짚으며, 고정하지 않은 액션도 같은 줄을 짚어요(남의 액션은 파일마다 액션 하나에 한 건, GitHub 공식 액션은 저장소에 낮음 한 건). zizmor 는 토큰을 남기는 체크아웃을 하나하나 다 적지만, 해태는 저장소에 낮음 한 건으로 묶고, 그 job 이 작업 폴더째 아티팩트로 올려 토큰이 실제로 새는 경우만 중간으로 올려요.
 - 예제 앱을 실제로 띄워서 `/haetae:repro` 와 `/haetae:verify` 가 고치기 전에는 "취약", 고친 뒤에는 "조치됨" 으로 맞게 가르는지 CI 에서 매번 확인해요.
 - `/haetae:review` 탐지율은 취약점 14개와, 안전하지만 비슷하게 생긴 미끼 코드 11곳을 심은 앱 3개(Spring, Express, Flask)로 재요. haiku, sonnet, opus, fable 모두 14개를 다 찾았어요. 미끼를 잘못 짚은 건 모델마다 1~3건이고, 대부분 크기 제한 없음 같은 가벼운 강화 항목이에요.
+- [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) 으로도 재요. 관리자가 코딩 문제로 낸 취약한 줄을 소스에 직접 표시해 둔 쇼핑몰 앱이에요. 표시와 풀이, 시험 코드, 정답이 든 문제 판정 코드를 지우고, sonnet 세션 4개가 앱을 네 부분으로 나눠 동시에 점검했어요(`tests/bench/review/juice/run.sh`, 모두 약 2달러). 표시된 결함 33개 중 15개를 찾았어요. 표시된 줄에서 다섯 줄 안에 있고 그 결함을 짚은 것만 셌어요. 코드 결함이 아닌 퍼즐 5개(숨긴 페이지, 목록에 남은 옛 주소)를 빼고, 한 파일에 있는 추측 가능한 보안 질문 5개를 하나로 세면 24개 중 15개예요.
 - `/haetae:fix` 는 정답을 지운 예제 앱에서 시험해요. 문제 5개 중 2개만 고치라고 했을 때 네 모델 모두 그 2개만 막았고, 관리자와 주문 주인의 정상 요청은 그대로 됐어요. 확인은 고친 앱을 띄워 요청을 보내서 했어요.
 - 설치 확인은 많이 쓰는 npm·PyPI 패키지 55개를 조회했을 때 잘못 막은 게 0건이었어요.
 - 9개 커맨드 모두 실제 Claude Code 세션에서 돌려 봤고, 권한 요청 없이 끝까지 돌아요. `/haetae:review` 는 sonnet 으로 한 번에 약 0.1달러가 들었어요.
@@ -229,6 +230,7 @@ flowchart LR
 | 규칙이 줄바꿈을 넘어 읽고, 다운로드 뒤의 `;` 도 넘어 읽음(`curl … \| jq .; bash deploy.sh`) | 코드 검토 |
 | 한 낱말을 따옴표 조각으로 나눈 명령(`rm "-"rf ~`, `bas'h' -c '…'`, `sh -c "rm -r"f" /"`)이 빠져나감. 지금은 셸처럼 조각을 이어 한 낱말로도 읽어요 | 따옴표 쪼개기 퍼징 |
 | 변수·IFS·중괄호로 지은 명령(`x=rm; $x -rf /`, `rm${IFS}-rf${IFS}/`, `{rm,-rf,/}`)과 풀어서 셸에 넘긴 글(`base64 -d \| sh`, `rev \| sh`)이 빠져나감. 지금은 셸이 채워 넣는 것을 채워 읽고, 풀거나 바꾼 글을 셸에 넘기면 확인을 받아요 | 우회 기법 조사 |
+| 폴더 전체를 점검할 때 일부만 읽고, 그렇다는 말 없이 멈췄음. 지금은 범위 안 파일 목록을 만들어 위험한 것부터 읽고, 몇 개를 읽었는지와 못 읽은 파일을 기록해요. 먼저 도는 스캔은 Angular `bypassSecurityTrust…`, MongoDB `$where`, 디렉터리 목록 노출도 잡아요 | Juice Shop |
 
 직접 돌려 보려면:
 
@@ -237,6 +239,7 @@ python -m unittest discover tests
 python tests/bench/fp_scan.py <폴더>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # API 비용이 들어요
 MODELS="sonnet" bash tests/bench/review/run.sh                 # 탐지율, API 비용이 들어요
+MODELS="sonnet" bash tests/bench/review/juice/run.sh           # Juice Shop 탐지율, API 비용이 들어요
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. API 비용이 들어요
 MODELS="sonnet" bash tests/live/run_triggers.sh                # 이름 없이 말해도 맞는 커맨드를 고르는지. API 비용이 들어요
 python tests/bench/compare.py ccsn <cc-safety-net 받은 폴더>     # armorcode, agentdojo 도 있어요

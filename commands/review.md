@@ -12,11 +12,15 @@ This review was started by `/haetae:review`.
 
 Scope: `$ARGUMENTS` (empty means uncommitted changes; if there are none, or this is not a git repository, the whole repository).
 
-1. If `.haetae/findings.json` exists, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" show --source scan`. Those are pattern leads: trace each one and keep it only if it is real.
+1. If the scope is a path or the whole repository and `.haetae/findings.json` does not exist, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" scan` (a few seconds).
+   Otherwise, if `.haetae/findings.json` exists, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" show --source scan`.
+   Either way the hits are pattern leads: trace each one in your scope and keep it only if it is real.
 2. Review the scope as your instructions describe.
 3. Write the result to `.haetae/review.json` with the Write tool, in the shape described under "Output for /haetae:review". Use file paths relative to the current directory.
 4. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" merge .haetae/review.json`.
    If it prints validation errors, fix only the fields it names and run merge again.
+   If it prints files that were not read, read them now, add what they show to `.haetae/review.json`, update `coverage`, and merge again.
+   Do this at most twice; whatever is still unread stays listed.
 5. Your final answer, in the user's language:
    - the table merge printed, inside a code block, exactly as printed;
    - two or three lines: the most serious confirmed problem and why;

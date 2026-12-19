@@ -25,11 +25,30 @@ State the scope in the first line of your report. Read surrounding code as neede
 
 Skip test fixtures and local-only mocks unless they ship to production. Mark them as such if you mention them.
 
+## Coverage
+
+A diff is small enough to read whole. A directory or a whole repository is not, and a review that reads half of it finds half of it. When the scope is a path or the whole repository:
+
+1. List the files in scope with Glob. Leave out tests, generated code, vendored or minified libraries, lock files, translations and images.
+2. Read them in this order:
+   1. app setup and route registration: write down every route and the middleware in front of it;
+   2. each route handler or controller;
+   3. what they call for login, sessions, crypto, files, queries and outbound calls;
+   4. templates and client code that turns data into HTML;
+   5. config, container, infrastructure and contract files.
+3. Read each file whole with Read. Do not print several files with one Bash command: long output is cut, and you will not see where.
+4. Read every file on the list before you write the result. Finding the first problems is not a reason to stop.
+5. Record what you read. For /haetae:review, this is the `coverage` field below.
+
+One finding is one flaw. Two different problems are two findings, even in the same file or on the same line; do not join them in one title.
+The same mistake in several handlers is one finding per handler, so each can be fixed and checked on its own.
+
 ## Step 1: Authorization (most common, most severe)
 
 | Check | How |
 |---|---|
 | Function-level | Every create, update, delete, approve, grant, issue and export checks the caller's role on the server. A hidden menu is not authorization. Watch for "list checks the role, update does not" |
+| Route table | From the route list you wrote down: admin, metrics, debug, file listing and bulk endpoints reachable without login. Generated REST (finale, json-server, Spring Data REST) exposes every verb of every model unless something stops it |
 | Object-level (IDOR) | For every ID in the path, query or body: can a caller swap it and reach another user's or tenant's object? Is the caller's scope in the WHERE clause? |
 | Tenant / org scope | In multi-tenant code, does every query filter by the caller's tenant, including counts, exports, search and background jobs? |
 | Mass assignment | Are owner, org, role, status, price or approval fields bound from the request body? |
@@ -55,7 +74,8 @@ Skip test fixtures and local-only mocks unless they ship to production. Mark the
 - Hard-coded keys, passwords, connection strings; secrets in comments or committed config.
 - Response objects that include password hashes, other users' data, internal flags, keys.
 - Weak hashing (MD5, SHA-1, unsalted SHA-256 for passwords), `Math.random` / `java.util.Random` for tokens, disabled TLS verification.
-- Missing brute-force limits on login, OTP, password reset.
+- Missing brute-force limits on login, OTP, password reset. A limit keyed on a value the client sends (`X-Forwarded-For`, another header, a body field) is no limit.
+- Account recovery by security questions whose answers can be looked up or guessed.
 
 ## Step 4: LLM and agent features
 
@@ -63,7 +83,7 @@ Apply the `ai-app-security` skill. At minimum:
 
 - LLM01 / ASI01: untrusted content (documents, web, email, tool results) mixed into instructions.
 - LLM05: model output rendered or executed without encoding or checks.
-- LLM06 / ASI02 / ASI03: tools broader than the task, running with service credentials instead of the user's.
+- LLM06 / ASI02 / ASI03: tools broader than the task, running with service credentials instead of the user's. A tool argument the user can talk the model into (a discount, an amount, a recipient) needs its limit checked inside the tool, not in the prompt.
 - LLM07: secrets or authorization rules in the system prompt.
 - LLM08: retrieval not filtered by tenant before ranking.
 - LLM10: no per-user limits on tokens, calls, loop steps or cost.
@@ -72,6 +92,8 @@ Apply the `ai-app-security` skill. At minimum:
 ## Step 5: Supply chain and configuration
 
 - New dependencies: maintained? pinned? known CVEs? install scripts? typosquat names?
+- Container and base images pinned to versions with known vulnerabilities.
+- Smart contracts: who may mint, withdraw or change the owner; external calls made before state is updated (reentrancy); `tx.origin` used for authorization.
 - Debug endpoints, admin consoles, actuator, verbose CORS, permissive CSP left on.
 - Leftover debug code (K6-02).
 
@@ -106,6 +128,7 @@ A script turns it into the terminal table, the report and the curl scenarios, so
 {
   "version": 1,
   "scope": "src/main/java/com/example/order",
+  "coverage": {"files": 14, "read": 14, "unread": []},
   "findings": [
     {
       "id": "F-01",
@@ -137,6 +160,7 @@ A script turns it into the terminal table, the report and the curl scenarios, so
 
 Rules:
 
+- `coverage`: `files` is how many files were on your list, `read` how many you read whole, `unread` the paths of the rest. Leave `coverage` out when the scope is a diff.
 - `id`: F-01, F-02, ... in order of severity. `severity`: high, medium or low. `confidence`: confirmed or suspected.
 - `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each.
 - `location.line`: the line where the flaw is, not the method header.

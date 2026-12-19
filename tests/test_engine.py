@@ -136,6 +136,16 @@ class Validate(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(haetae.validate(data))
 
+    def test_coverage(self):
+        good = dict(finding(), coverage={"files": 3, "read": 2, "unread": ["b.py"]})
+        self.assertEqual(haetae.validate(good), [])
+        self.assertEqual(haetae.validate(dict(finding(), coverage=None)), [])  # a diff review may write null
+        for cov in ({"files": 3, "read": 4, "unread": []}, {"files": 3, "read": 2, "unread": []},
+                    {"files": 3, "read": 1, "unread": ["b.py", "b.py"]},
+                    {"files": "3", "read": 3}, {"files": True, "read": 0}, {"files": 2, "read": 1, "unread": [""]}, [3, 3]):
+            with self.subTest(cov=cov):
+                self.assertTrue(haetae.validate(dict(finding(), coverage=cov)))
+
     def test_duplicate_ids(self):
         data = finding()
         data["findings"].append(dict(data["findings"][0]))
@@ -251,10 +261,17 @@ class Scan(InTempDir):
         os.makedirs("node_modules/x")
         with open("node_modules/x/a.js", "w") as fh:
             fh.write("eval(s)\n")
+        with open("dat.gui.min.js", "w") as fh:
+            fh.write("el.innerHTML = s\n")
         with open("blob.py", "wb") as fh:
             fh.write(b"\0\0eval(s)\n")
         run("scan", ".")
         self.assertEqual(haetae.load()["findings"], [])
+        # a minified file is someone else's code, but a key pasted into it is still a leak
+        with open("app.min.js", "w") as fh:
+            fh.write(f'var t="{GH}";el.innerHTML=s\n')
+        run("scan", ".")
+        self.assertEqual([f["rule"] for f in haetae.load()["findings"]], ["secret"])
 
     def test_workflows_are_scanned(self):
         os.makedirs(".github/workflows")
@@ -275,6 +292,14 @@ class Scan(InTempDir):
         self.assertEqual(got, [("code-eval", ".github/scripts/deploy.py", 1, "K1-02"),
                                ("gha-injection", ".github/workflows/triage.yml", 5, "K1-05"),
                                ("gha-injection", ".github/workflows/unit-test.yml", 5, "K1-05")])
+
+    def test_scan_of_a_folder_names_files_from_here(self):
+        # /haetae:review names files from the current folder; a lead must name the same file to be matched.
+        os.makedirs("src")
+        with open("src/a.py", "w") as fh:
+            fh.write("result = eval(expr)\n")
+        run("scan", "src")
+        self.assertEqual([f["location"]["file"] for f in haetae.load()["findings"]], ["src/a.py"])
 
     def test_rescan_keeps_review_findings(self):
         run("merge", REVIEW)
@@ -315,6 +340,37 @@ class ReportAndRepro(InTempDir):
         self.assertIn("S-02", run("show")[1])
         bad = {"findings": [], "dismissed": [{"id": "F-01"}]}
         self.assertTrue(haetae.validate(bad))
+
+    def test_merge_fills_defaults(self):
+        # a review may leave out source, status and confidence, and a clean folder has no findings at all
+        bare = {"findings": [{"id": "F-01", "severity": "low", "title": "t", "location": {"file": "a.py", "line": 1}, "cwe": "CWE-79"},
+                             {"id": "F-02", "severity": "low", "title": "u", "location": {"file": "b.py", "line": 2}, "cwe": "CWE-79"}]}
+        for data in (bare, dict(bare, coverage={"files": 2, "read": 2, "unread": []}),
+                     {"findings": [], "coverage": {"files": 4, "read": 4, "unread": []}}):
+            with open("r.json", "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            rc, out = run("merge", "r.json")
+            self.assertEqual(rc, 0, out)
+            for f in haetae.load()["findings"]:
+                if f["id"].startswith("F-"):
+                    self.assertEqual((f["source"], f["status"], f["confidence"]), ("review", "open", "suspected"))
+
+    def test_coverage_shown_then_dropped(self):
+        data = json.loads(read(REVIEW))
+        data["coverage"] = {"files": 7, "read": 6, "unread": ["src/legacy.py"]}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertEqual(rc, 0)
+        self.assertIn("Files read 6/7 · not read: src/legacy.py", out)
+        run("report", "--lang", "en")
+        self.assertIn("| Files read | 6/7 · not read: src/legacy.py |", read(".haetae/report/report.md"))
+        self.assertIn("6/7 · not read: src/legacy.py", read(".haetae/report/report.html"))
+        # a review of a diff says nothing about files, so the old count must not stay
+        run("merge", REVIEW)
+        self.assertNotIn("coverage", haetae.load())
+        run("report", "--lang", "en")
+        self.assertNotIn("Files read", read(".haetae/report/report.md"))
 
     def test_scan_hit_hidden_when_review_covers_it(self):
         _, out = run("show")
@@ -400,6 +456,7 @@ class EndToEnd(InTempDir):
     def stop(self):
         self.proc.terminate()
         self.proc.wait(5)
+        self.proc.stdout.close()
 
     def verify(self, port, **env):
         # 127.0.0.1, not localhost: macOS resolves localhost to ::1 first and the app listens on IPv4.
