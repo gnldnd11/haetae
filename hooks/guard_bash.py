@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from hookio import pre_tool_decision, read_input  # noqa: E402
-from patterns import ALLOW_MARK, bash_secret_writes, check_bash  # noqa: E402
+from patterns import ALLOW_MARK, ASK_ONLY, bash_secret_writes, check_bash  # noqa: E402
 from registry import check as check_registry  # noqa: E402
 
 
@@ -29,13 +29,17 @@ def main():
     hits = bash_secret_writes(command)
     if hits:
         kinds = ", ".join(sorted({kind for kind, _, _ in hits}))
-        if any(ALLOW_MARK not in line for _, _, line in hits):
+        unmarked = [kind for kind, _, line in hits if ALLOW_MARK not in line]
+        if any(kind not in ASK_ONLY for kind in unmarked):
             pre_tool_decision(
                 "deny",
                 f"haetae: this command writes a possible secret into a file ({kinds}). "
                 "Read secrets from environment variables or a secret store instead of writing them into files. "
                 "If you believe it is a fake value, stop and ask the user; do not try to get around this check.",
             )
+        elif all(kind in ASK_ONLY for kind, _, _ in hits):  # only values that hold Hangul: a password, or words shown to people
+            pre_tool_decision("ask", f"haetae: this command writes what may be a password ({kinds}). "
+                                     "Allow if it is text shown to people, not a password.")
         else:
             pre_tool_decision("ask", f"haetae: this command writes a secret-looking value marked as an exception ({kinds}). "
                                      "Allow only if you know it is a fake test value.")

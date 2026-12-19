@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from hookio import pre_tool_decision, read_input  # noqa: E402
-from patterns import ALLOW_MARK, find_secrets  # noqa: E402
+from patterns import ALLOW_MARK, ASK_ONLY, find_secrets  # noqa: E402
 
 # Files where example secrets are expected and harmless.
 SKIP_SUFFIXES = (".env.example", ".env.sample", ".env.template")
@@ -39,7 +39,7 @@ def main():
         return
     name = os.path.basename(path) or "file"
     unmarked = [h for h in hits if ALLOW_MARK not in h[2]]
-    if unmarked:
+    if any(h[0] not in ASK_ONLY for h in unmarked):
         lines = "; ".join(f"line {no}: {kind}" for kind, no, _ in unmarked[:5])
         pre_tool_decision(
             "deny",
@@ -49,6 +49,9 @@ def main():
         )
         return
     lines = "; ".join(f"line {no}: {kind}" for kind, no, _ in hits[:5])
+    if all(h[0] in ASK_ONLY for h in hits):  # only values that hold Hangul: a password, or words shown to people
+        pre_tool_decision("ask", f"haetae: {name} may hold a password ({lines}). Allow if it is text shown to people, not a password.")
+        return
     pre_tool_decision(
         "ask",
         f"haetae: {name} contains a secret-looking value marked as an exception ({lines}). "

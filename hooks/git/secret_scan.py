@@ -1,4 +1,5 @@
-"""Scan lines added in the git index for secrets. Exit 1 when any are found.
+"""Scan lines added in the git index for secrets. Exit 1 when any are found. Values with Hangul, which may be
+words shown to people, are printed and let through.
 
 Used by the git pre-commit hook, so it also catches secrets written by people or other tools,
 not only by Claude Code. Run by hand with: python hooks/git/secret_scan.py
@@ -8,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
-from patterns import ALLOW_MARK, find_secrets  # noqa: E402
+from patterns import ALLOW_MARK, ASK_ONLY, find_secrets  # noqa: E402
 
 SKIP_SUFFIXES = (".env.example", ".env.sample", ".env.template")
 
@@ -33,12 +34,15 @@ def added_lines():
 
 
 def main():
-    found = []
+    found, unsure = [], []
     for path, no, text in added_lines():
         if path.endswith(SKIP_SUFFIXES) or ALLOW_MARK in text:
             continue
         for name, _, snippet in find_secrets(text):
-            found.append(f"  {path}:{no}  [{name}]  {snippet}")
+            # a value with Hangul may be words shown to people; a git hook cannot ask, so it shows them and goes on
+            (unsure if name in ASK_ONLY else found).append(f"  {path}:{no}  [{name}]  {snippet}")
+    if unsure:
+        sys.stderr.write("haetae: check that these lines hold no password.\n" + "\n".join(unsure) + "\n")
     staged = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACR"], capture_output=True, check=True
     ).stdout.decode("utf-8", errors="replace").split()

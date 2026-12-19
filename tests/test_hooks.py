@@ -38,6 +38,8 @@ class SecretPatterns(unittest.TestCase):
 
     def test_detects_literal_assignment(self):
         self.assertTrue(find_secrets('db_password = "Tr0ub4dor-and-3"'))
+        # a name may run 64 characters past the secret word
+        self.assertTrue(find_secrets("password" + "_x" * 32 + ' = "Tr0ub4dor-and-3"'))
         self.assertTrue(find_secrets("url = postgres://app:" + "S3cretPw1@" + "db.example.net/app"))
 
     def test_ignores_placeholders_and_code(self):
@@ -143,6 +145,30 @@ class LongInputs(unittest.TestCase):
                           ("function bodies", "f() { x=1; }; " * (n // 14) + "f; $x")):
             self.assertLess(took(cmd), limit, name)
 
+    def test_secrets_stay_fast(self):
+        """A name with no end on its length took 17 seconds on 64 KB of "pwd". CI runners are three to four times
+        slower, and at four times that passes the file guard's time limit, which lets the write through."""
+        import time
+
+        def took(text):
+            start = time.perf_counter()
+            find_secrets(text, honor_allow=False)
+            return time.perf_counter() - start
+
+        n = 65536
+        with open(os.path.join(HOOKS, "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        timeout = min(h["timeout"] for groups in hooks.values() for g in groups for h in g["hooks"]
+                      if "guard_secrets.py" in h["command"])
+        limit = min(max(3.0, 20 * min(took("secret " + "word " * (n // 5)) for _ in range(2))), timeout / 2)
+        for unit in ("pwd", "password", "secret_", "token=\"", "api_key-", "암호", "비밀번호", "토큰", "인증키.",
+                     'password_policy="minLength12chars",', 'token:"aaaaaaaaaaaaaaaa",', "a://u:p@", "-----BEGIN "):
+            self.assertLess(took((unit * (n // len(unit) + 1))[:n]), limit, unit)
+        # one long value made of template slot openers: an unbounded slot read the rest of the value from each
+        for name, text in (("<", 'pwd="1a' + "<" * n + '"'), ("${", 'pwd="1a' + "${" * (n // 2) + '"'),
+                           ("{{", 'pwd="1a' + "{" * n + '"'), ("< in a URL", "a://u:" + "<" * n + "@h")):
+            self.assertLess(took(text), limit, name)
+
     def test_stay_small(self):
         """Filling in braces or variables is sized before it is built: a hook killed for memory checks nothing."""
         import tracemalloc
@@ -219,6 +245,45 @@ class HookScripts(unittest.TestCase):
 
     def test_guard_secrets_allows_clean_edit(self):
         self.assertIsNone(run_hook("guard_secrets.py", {"tool_name": "Edit", "tool_input": {"file_path": "a.py", "new_string": "x = 1"}}))
+
+    def test_hangul_values_are_asked_not_denied(self):
+        """Korean code keeps passwords with Hangul, and Korean screens spell messages the same way: ask."""
+        hangul = 'db_password = "' + "관리자비번" + '2024!"\n'
+        for tool, text in (("guard_secrets.py", hangul),
+                           ("guard_bash.py", "echo '" + hangul.strip() + "' >> config.py")):
+            payload = ({"tool_name": "Write", "tool_input": {"file_path": "a.py", "content": text}} if tool == "guard_secrets.py"
+                       else {"tool_name": "Bash", "tool_input": {"command": text}})
+            out = run_hook(tool, payload)
+            self.assertEqual(out and out["permissionDecision"], "ask", tool)
+            self.assertNotIn("secret-scan", out["permissionDecisionReason"], tool)
+        # a sure secret on the same line or in the same file is still denied
+        out = run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": "a.py", "content": hangul + f"KEY = '{AWS}'\n"}})
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertEqual([h[0] for h in find_secrets('pwd = "' + "관리자1234" + '"; ' + f"k = '{AWS}'")], ["AWS access key"])
+        # a long random run inside the value is a secret whatever Hangul, kana or Chinese surrounds it
+        rand = "Xk9mQ2vL" + "7pW4zR8t"
+        for value in (rand + "가", "가" + rand, rand + "一", "トークン" + rand):
+            self.assertEqual([h[0] for h in find_secrets(f'password = "{value}"')], ["secret assigned to a literal"], value)
+        # a marked secret next to a Hangul line keeps the warning that only a fake value may pass
+        text = f"KEY = '{AWS}'  # secret-scan:allow\n" + hangul
+        out = run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": "a.py", "content": text}})
+        self.assertEqual(out["permissionDecision"], "ask")
+        self.assertIn("fake test value", out["permissionDecisionReason"])
+
+    def test_pre_commit_shows_hangul_values_and_blocks_sure_secrets(self):
+        import tempfile
+        scan = os.path.join(HOOKS, "git", "secret_scan.py")
+        with tempfile.TemporaryDirectory() as repo:
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            def staged(text):
+                with open(os.path.join(repo, "a.py"), "w", encoding="utf-8") as f:
+                    f.write(text)
+                subprocess.run(["git", "add", "a.py"], cwd=repo, check=True)
+                return subprocess.run([sys.executable, scan], cwd=repo, capture_output=True)
+            done = staged('msg_password = "' + "비밀번호5회오류시잠금처리" + '"\n')
+            self.assertEqual(done.returncode, 0)
+            self.assertIn("password-like value with Hangul", done.stderr.decode("utf-8"))
+            self.assertEqual(staged(f"KEY = '{AWS}'\n").returncode, 1)
 
     def test_guard_secrets_skips_env_example(self):
         self.assertIsNone(run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": ".env.example", "content": f"KEY={AWS}"}}))

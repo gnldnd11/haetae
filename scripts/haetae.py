@@ -35,7 +35,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hooks", "lib"))
 from rules import RULES, WORKFLOW_RULE, WORKFLOW_UNSURE_RULE  # noqa: E402
 import workflow  # noqa: E402
-from patterns import find_secrets  # noqa: E402
+from patterns import ASK_ONLY, find_secrets  # noqa: E402
 import deps as depcheck  # noqa: E402
 import audit as cfgaudit  # noqa: E402
 
@@ -445,7 +445,7 @@ def scan(root, lang, include_tests):
                 if "haetae:ignore" not in line:
                     hits.append((WORKFLOW_RULE if sure else WORKFLOW_UNSURE_RULE, rel, no, line.strip()))
         for kind, no, snippet in find_secrets(text):
-            hits.append(({"id": "secret", "severity": "high",
+            hits.append(({"id": "secret", "severity": "medium" if kind in ASK_ONLY else "high",
                           "title": {"ko": f"코드에 비밀값이 들어 있음({kind})", "en": f"Secret in code ({kind})"},
                           "cwe": "CWE-798", "owasp": "A07", "kisa": "K2-06",
                           "fix": {"ko": "환경변수나 비밀 저장소로 옮기고, 이미 올라간 키는 폐기하세요.",

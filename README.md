@@ -105,7 +105,7 @@ The scenarios are built not to hurt anything:
 
 | When | Blocked |
 |---|---|
-| Writing a file | API keys, private keys, tokens, JWTs, passwords, plus the token formats of dozens more services such as Hugging Face, npm, PyPI, Slack and Shopify, whether written by the file tools or by `echo`, `tee` or `sed -i` |
+| Writing a file | API keys, private keys, tokens, JWTs, passwords, including Korean names such as `비밀번호` or `인증키` and passwords with Hangul in them (asked about, not blocked, since Korean screen text is spelled the same way), plus the token formats of dozens more services such as Hugging Face, npm, PyPI, Slack and Shopify, whether written by the file tools or by `echo`, `tee` or `sed -i` |
 | Writing a workflow | asks first when a GitHub Actions change lets text an outsider writes become a command, like `${{ github.event.issue.title }}` inside `run:`, or checks out PR code in `pull_request_target` |
 | Running a command | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, reverse shells, sending credentials out, `--no-verify`, force push, writing over a disk (`dd`, `mkfs`), fork bombs. Also when wrapped in `bash -c`, `python -c`, `node -e` or `awk system()`, or spelled `$'\x72\x6d'`, `RM` (macOS and Windows ignore case) or `"C:\...\git.exe"`; `find / -delete`, `echo / | xargs rm -rf` and the same through `parallel`. Commands built from variables (`x=rm; $x -rf /`), `${IFS}`, braces (`{rm,-rf,/}`) or quoted pieces (`rm "-"rf ~`) are read as the shell fills them in and blocked; text decoded or rewritten into a shell (`base64 -d \| sh`) is asked about. A git alias set on the command line (`git -c alias.x=…`) can hide any command, so it is asked about first. Running a script right after saving it (`curl -o x.sh … && bash x.sh`) asks you first |
 | Reading a secret file | asks first before `.env`, a private key or a credentials file is read, with Read, Grep or `cat`, or staged with `git add`. Templates such as `.env.example` pass |
@@ -177,7 +177,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 1,168 cases, covering both what must be caught and what must not: 944 for the hooks, 166 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,198 cases, covering both what must be caught and what must not: 974 for the hooks, 166 for the scan rules and 58 for the workflow check.
 - The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
@@ -231,6 +231,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | A word split into quoted pieces (`rm "-"rf ~`, `bas'h' -c '…'`, `sh -c "rm -r"f" /"`) got through. Words are now also read whole, as the shell joins them | quote-splitting fuzzing |
 | Commands built from variables, IFS or braces (`x=rm; $x -rf /`, `rm${IFS}-rf${IFS}/`, `{rm,-rf,/}`) and text decoded into a shell (`base64 -d \| sh`, `rev \| sh`) got through. What the shell fills in is now filled in before reading, and decoded or rewritten text sent to a shell is asked about | evasion survey |
 | Reviewing a whole folder, the agent read part of it and stopped without saying so. It now lists the files in scope and reads them in order of risk, and records how many it read and which it did not. The scan, run first, now also catches Angular's `bypassSecurityTrust…`, MongoDB `$where` and directory listing | Juice Shop |
+| The secret check took 17 seconds on a 64 KB line that repeated `pwd`, and as long on a 256 KB value of repeated `<`. CI runners are three to four times slower than the laptop that measured it, and at four times that passes the file guard's 60-second limit, past which the write goes through. Names and template slots now have a length limit. On a line with several names it also weighed only the first, so `{"password_policy":…,"password":…}` in a minified file passed | timing every secret keyword |
 
 To run them yourself:
 

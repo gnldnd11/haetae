@@ -15,19 +15,33 @@ ALLOW_MARK = "secret-scan:allow"
 
 # Values that look like secrets but are placeholders.
 PLACEHOLDER = re.compile(
-    r"(example|sample|dummy|changeme|placeholder|your[_-]?|xxxx|\*\*\*\*|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}"
+    # template slots have a length limit: unbounded, a value of many "<" took seconds to check
+    r"(example|sample|dummy|changeme|placeholder|your[_-]?|xxxx|\*\*\*\*|<[^>]{1,64}>|\$\{[^}]{1,64}\}|\{\{[^}]{1,64}\}\}"
     r"|^(?:password|passwd|pass|pwd|secret|token)$"
+    r"|^\W*(?:masked|redacted|마스킹)"  # a stand-in that says so up front, like "MASKED_SECRET_2" in a test
     r"|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"  # jwt.io sample signature
     r"|^(?:pbkdf2_|argon2|bcrypt\$|\$2[aby]\$|\$argon2|md5\$|sha1\$|sha256\$|crypt\$))",
     re.IGNORECASE,
 )
 
-# A literal assigned to a secret-named variable must look random to count:
-# at least one digit and one letter. Plain words like "set-password" are not secrets.
-LOOKS_RANDOM = re.compile(r"^(?=.*\d)(?=.*[A-Za-z]).+$")
-# Values that are not secrets whatever the name says: words for people (a translated tooltip has
-# letters outside ASCII; keys and passwords made by machines do not) and a public chain address.
-NOT_A_SECRET_VALUE = re.compile(r"[^\x00-\x7f]|^0x[0-9a-fA-F]{40}$")
+# A literal assigned to a secret-named variable must look random to count: at least one digit and one
+# letter, a Hangul syllable counting as a letter. Plain words like "set-password" are not secrets.
+LOOKS_RANDOM = re.compile(r"^(?=.*\d)(?=.*[A-Za-z\uac00-\ud7a3]).+$")
+# The shortest value that counts. A Hangul syllable is one character, so a Hangul password is short.
+MIN_SECRET, MIN_HANGUL_SECRET = 12, 6
+HANGUL = re.compile(r"[\uac00-\ud7a3]")
+# A secret-named value that holds Hangul. Korean code keeps passwords like "관리자비번2024!", and Korean screens
+# spell hints and messages the same way, unspaced ("8자이상입력", "비밀번호5회오류시잠금처리"): the hooks ask, never deny.
+HANGUL_SECRET = "password-like value with Hangul"
+ASK_ONLY = frozenset({HANGUL_SECRET})
+# A long run of printable ASCII inside such a value is a secret whatever surrounds it: "<random>가" or "一<random>"
+# must not turn a deny into an ask, or slip past as a Chinese or Japanese word.
+ASCII_RUN = re.compile(r"[\x21-\x7e]{12,}")
+# Chinese or Japanese words are for people (a translated tooltip; passwords are typed in Latin or Hangul),
+# unless a long random run sits inside. Hangul is not skipped: see HANGUL_SECRET.
+NOT_A_SECRET_VALUE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+# A public chain address under a token name ("BeeTokenAddress") is not a secret.
+PUBLIC_ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 SECRET_PATTERNS = [
     ("private key block", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
@@ -48,8 +62,11 @@ SECRET_PATTERNS = [
     (
         "secret assigned to a literal",
         re.compile(
-            r"(?P<name>(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
-            r"[A-Za-z0-9_.-]*)[\"']?\s*[:=]\s*[\"'](?P<value>(?!\$)[^\"'\s]{12,})[\"']",
+            r"(?P<name>(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential"
+            # 암호 is also a cipher (암호화방식, 암호문, 암호알고리즘); 암호화키 is a key
+            r"|비밀번호|패스워드|비번|암호(?!화(?!키)|문)|인증키|비밀키|개인키|시크릿|토큰)"
+            # at most 64 more name characters: unbounded, "password" * 8000 took seconds, which lets a hook time out
+            r"[A-Za-z0-9_.\-\uac00-\ud7a3]{0,64})[\"']?\s*[:=]\s*[\"'](?P<value>(?!\$)[^\"'\s]{6,})[\"']",
             re.IGNORECASE,
         ),
     ),
@@ -57,7 +74,10 @@ SECRET_PATTERNS = [
 
 # Variable names that hold a reference to a secret, not the secret itself.
 NOT_A_SECRET_NAME = re.compile(
-    r"[_.-]?(name|names|id|ids|path|file|dir|url|uri|type|field|header|param|label|prefix|hint|policy|arn|ref|env|var|length|len|count|regex|pattern)$",
+    r"[_.-]?(name|names|id|ids|path|file|dir|url|uri|type|field|header|param|label|prefix|hint|policy|arn|ref|env|var|length|len|count|regex|pattern"
+    r"|algorithm|alg|mode|expired|expires|expiry"
+    r"|이름|명|경로|파일|유형|종류|길이|개수|규칙|정책|형식|패턴|힌트|안내|문구|메시지|메세지|라벨|제목|설명|만료|시간|일시|일자|기간"
+    r"|오류|에러|알고리즘|방식|모듈|모드|근무자|근무일|근무)$",
     re.IGNORECASE,
 )
 
@@ -75,7 +95,8 @@ SECRET_HINTS = {
     "Stripe live key": ("_live_",),
     "JWT": ("eyj",),
     "credential in connection string": ("://",),
-    "secret assigned to a literal": ("passw", "pwd", "secret", "token", "api", "private", "access", "credential"),
+    "secret assigned to a literal": ("passw", "pwd", "secret", "token", "api", "private", "access", "credential",
+                                     "비밀번호", "패스워드", "비번", "암호", "인증키", "비밀키", "개인키", "시크릿", "토큰"),
 }
 
 # Token formats of other vendors (from gitleaks), placed before the two generic patterns
@@ -100,24 +121,43 @@ def find_secrets(text, honor_allow=True):
         if honor_allow and ALLOW_MARK in line:
             continue
         line_low = line.lower()
+        unsure = None
         for name, rx, hint in active:
-            if not any(h in line_low for h in hint):
-                continue
-            m = rx.search(line)
-            if not m:
-                continue
-            groups = m.groupdict()
-            if groups.get("name") and (
-                NOT_A_SECRET_NAME.search(groups["name"]) or not LOOKS_RANDOM.match(groups["value"])
-                or NOT_A_SECRET_VALUE.search(groups["value"])
-            ):
-                continue
-            value = groups.get("value") or (m.group(m.lastindex) if m.lastindex else m.group(0))
-            if PLACEHOLDER.search(value):
-                continue
-            hits.append((name, no, line.strip()[:160]))
-            break
+            kind = _secret_kind(name, rx, line) if any(h in line_low for h in hint) else None
+            if kind == HANGUL_SECRET:
+                unsure = kind  # a surer hit later on the line wins
+            elif kind:
+                hits.append((kind, no, line.strip()[:160]))
+                break
+        else:
+            if unsure:
+                hits.append((unsure, no, line.strip()[:160]))
     return hits
+
+
+def _secret_kind(name, rx, line):
+    # every match on the line is weighed: a minified file puts "password_policy" and "password" on one line
+    unsure = None
+    for m in rx.finditer(line):
+        groups = m.groupdict()
+        value = groups.get("value")
+        if groups.get("name"):
+            if NOT_A_SECRET_NAME.search(groups["name"]) or not LOOKS_RANDOM.match(value) or PUBLIC_ADDRESS.match(value):
+                continue
+            ascii_secret = any(LOOKS_RANDOM.match(run) for run in ASCII_RUN.findall(value))
+            if NOT_A_SECRET_VALUE.search(value) and not ascii_secret:
+                continue
+            hangul = HANGUL.search(value) and not ascii_secret
+            if len(value) < (MIN_HANGUL_SECRET if hangul else MIN_SECRET):
+                continue
+        else:
+            hangul, value = None, m.group(m.lastindex) if m.lastindex else m.group(0)
+        if PLACEHOLDER.search(value):
+            continue
+        if not hangul:
+            return name
+        unsure = HANGUL_SECRET
+    return unsure
 
 
 # Files whose contents are secrets: reading one puts the values in front of the model.
