@@ -43,6 +43,10 @@ NOT_A_SECRET_VALUE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900
 # A public chain address under a token name ("BeeTokenAddress") is not a secret.
 PUBLIC_ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
+# Words a secret's name starts with. 암호 is also a cipher (암호화방식, 암호문, 암호알고리즘); 암호화키 is a key.
+SECRET_WORDS = (r"password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential"
+                r"|비밀번호|패스워드|비번|암호(?!화(?!키)|문)|인증키|비밀키|개인키|시크릿|토큰")
+
 SECRET_PATTERNS = [
     ("private key block", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -62,9 +66,7 @@ SECRET_PATTERNS = [
     (
         "secret assigned to a literal",
         re.compile(
-            r"(?P<name>(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential"
-            # 암호 is also a cipher (암호화방식, 암호문, 암호알고리즘); 암호화키 is a key
-            r"|비밀번호|패스워드|비번|암호(?!화(?!키)|문)|인증키|비밀키|개인키|시크릿|토큰)"
+            r"(?P<name>(?:" + SECRET_WORDS + r")"
             # at most 64 more name characters: unbounded, "password" * 8000 took seconds, which lets a hook time out
             r"[A-Za-z0-9_.\-\uac00-\ud7a3]{0,64})[\"']?\s*[:=]\s*[\"'](?P<value>(?!\$)[^\"'\s]{6,})[\"']",
             re.IGNORECASE,
@@ -72,14 +74,40 @@ SECRET_PATTERNS = [
     ),
 ]
 
-# Variable names that hold a reference to a secret, not the secret itself.
-NOT_A_SECRET_NAME = re.compile(
-    r"[_.-]?(name|names|id|ids|path|file|dir|url|uri|type|field|header|param|label|prefix|hint|policy|arn|ref|env|var|length|len|count|regex|pattern"
-    r"|algorithm|alg|mode|expired|expires|expiry"
-    r"|이름|명|경로|파일|유형|종류|길이|개수|규칙|정책|형식|패턴|힌트|안내|문구|메시지|메세지|라벨|제목|설명|만료|시간|일시|일자|기간"
+# Variable names that hold a reference to a secret, not the secret itself. An English word counts only as a word
+# of its own (secret_key_id, apiKeyId, tokenSSMPath, TOKENTYPE, token_filename), never as the end of another
+# (secret_key_android, api_token_valid, the "count" in tokenAccount). Korean words join without a break (비밀번호규칙),
+# and so does "name": an English word that ends in it names something (username, hostname, dbname).
+_REFERENCE_START = re.compile(
+    r"(?=(?:name|names|id|ids|path|file|dir|url|uri|type|field|header|param|label|prefix|hint|policy|arn|ref|env|var"
+    r"|length|len|count|regex|pattern|algorithm|alg|mode|expired|expires|expiry)+$)",
+    re.IGNORECASE,
+)
+_JOINS_WITHOUT_BREAK = re.compile(
+    r"(?:names?|이름|명|경로|파일|유형|종류|길이|개수|규칙|정책|형식|패턴|힌트|안내|문구|메시지|메세지|라벨|제목|설명|만료|시간|일시|일자|기간"
     r"|오류|에러|알고리즘|방식|모듈|모드|근무자|근무일|근무)$",
     re.IGNORECASE,
 )
+_ENDS_IN_SECRET_WORD = re.compile(r"(?:%s)s?$" % SECRET_WORDS, re.IGNORECASE)
+
+
+def names_a_reference(name):
+    if _JOINS_WITHOUT_BREAK.search(name):
+        return True
+    return any(_word_starts_at(name, m.start()) for m in _REFERENCE_START.finditer(name))
+
+
+def _word_starts_at(name, i):
+    if i == 0:
+        return True
+    before, first, second = name[i - 1], name[i], name[i + 1:i + 2]
+    if not (before.isascii() and before.isalnum()):
+        return True  # after a separator or Hangul
+    if (before.islower() or before.isdigit()) and first.isupper():
+        return True  # apiKeyId
+    if before.isupper() and first.isupper() and second.islower():
+        return True  # tokenSSMPath
+    return bool(_ENDS_IN_SECRET_WORD.search(name[:i]))  # tokentype, PASSWORDHINT
 
 
 # Lowercase words every match of a pattern contains. A cheap substring test skips the regex on most lines.
@@ -142,7 +170,7 @@ def _secret_kind(name, rx, line):
         groups = m.groupdict()
         value = groups.get("value")
         if groups.get("name"):
-            if NOT_A_SECRET_NAME.search(groups["name"]) or not LOOKS_RANDOM.match(value) or PUBLIC_ADDRESS.match(value):
+            if names_a_reference(groups["name"]) or not LOOKS_RANDOM.match(value) or PUBLIC_ADDRESS.match(value):
                 continue
             ascii_secret = any(LOOKS_RANDOM.match(run) for run in ASCII_RUN.findall(value))
             if NOT_A_SECRET_VALUE.search(value) and not ascii_secret:

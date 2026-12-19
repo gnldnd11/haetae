@@ -177,7 +177,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 1,198 cases, covering both what must be caught and what must not: 974 for the hooks, 166 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,207 cases, covering both what must be caught and what must not: 983 for the hooks, 166 for the scan rules and 58 for the workflow check.
 - The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
@@ -191,6 +191,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 - CI starts the example app and checks that `/haetae:repro` and `/haetae:verify` report "vulnerable" before the fix and "fixed" after it.
 - `/haetae:review` detection is measured on 3 apps (Spring, Express, Flask) with 14 planted flaws and 11 safe look-alikes. haiku, sonnet, opus and fable each found all 14. Each model flagged 1 to 3 of the look-alikes, mostly minor hardening points such as a missing size limit.
 - It is also measured on [OWASP Juice Shop](https://github.com/juice-shop/juice-shop), a shop app whose maintainers mark the vulnerable lines of their coding challenges in the source. The marks were taken out, along with the solutions, the tests and the checks that award each challenge (they hold the answers), and four sonnet sessions reviewed four parts of the app at once (`tests/bench/review/juice/run.sh`, about $2 in all). Of the 33 marked flaws, 15 were found, counting a finding only when it is within five lines of the marked line and names that flaw. Leaving out five that are puzzles rather than flaws in code (hidden pages, old addresses on a list) and counting five guessable security questions in one file as one, that is 15 of 24.
+- It is also measured on a sample of [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkJava), a Java set it was not tuned on: 66 servlets, three real flaws and three decoys built to look like them from each of eleven kinds (SQL, command, LDAP and XPath injection, path traversal, XSS, weak hash, weak cipher, weak random, insecure cookie, trust boundary). Comments, the kind in each path and the case numbers were taken out (`tests/bench/review/owasp-benchmark/run.sh`, about $1). Two sonnet sessions found all 33 real flaws and flagged 1 of the 33 decoys, a Benchmark score of 97. The flagged decoy draws a remember-me token from SecureRandom, but out of only 99 values.
 - `/haetae:fix` is tested on the example app with the answers removed. Asked to fix 2 of its 5 problems, all four models closed exactly those 2, and normal requests from the admin and the order's owner still worked. This was checked by starting the edited app and sending requests.
 - The install check was run on 55 popular npm and PyPI packages and wrongly blocked none.
 - All nine commands were run in real Claude Code sessions and finish without permission prompts. One `/haetae:review` on sonnet cost about $0.10.
@@ -232,6 +233,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | Commands built from variables, IFS or braces (`x=rm; $x -rf /`, `rm${IFS}-rf${IFS}/`, `{rm,-rf,/}`) and text decoded into a shell (`base64 -d \| sh`, `rev \| sh`) got through. What the shell fills in is now filled in before reading, and decoded or rewritten text sent to a shell is asked about | evasion survey |
 | Reviewing a whole folder, the agent read part of it and stopped without saying so. It now lists the files in scope and reads them in order of risk, and records how many it read and which it did not. The scan, run first, now also catches Angular's `bypassSecurityTrust…`, MongoDB `$where` and directory listing | Juice Shop |
 | The secret check took 17 seconds on a 64 KB line that repeated `pwd`, and as long on a 256 KB value of repeated `<`. CI runners are three to four times slower than the laptop that measured it, and at four times that passes the file guard's 60-second limit, past which the write goes through. Names and template slots now have a length limit. On a line with several names it also weighed only the first, so `{"password_policy":…,"password":…}` in a minified file passed | timing every secret keyword |
+| A secret under a name ending in a word such as `id` or `type` was skipped as a reference even when the word was only the end of another one (`secret_key_android`, `api_token_valid`) | code review |
 
 To run them yourself:
 
@@ -241,6 +243,7 @@ python tests/bench/fp_scan.py <folder>
 MODELS="haiku sonnet opus fable" bash tests/live/run_live.sh   # uses API credits
 MODELS="sonnet" bash tests/bench/review/run.sh                 # detection rate, uses API credits
 MODELS="sonnet" bash tests/bench/review/juice/run.sh           # detection rate on Juice Shop, uses API credits
+MODELS="sonnet" bash tests/bench/review/owasp-benchmark/run.sh # found and wrongly flagged on OWASP Benchmark, uses API credits
 MODELS="sonnet" bash tests/live/run_commands.sh                # deps, audit-config, fix. Uses API credits
 MODELS="sonnet" bash tests/live/run_triggers.sh                # plain requests reach the right command. Uses API credits
 python tests/bench/compare.py ccsn <cc-safety-net checkout>    # also: armorcode, agentdojo

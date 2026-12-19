@@ -29,6 +29,10 @@ SECRET_POSITIVE = [
     j('String 개인키 = "', "Lm9xQ4wZ", "8pK2nT7v", '";'),
     j('시크릿 = "', "Vb2nM7qX", "5kW9pZ3t", '"'),
     j('토큰 = "', "Hj6kT3wQ", "9mZ2xP8v", '"'),
+    # a reference word only counts as a word of its own: android ends in "id", valid in "id", squid in "id"
+    j('SECRET_KEY_ANDROID = "', "Pq8wN3xZ", "6mK2vL9t", '"'),
+    j('api_token_valid = "', "Wd4kR7mX", "2pZ9nQ5v", '"'),
+    j('proxySecretSquid: "', "Fy7nL2qW", "8kX4mP3t", '"'),
     # a name that is let through comes first on the line: the real one after it still counts
     j('{"password_policy":"minLength12chars","password":"', "Xk9mQ2vL", "7pW4zR8t", '"}'),
     j('token_type = "bearer_v2_token1"; api_token = "', "a8F3kQ9z", "L2mX7pW4", '"'),
@@ -184,6 +188,13 @@ SECRET_NEGATIVE = [
     '"토큰만료일시": "2025-12-31T23:59:59",',
     '비번근무자 = "2024년12월19일야간조"',
     '비번 = "관리자1"',
+    # reference words as words of their own, joined to each other or to the secret word
+    'token_filename = "release-2024-q4-v2.json"',
+    'TOKENTYPE = "Bearer2024Jwt"',
+    'apiKeyId = "AKID2024PROD01x"',
+    'tokenAccountName = "svc-backup-2024"',
+    'tokenSSMPath = "/prod/app/token-2024"',
+    'deploy_token_username = "gitlab+deploy-token-1234"',
     # NuGet reads the password from the environment: gitleaks allows %VAR%
     '<add key="ClearTextPassword" value="%NUGET_AUTH_TOKEN%" />',
     '<add key="Password" value="$(NUGET_PASSWORD)" />',
