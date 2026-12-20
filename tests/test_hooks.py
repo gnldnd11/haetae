@@ -142,7 +142,37 @@ class LongInputs(unittest.TestCase):
                           ("a value that keeps growing", "y=" + "a" * 1000 + "; " + "x=$x$y; " * (n // 8)),
                           ("a doubled value used many times", "x=ab; " + "x=$x$x; " * 24 + "echo " + "$x" * (n // 2 - 200)),
                           ("scopes inside scopes", "(" * (n // 2) + "x=1" + ")" * (n // 2 - 10) + "$x"),
-                          ("function bodies", "f() { x=1; }; " * (n // 14) + "f; $x")):
+                          ("function bodies", "f() { x=1; }; " * (n // 14) + "f; $x"),
+                          # a command name that cannot be read: the rest of each statement is checked again
+                          ("unread command names", "; $x -rf a" * (n // 10)),
+                          ("distinct unread command names", "".join("; $x -rf a%d" % i for i in range(n // 14))),
+                          ("a long rest after an unread command name", "$x " + "-r " * (n // 3)),
+                          ("quoted unread command names", '; "$x" -rf /a' * (n // 13)),
+                          # ( and { start a statement without ending the one before: the guesses read each part once
+                          ("unread names before substitutions", "$x a(" * 31 + '$(a"b" ' * (n // 7)),
+                          ("unread names before braces", "$x a(" * 31 + "{a,b}" * (n // 5)),
+                          ("find -exec unread names", "find / " + "-exec $x " * (n // 9)),
+                          ("quoted separators after an unread name", '$x "' + ";" * (n - 10) + '"'),
+                          ("pipes after unread names", "$x a | " * (n // 7)),
+                          # an escaped separator, and ( or { inside a word, start no statement: from each, a reading
+                          # once ran to the end of the word
+                          ("escaped separators after an unread name", "$x " + "a\\;" * (n // 3) + "("),
+                          ("escaped ampersands after an unread name", "read x; $x " + "\\&a" * (n // 3) + "'"),
+                          ("parens inside a word", "$x a" + "\\(" * (n // 2) + "'"),
+                          ("braces inside assignments", "$x " + "a={" * (n // 3) + "("),
+                          ("braces inside expansions", "a=${x}=.{x" * (n // 10) + "'"),
+                          ("a long grep pattern after an unread name", "$GREP -rn " + "alpha0\\|" * (n // 8) + " src/"),
+                          # an option that swallows a { which starts a statement: the chain is read at most eight deep
+                          ("wrapper options with braces", "$y; " + "env -{ {" * (n // 8)),
+                          ("timeout options with braces", "$y; " + "timeout -{{" * (n // 11)),
+                          ("wrapper options joined to braces", "$y; " + "env -x{{" * (n // 8)),
+                          ("find -ok wrappers", "$y; " + "-ok env " * (n // 8)),
+                          # a { after an escaped separator or another { inside a word starts nothing either
+                          ("braces after escaped separators", "$y; " + "a=\\;{" * (n // 5)),
+                          ("doubled braces in assignments", "$y; " + "a={{" * (n // 4) + "("),
+                          ("braces after escaped spaces", "$y; " + "X=\\ {" * (n // 5)),
+                          ("braces after empty substitutions", "$y; " + "X=$(){" * (n // 6)),
+                          ("escaped spaces before an unread name", "read x; " + "A=\\ { " * (n // 6) + "$x -rf /")):
             self.assertLess(took(cmd), limit, name)
 
     def test_secrets_stay_fast(self):
@@ -179,6 +209,7 @@ class LongInputs(unittest.TestCase):
                           ("a value that keeps growing", "y=" + "a" * 1000 + "; " + "x=$x$y; " * (n // 8)),
                           ("many names in scopes inside scopes",
                            "(" * 4000 + "".join("a%d=1;" % i for i in range(6000)) + ")" * 4000 + "; echo $a1"),
+                          ("wide unread names before parens", "$x \U0001F600(" * 13000),
                           ("a function with many names called many times",
                            "f() { " + "".join("a%d=1;" % i for i in range(4000)) + " }; " + "f;" * 15000 + "; echo $a1")):
             tracemalloc.start()

@@ -829,6 +829,46 @@ _USE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
 # Where a statement can start, and the words that may come first without being its command.
 _STATEMENT = re.compile(r"(?:^|(?<=[;&|\n({]))[ \t]*(?:(?:then|do|else|elif|if|while|until|time|!)[ \t]+)*"
                         r"(?:(export|local|readonly|declare|typeset)(?:[ \t]+-\w+)*[ \t]+)?")
+
+
+def _statements(command):
+    """_STATEMENT matches where the shell starts a statement. A separator or a space escaped by a backslash is a
+    character of a word; ( starts one only at the start of a word or after $ < >, and { only at the start of a word
+    or after ); and a { inside a word that a start before it reads as an assignment starts nothing. Counting a(,
+    a\\; or X=\\ { as a start made every reading from it run to the end of the word: tens of seconds."""
+    last, inside = -2, -1
+    for m in _STATEMENT.finditer(command):
+        s = m.start()
+        if s:
+            c, k = command[s - 1], s - 1
+            while k and command[k - 1] == "\\":
+                k -= 1
+            if (s - 1 - k) % 2:
+                continue
+            if c == "{" and s <= inside:
+                continue
+            if c in "({" and s >= 2:
+                before, j = command[s - 2], s - 2
+                while j and command[j - 1] == "\\":
+                    j -= 1
+                # after ; & | ( { only when that character itself started a statement: not after a\\; or a{
+                if not ((before.isspace() and not (s - 2 - j) % 2) or (before in ";&|({" and last == s - 1)
+                        or (c == "(" and before in "$<>") or (c == "{" and before == ")")):
+                    continue
+        last = s
+        i = m.end()
+        while True:  # the assignments this statement starts with: a { inside them starts nothing
+            w = _ASSIGN_WORD.match(command, i)
+            if not w:
+                break
+            inside = max(inside, w.end())
+            g = _GAP.match(command, w.end())
+            if not g:
+                break
+            i = g.end()
+        yield m
+
+
 _ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=((?:'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\"|\$\([^()\n]*\)|`[^`\n]*`|\\.|[^\s;&|()<>'\"`\\])*)")
 _GAP = re.compile(r"[ \t]+")
 _STATEMENT_END = re.compile(r"[ \t]*(?=[;&|\n)}]|$)")
@@ -968,7 +1008,7 @@ def _variables(command):
             functions[function] = set(kept)
 
     try:
-        for m in _STATEMENT.finditer(command):
+        for m in _statements(command):
             at = m.end()
             while q < len(quoted) and quoted[q][1] <= at:
                 q += 1
@@ -1405,10 +1445,10 @@ def _inert_heredocs(command):
     return "".join(out)
 
 
-def _first_rule(text):
+def _first_rule(text, rules=None):
     """(decision, reason) of the rules that match text: a deny at once, else the first ask."""
     found = (None, None)
-    for decision, reason, rx in BASH_RULES:
+    for decision, reason, rx in BASH_RULES if rules is None else rules:
         if rx.search(text):
             if decision == "deny":
                 return decision, reason
@@ -1422,6 +1462,191 @@ def _first_rule(text):
 MAX_CHECKED = 65536
 
 
+# A command name the shell fills in from what cannot be read here: a variable set by read, a loop, a pipe or an
+# array, a positional parameter, or $(...). The name is put in its place as each of _GUESSED_COMMANDS and the rules
+# run on that text; what would be blocked is asked about: read x; $x -rf /. $EDITOR notes.txt passes, as
+# rm notes.txt, git notes.txt and curl notes.txt do. For git, what would be asked is asked too ($GIT reset --hard).
+# One piece of a word. The pieces start with different characters and a $name takes every word character after
+# it, so a word splits into pieces one way only: runs of plain characters that could split many ways made a long
+# path that did not end the statement take tens of seconds.
+# A double-quoted piece counts only when it holds just one $ reference ("$x", "${x}", "$(cmd)", "$@"): a quoted
+# sentence with a $ in it is text, not a command name.
+_UNREAD_PIECE = (r"\"(?:\$\{[^}\s\"]{1,128}\}|\$\([^()\n\"]{0,256}\)|\$(?:[A-Za-z_]\w*|[0-9@*#?$!-]))?\"|'[^'\n]{0,256}'"
+                 r"|\$\{[^}\s]{1,128}\}|\$\([^()\n]{0,256}\)|`[^`\n]{0,256}`"
+                 r"|\$(?:[A-Za-z_]\w*(?!\w)|[0-9@*#?$!-])|\\.|[^\s;&|()<>\"'`${}\\]")
+_UNREAD_ASSIGN = r"[A-Za-z_]\w*\+?=(?:'[^'\n]{0,256}'|\"(?:[^\"\\\n]|\\.){0,256}\"|\$\([^()\n]{0,256}\)|\\.|[^\s;&|()<>'\"`\\])*[ \t]+"
+_UNREAD_NAME = re.compile(
+    r"(?:-p[ \t]+)?"  # time -p: the statement start took the word, its option is left
+    # assignments, as many as there are: none can take a space, so none can take a { that starts a statement
+    r"(?:" + _UNREAD_ASSIGN + r")*"
+    # at most eight wrappers, each with at most eight options: an option that took {env would run every reading
+    # from that { on through the rest of the chain
+    r"(?:(?:(?:sudo|doas|exec|command|builtin|coproc|nohup|env|nice|ionice|stdbuf|caffeinate|watch|setsid|time|eval"
+    r"|xargs|strace|ltrace|unbuffer)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+"
+    r"|(?:chroot|flock|taskset)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+[^\s$`;&|()-][^\s$`;&|()]*[ \t]+"
+    r"|timeout(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?![-\d])[^\s$`;&|()]+)?){0,8}[ \t]+\d[^\s;&|()`]*[ \t]+)"
+    r"(?:" + _UNREAD_ASSIGN + r")*){0,8}"
+    r"((?:" + _UNREAD_PIECE + r")+)(?=[\s;&|)]|$)")
+# find ... -exec $x -rf {} \; runs $x too
+_EXEC_START = re.compile(r"(?<!\S)-(?:exec|execdir|ok|okdir)[ \t]+")
+_GUESSED_COMMANDS = ("rm", "git", "curl", "dd")
+_GUESS_BUDGET = 2 * 65536
+# rm stops at an option it does not know, so a statement with one is not guessed as rm ($GREP -rn foo ..)
+_RM_OPTION = re.compile(r"-[rRfidIv]+|--(?:recursive|force|dir|verbose|interactive(?:=\S*)?|one-file-system"
+                        r"|no-preserve-root|preserve-root(?:=all)?)")
+_REST_STOP = re.compile(r"[()&|;\n\\]")
+
+
+def _unread_name_spans(command):
+    """(context start, start, end, statement end) of each command name, at the start of a statement, that holds
+    a $ or ` piece. The context starts with the name's statement, or for find ... -exec $x with the statement of
+    the find."""
+    quoted = [(a, b) for _, a, b, _ in _spans(command)]
+    starts = sorted([(m.end(), False) for m in _statements(command)]
+                    + [(m.end(), True) for m in _EXEC_START.finditer(command)])
+    found, q, statement = [], 0, 0
+    for at, inner in starts:
+        while q < len(quoted) and quoted[q][1] <= at:
+            q += 1
+        if q < len(quoted) and quoted[q][0] < at:
+            continue  # inside quotes: text, not a statement
+        if not inner:
+            statement = at
+        u = _UNREAD_NAME.match(command, at)
+        if u and ("$" in u.group(1) or "`" in u.group(1)) and (not found or u.start(1) >= found[-1][2]):
+            found.append((statement if inner else at, u.start(1), u.end(1)))
+    ends = _statement_ends(command, [b for _, _, b in found], quoted)
+    return [f + (end,) for f, end in zip(found, ends)]
+
+
+def _statement_ends(text, opens, quoted):
+    """Where each statement going on at the positions opens (in order) ends: at the first ; & && || or newline at
+    its own depth of ( ), or at the ) that closes it. Quoted text and single pipes go on, so an inner $( ) or a
+    pipe does not end the statement around it. One pass over the text."""
+    ends, pending = [len(text)] * len(opens), {}
+    depth, i, k, q = 0, 0, 0, 0
+
+    def take(upto):
+        nonlocal k
+        while k < len(opens) and opens[k] <= upto:
+            pending.setdefault(depth, []).append(k)
+            k += 1
+
+    def close(at):
+        for j in pending.pop(depth, ()):
+            ends[j] = at
+
+    while k < len(opens) or pending:
+        while q < len(quoted) and quoted[q][1] <= i:
+            q += 1
+        # look only up to the next quoted text, or each quoted piece would search the rest of the text again
+        limit = quoted[q][0] if q < len(quoted) and quoted[q][0] >= i else len(text)
+        if q < len(quoted) and quoted[q][0] < i:
+            limit = i  # i is inside quoted text
+        m = _REST_STOP.search(text, i, limit)
+        if not m and limit < len(text):
+            take(quoted[q][0])
+            i = quoted[q][1]  # quoted text: its ; | ) are text
+            continue
+        hit = m.start() if m else len(text)
+        take(hit)
+        if not m:
+            break
+        c, i = m.group(0), hit + 1
+        if c == "\\":
+            i = hit + 2
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            close(hit)
+            depth = max(depth - 1, 0)
+        elif c in ";\n" or text.startswith(("||", "&&"), hit) or (
+                c == "&" and not text.startswith(">", hit + 1) and not text.startswith(">", hit - 1)):
+            close(hit)
+            if text.startswith(("||", "&&"), hit):
+                i = hit + 2
+    return ends
+
+
+def _may_be(name, rest):
+    """Whether a statement whose name cannot be read is worth reading as name. rm stops at an option it does not
+    take; git is not read from $PY -c '...' (git -c takes name=value) nor from $DOCKER rm -f c."""
+    words = rest.split("|", 1)[0].split()
+    if name == "rm":
+        for word in words:
+            if word == "--":
+                break
+            if word.startswith("-") and not _RM_OPTION.fullmatch(word):
+                return False
+        return True
+    if name == "git":
+        if not words or words[0] == "rm":
+            return False
+        return not (words[0] == "-c" and (len(words) < 2 or "=" not in words[1]))
+    return True
+
+
+def _guessed(text, spans, name):
+    """The statements that hold unread command names, with each name put in place as name, one per line.
+    The statements are all the guess can change, so the rules need not read the rest of the text again;
+    overlapping statements are merged, so the result is about as long as the text at most."""
+    lines, parts, lo, hi, cut, put = [], [], None, 0, 0, False
+    for k, (ctx, a, b, end) in enumerate(spans):
+        if lo is not None and ctx > hi:  # a gap after the statement: it ends here
+            lines.append("".join(parts) + text[cut:hi])
+            parts, lo = [], None
+        if lo is None:
+            lo, cut, hi = ctx, ctx, end
+        # the words up to the next name decide, at most 4096 characters of them: statements inside statements
+        # (find -exec $x -exec $x ...) must not have the rest of the text sliced once each. Seeing less only guesses more.
+        look = min(end, spans[k + 1][1] if k + 1 < len(spans) else end, b + 4096)
+        may = _may_be(name, text[b:look])
+        put = put or may
+        parts += [text[cut:a], name if may else text[a:b]]
+        cut, hi = b, max(hi, end)
+    if not put:
+        return ""  # no name taken as this command: the rules already read this text
+    if lo is not None:
+        lines.append("".join(parts) + text[cut:hi])
+    return "\n".join(lines)
+
+
+_RULES_FOR = {}
+
+
+def _rules_for(name):
+    """The rules that name the command: a guess as rm need not run the rules about git."""
+    if name not in _RULES_FOR:
+        word = re.compile(r"(?<![a-z])" + name + r"(?![a-z])")
+        _RULES_FOR[name] = [r for r in BASH_RULES if word.search(r[2].pattern)]
+    return _RULES_FOR[name]
+
+
+def _guess_unread_names(texts):
+    """ask when a reading of the command has a command name that cannot be read and would be blocked as one of
+    _GUESSED_COMMANDS. Only the statements with such a name are read again, so the check stays near linear."""
+    try:
+        seen, read = set(), 0
+        for text in dict.fromkeys(t for t in texts if "$" in t or "`" in t):
+            spans = _unread_name_spans(text)
+            if not spans:
+                continue
+            for name in _GUESSED_COMMANDS:
+                guessed = _guessed(text, spans, name)
+                if not guessed or guessed in seen:
+                    continue
+                seen.add(guessed)
+                read += len(guessed)
+                if read > _GUESS_BUDGET:
+                    return "ask", "a command this long, named by what this check cannot read, cannot be guessed in time"
+                decision, reason = _first_rule(_outside_text(guessed), _rules_for(name))
+                if decision == "deny" or (decision == "ask" and name == "git"):
+                    return "ask", f"a command name here is filled in by the shell and cannot be read; as {name}: {reason}"
+    except Exception:  # the guess is one reading more: if it fails, what the rules found above still stands  # noqa: BLE001
+        pass
+    return None, None
+
+
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
     if len(command) > MAX_CHECKED:
@@ -1431,8 +1656,9 @@ def check_bash(command):
         expanded, short = _expand(command)
         rejoined = _rejoined(expanded)  # cur'l', "-"rf, $x, {a,b}: the words as the shell reads them
     except Exception:  # noqa: BLE001
-        rejoined, short = command, False
+        expanded, rejoined, short = command, command, False
     worst = (None, None)
+    texts = [expanded]  # the readings, for command names that cannot be read
     try:
         ruled = set()  # readings often meet in the same text: the rules run once on each
         for text in command_variants(command):
@@ -1440,6 +1666,7 @@ def check_bash(command):
             if read in ruled:
                 continue
             ruled.add(read)
+            texts.append(text)
             found = _first_rule(read)
             if found[0] == "deny":
                 return found
@@ -1470,6 +1697,8 @@ def check_bash(command):
         worst = ("ask", "a command that sets this many variables cannot be followed in time")
     elif worst[0] is None and short:
         worst = ("ask", "a command that fills in this much from variables or braces cannot be checked in time")
+    if worst[0] is None:
+        worst = _guess_unread_names(texts)
     if worst[0] is None and (downloads_then_runs(command) or (rejoined != command and downloads_then_runs(rejoined))):
         # Asked, not denied: official installers say "download, read, then run", and the file stays for review.
         worst = ("ask", "run a script that was just downloaded (read it first)")
