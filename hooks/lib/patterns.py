@@ -192,7 +192,7 @@ def _secret_kind(name, rx, line):
 # Templates (.env.example, .env.sample, ...), public keys (id_rsa.pub) and certificates (cacert.pem,
 # fullchain.pem) are not secrets.
 SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b)[\w.-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)"
-               r"|(?![\w.-]*(?:cert|chain|bundle|pub)[\w.-]*\.pem\b)[\w.-]+\.(?:pem|p12|pfx)"
+               r"|(?![\w.-]{0,200}?(?:cert|chain|bundle|pub)[\w.-]{0,200}?\.pem\b)[\w.-]+\.(?:pem|p12|pfx)"
                r"|\.netrc|\.pypirc|\.git-credentials|\.npmrc|\.aws/credentials|\.kube/config|\.docker/config\.json|credentials\.json)")
 _SECRET_AT = r"(?<=[\s/'\"=<:~])(?<!> )(?<!>)" + SECRET_FILE + r"(?=$|[\s'\")|;&<>])"
 SECRET_PATH = re.compile(r"(?:^|[/\\])" + SECRET_FILE.replace("/", "[/\\\\]") + r"$", re.I)
@@ -219,10 +219,16 @@ _RM_TARGET = (r"(?:/+(?:[.?*]+/+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\
               r"(?:/[^/\s\"';&|)]+)?/?[.?*]*"
               r"|[^\s\"';&|)]*/\.\.?/?)")
 # Read after every | and (, so no part of it may cross a | ( ) or `: it would read to the end from each.
+# Words that run the word after them, in any order: | sudo nohup sh, | exec -a x sh, | timeout 60 sh,
+# | busybox ash. pwsh -c -, -File - and a lone - run what comes in as PowerShell commands.
 # A quote is read only as a quoted piece, or a="b" reads two ways and every assignment doubles the time.
-_SHELL = (r"(?:sudo(?:\s+-[^\s|;&()`]+)*\s+)?(?:env(?:\s+-[^\s|;&()`]+)*\s+)?"
+_RUNS_NEXT = (r"(?:(?:sudo|doas|env)(?:\s+-[^\s|;&()`]+)*|exec(?:\s+-a\s+[^\s|;&()`]+|\s+-[cl]+)*|command(?:\s+-p)?"
+              r"|builtin|nohup|busybox|time(?:\s+-p)?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|setsid(?:\s+-[a-z]+)*"
+              r"|timeout(?:\s+-[^\s|;&()`]+)*\s+\d+(?:\.\d+)?[smhd]?)\s+")
+_SHELL = (r"(?:" + _RUNS_NEXT + r")*"
           r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"]|\$\([^()\s|;&`]*\))*\s+)*"
-          r"(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi)?sh\b(?![.\w/-])")
+          r"(?:(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi|a)?sh\b(?![.\w/-])"
+          r"|(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?!c\b|command\b|f\b|file\b)[A-Za-z]+(?:\s+(?![-|;&()`])[^\s|;&()`]+)?)*\s+(?:-(?:c|command|f|file)\s+)?-(?![\w-]))")
 # The pipeline that carries a download into a shell: | bash, | FOO=1 bash, | tee x | sh, | { bash; },
 # | (cd /tmp; bash), | while read l; do sh; done. A ; or && outside such a group ends the pipeline:
 # curl ... | jq .; bash deploy.sh runs the script, not the download.
@@ -392,10 +398,11 @@ BASH_RULES = [
                 r"|(?=[^;&|\n]*[ \t](?:--worktree|-[a-zA-Z]*W[a-zA-Z]*)\b))[^;&|\n]*[ \t](?:[^-\s]|--pathspec-from-file\b)"
                 r"|stash\s+(?:drop|clear)\b)")),
     ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\s+(?!-)[^\s]|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\buv\s+(?:add|pip\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
-    # An option that ends in a shell name (-/bin/sh) would start the rule again at its end.
+    # An option that ends in a shell name (-/bin/sh) would start the rule again at its end. bash < <(curl ...)
+    # feeds the download to bash as its input, as bash <(curl ...) gives it as a file.
     ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
                 # -o and -O take a value: bash -O extglob <(curl ...)
-                r"(?:\s+(?:[-+][oO]\s+(?![-+(<])|-)(?![^\s()<|;&]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<|;&]|$))[^\s()<|;&]+)*\s+<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
+                r"(?:\s+(?:[-+][oO]\s+(?![-+(<])|-)(?![^\s()<|;&]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<|;&]|$))[^\s()<|;&]+)*\s+(?:0?<\s*)?<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
     ("ask", "delete Docker volumes (database data goes with them)",
      re.compile(r"(?:" + _first("dc", r"(?<![\w.-])docker-compose(?![\w.-])") + _OPTS + _DOWN_V + r"|"
                 + _first("dk", r"(?<![\w.-])docker(?![\w.-])") + _OPTS + r"[ \t]+(?:volume[ \t]+(?:rm|remove|prune)\b"
@@ -404,7 +411,9 @@ BASH_RULES = [
     ("ask", "read a secret file (.env, a private key or credentials), which puts its values in front of the model",
      re.compile(_first("reader", r"\b(?:cat|type|less|more|head|tail|tac|nl|bat|scp|rsync|base64|xxd|od|hexdump|strings|awk|gawk|sed|cut"
                                      r"|sort|diff|Get-Content|gc)\b") + r"[^|;&\n]*?" + _SECRET_AT
-                + r"|" + _first("grep", r"\b(?:grep|egrep|rg)\b") + r"(?:\s+-\S+)*\s+(?:'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*)[^|;&\n]*?" + _SECRET_AT
+                # the pattern is read whole, never given back to what follows: a long one would be split every way
+                + r"|" + _first("grep", r"\b(?:grep|egrep|rg)\b") + r"(?:\s+-[^\s|;&]+)*\s+(?=(?P<gw>'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*))(?P=gw)[^|;&\n]*?" + _SECRET_AT
+                + r"|" + _first("grepe", r"\b(?:grep|egrep|rg)\b") + r"(?=[^|;&\n]*\s(?:-[a-zA-Z]*[ef]|--(?:regexp|file)\b))[^|;&\n]*?" + _SECRET_AT
                 + r"|\b(?:open|readFileSync|readFile|read_text|read_bytes|file_get_contents|Get-Content)\s*\(?\s*[\"'][^\"']*?" + _SECRET_AT
                 + r"|<\s*[\"']?[^\s\"'|;&<>]*?" + _SECRET_AT
                 # cp spreads a secret only as the source; cp .env.example .env writes one.
@@ -1176,6 +1185,24 @@ def _expand(command):
     return out, budget["short"]
 
 
+# Rules read ; & | as the end of a command. These hold one of them and end nothing: a redirection to a file
+# descriptor (2>&1, >&2, <&0, >&-) whose number starts a word, &> and >& that send both outputs to a file, |&
+# that pipes both, and an escaped \; \& \| inside a word. Read without them too: rm 2>&1 -rf /, curl ... |& sh,
+# rm a\;b -rf /. A \; that stands alone ends find -exec, and ~/1>&2 is the path ~/1.
+_SEPARATOR_LOOKALIKES = re.compile(r"(?:(?<![^\s;&|()<>])\d+)?([<>])&(\d+-?|-)?|\|&|&(?=>)|(?<=\S)\\[;&|]|\\[;&|](?=[^\s;&|])")
+
+
+def _unredirect(m):
+    text = m.group(0)
+    if text == "|&":
+        return "|"
+    if text == "&":
+        return ""
+    if text[0] == "\\":
+        return "_"
+    return " " if m.group(2) else m.group(1)
+
+
 def command_variants(command, depth=0, _read=None):
     """The command, then the commands it carries inside: $'...' decoded, $(...) inside double quotes,
     heredoc bodies that are kept, and quoted text that the command runs. A text read once at this depth
@@ -1215,6 +1242,9 @@ def command_variants(command, depth=0, _read=None):
     fed = _XARGS_FED.sub(lambda m: m.group(2) + " " + m.group(1).strip(), joined_plain)
     if fed != joined_plain:
         yield fed
+    loose = _SEPARATOR_LOOKALIKES.sub(_unredirect, fed)
+    if loose != fed:
+        yield loose
     if depth >= 3:
         return
     outside = _outside_text(decoded)
@@ -1730,9 +1760,9 @@ def check_bash(command):
         readings.insert(0, join_continued_lines(command))
     except Exception:  # noqa: BLE001
         pass
-    worst = (None, None)
+    worst, left = (None, None), [_READ_BUDGET]
     for text in dict.fromkeys(readings):
-        found = _check_joined(text)
+        found = _check_joined(text, left)
         if found[0] == "deny":
             return found
         if worst[0] is None:
@@ -1740,8 +1770,18 @@ def check_bash(command):
     return worst
 
 
-def _check_joined(command):
-    """check_bash on a command whose line continuations are already taken out."""
+# Characters the rules may read in one check, over all its readings. A value that doubles fills each $(...)
+# with a text of its own as long as the room allows: forty readings of 64 KB took seven seconds. Real
+# commands read less than half this.
+_READ_BUDGET = 16 * MAX_CHECKED
+_READ_TOO_MUCH = ("ask", "a command that reads this many ways cannot be checked in time")
+
+
+def _check_joined(command, left=None):
+    """check_bash on a command whose line continuations are already taken out. left: [characters the rules
+    may still read], shared by the readings of one check."""
+    if left is None:
+        left = [_READ_BUDGET]
     try:
         expanded, short = _expand(command)
         rejoined = _rejoined(expanded)  # cur'l', "-"rf, $x, {a,b}: the words as the shell reads them
@@ -1756,6 +1796,9 @@ def _check_joined(command):
             if read in ruled:
                 continue
             ruled.add(read)
+            left[0] -= len(read)
+            if left[0] < 0:
+                return _READ_TOO_MUCH
             texts.append(text)
             found = _first_rule(read)
             if found[0] == "deny":
