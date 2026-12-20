@@ -225,7 +225,7 @@ _RM_TARGET = (r"(?:/+(?:[.?*]+/+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\
 _RUNS_NEXT = (r"(?:(?:sudo|doas|env)(?:\s+-[^\s|;&()`]+)*|exec(?:\s+-a\s+[^\s|;&()`]+|\s+-[cl]+)*|command(?:\s+-p)?"
               r"|builtin|nohup|busybox|time(?:\s+-p)?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|setsid(?:\s+-[a-z]+)*"
               r"|timeout(?:\s+-[^\s|;&()`]+)*\s+\d+(?:\.\d+)?[smhd]?)\s+")
-_SHELL = (r"(?:" + _RUNS_NEXT + r")*"
+_SHELL = (r"(?:" + _RUNS_NEXT + r"){0,8}"
           r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"]|\$\([^()\s|;&`]*\))*\s+)*"
           r"(?:(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi|a)?sh\b(?![.\w/-])"
           r"|(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?!c\b|command\b|f\b|file\b)[A-Za-z]+(?:\s+(?![-|;&()`])[^\s|;&()`]+)?)*\s+(?:-(?:c|command|f|file)\s+)?-(?![\w-]))")
@@ -883,7 +883,7 @@ def _statements(command):
                 k -= 1
             if (s - 1 - k) % 2:
                 continue
-            if c == "{" and s <= inside:
+            if c == "{" and (s <= inside or not (s < len(command) and command[s] in " \t\n")):
                 continue
             if c in "({" and s >= 2:
                 before, j = command[s - 2], s - 2
@@ -990,7 +990,62 @@ def _scopes(command, spans):
     return parens, braces
 
 
-def _variables(command):
+# Where a statement may not run: after then, else, elif or do, inside if, while, until, for, select or case,
+# after && or ||, and in a ( ) or { } that follows && or ||.
+_BLOCK_OPENS = re.compile(r"\b(?:if|while|until)\b")
+_BLOCK_BODY = re.compile(r"\b(?:then|else|elif|do)\b")
+
+
+def _conditional(command, parens, braces):
+    """A function of a statement match: whether the statement may not run. Called once per statement, in order.
+    After && or || the blanks and newlines between count for nothing: a &&\n d=b."""
+    ranges = []
+    for o, c in list(parens.items()) + list(braces.items()):
+        j = o - 1
+        while j >= 0 and command[j] in " \t\n":
+            j -= 1
+        if j >= 1 and command[j - 1:j + 1] in ("&&", "||"):
+            ranges.append((o, c))
+    ranges.sort()
+    state = {"next": 0, "open": [], "kinds": [], "cases": 0}
+
+    def conditional(m):
+        at, open_ = m.end(), state["open"]
+        while open_ and open_[-1] <= at:
+            open_.pop()
+        while state["next"] < len(ranges) and ranges[state["next"]][0] < at:
+            if ranges[state["next"]][1] > at:
+                open_.append(ranges[state["next"]][1])
+            state["next"] += 1
+        head, word = command[m.start():at], _CALLED.match(command, at)
+        word = word.group(0) if word else ""
+        # the blocks open here, innermost last: fi and done close only their own kind; esac closes what a case
+        # pattern opened unseen, back to its case; a closer with no opener of its kind closes nothing
+        kinds = state["kinds"]
+        want = {"fi": "if", "done": "loop", "esac": "case"}.get(word)
+        if want == "case" and state["cases"]:
+            while kinds.pop() != "case":
+                pass
+            state["cases"] -= 1
+        elif want and want != "case" and kinds and kinds[-1] == want:
+            kinds.pop()
+        j = m.start() - 1
+        while j >= 0 and command[j] in " \t\n":
+            j -= 1
+        cond = (bool(kinds) or bool(open_) or bool(_BLOCK_BODY.search(head))
+                or command[max(0, j - 1):j + 1] in ("&&", "||"))
+        for k in _BLOCK_OPENS.findall(head):
+            kinds.append("if" if k == "if" else "loop")
+        if word in ("for", "select"):
+            kinds.append("loop")
+        elif word == "case":
+            kinds.append("case")
+            state["cases"] += 1
+        return cond
+    return conditional
+
+
+def _variables(command, skip_conditional=False):
     """([(position, name, value, plain)], short): the shell variables the command sets, in order. value is
     None where the variable is set to what cannot be read here (it is forgotten there); plain is whether
     the value has no quote or backslash in it. Read as the shell runs it: one statement after the other,
@@ -998,10 +1053,12 @@ def _variables(command):
     ends, and calling a function forgets what its body sets. $((x=1)) is put back too, though the shell
     keeps it: reading x as unchanged can only ask more. short: True when a value was too long to keep,
     "many" when there was too much to follow; values were forgotten (the caller asks, or padding could
-    hide $x -rf /)."""
+    hide $x -rf /). skip_conditional leaves out what a statement that may not run sets or forgets: it reads
+    d=/; [ -d build ] && d=build; rm -rf $d as rm -rf /."""
     spans = _spans(command)
     quoted = [(a, b) for kind, a, b, _ in spans]
     parens, braces = _scopes(command, spans)
+    conditional = _conditional(command, parens, braces) if skip_conditional else None
     opens = sorted((o, c, None) for o, c in parens.items())
     events, env, stack, functions = [], {}, [], {}
     k, q, stored, short = 0, 0, 0, False
@@ -1060,9 +1117,12 @@ def _variables(command):
                     k += 1
                 else:
                     break
+            skip = conditional(m) if conditional else False
             fn = _FUNCTION.match(command, at)
             if fn and braces.get(fn.end() - 1):
                 bisect.insort(opens, (fn.end() - 1, braces[fn.end() - 1], fn.group(1) or fn.group(2)), lo=k)
+                continue
+            if skip:
                 continue
             words, i = [], at
             while True:
@@ -1136,10 +1196,10 @@ def _expanded(command):
     return _expand(command)[0]
 
 
-def _expand(command):
+def _expand(command, skip_conditional=False):
     """_expanded(command), and whether it stopped short: the command may grow to the longest one checked,
     and what would grow it more is left as written. A command that stops short is asked about (check_bash),
-    or padding could use up the room before $x -rf /."""
+    or padding could use up the room before $x -rf /. skip_conditional goes to _variables."""
     out, budget = command, {"room": max(1000, MAX_CHECKED - len(command)), "short": False}
 
     def spend(grow):
@@ -1151,7 +1211,7 @@ def _expand(command):
         return True
 
     if "$" in out and "=" in out:
-        events, budget["short"] = _variables(out)
+        events, budget["short"] = _variables(out, skip_conditional)
         if events:
             env, at = {}, [0]
 
@@ -1826,6 +1886,29 @@ def _check_joined(command, left=None):
             raw = _first_rule(net)
             if raw[0] == "deny":
                 return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
+        # A variable set where the statement may not run keeps its value from before: d=/; [ -d b ] && d=b;
+        # rm -rf $d. Asked, not denied: if and else may both set it, and then the earlier value never stays.
+        try:
+            kept = _expand(command, skip_conditional=True)[0] if "$" in command and "=" in command else expanded
+            if kept != expanded:
+                kept_ask = None
+                for text in command_variants(kept):
+                    read = _outside_text(text)
+                    if read in ruled:
+                        continue
+                    ruled.add(read)
+                    left[0] -= len(read)
+                    if left[0] < 0:
+                        return _READ_TOO_MUCH
+                    found = _first_rule(read)
+                    if found[0] == "deny":
+                        return "ask", found[1] + " (a variable set only under a condition may keep its earlier value)"
+                    if found[0] and kept_ask is None:
+                        kept_ask = ("ask", found[1] + " (a variable set only under a condition may keep its earlier value)")
+                if worst[0] is None and kept_ask:  # f=.env; [ -f .env.local ] && f=notes.txt; cat $f
+                    worst = kept_ask
+        except Exception:  # one reading more: if it fails, what was found above stands  # noqa: BLE001
+            pass
     if worst[0] is None and short == "many":
         worst = ("ask", "a command that sets this many variables cannot be followed in time")
     elif worst[0] is None and short:
