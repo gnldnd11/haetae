@@ -453,9 +453,22 @@ _IN_BACKTICK = re.compile(r"[\\`]")
 _IN_SUBST = re.compile(r"[\\'\"`()#<\n]|\$'|\b(?:case|esac)\b")
 
 
-def _word_start(s, i):
-    """True when s[i] begins a word, where # starts a comment."""
-    return i == 0 or s[i - 1] in "\n;&|()<>" or (s[i - 1] in " \t" and not (i >= 2 and s[i - 2] == "\\"))
+def _word_start(s, i, pairs=False):
+    """True when s[i] begins a word, where # starts a comment. A blank after a backslash is escaped. With
+    pairs, a blank after an even run of backslashes (\\\\ ) ends the word, as the shell reads it once. Reading
+    for the rules leaves pairs out: text that the shell reads twice (in `...`, or a heredoc that a shell
+    runs) has \\\\ made one backslash first, and there the # is no comment. The fewer comments the rules leave
+    out the safer, and the more comments keep a line continuation the safer: join_continued_lines counts pairs."""
+    if i == 0 or s[i - 1] in "\n;&|()<>":
+        return True
+    if s[i - 1] not in " \t":
+        return False
+    if not pairs:
+        return not (i >= 2 and s[i - 2] == "\\")
+    j = i - 2
+    while j >= 0 and s[j] == "\\":
+        j -= 1
+    return (i - 2 - j) % 2 == 0
 
 
 def _skip_single(s, i):
@@ -519,7 +532,10 @@ def _skip(s, i, until, ctx, depth=0):
         elif c == "\\":
             i += 2
         elif c in ("'", "$'"):
-            i = _skip_single(s, i)
+            j = _skip_single(s, i)
+            if "kept" in ctx:
+                ctx["kept"].append((i, j))
+            i = j
         elif c in "\"`":
             i = _skip(s, i + 1, c, ctx, depth + 1)
         elif c == "(":
@@ -531,8 +547,14 @@ def _skip(s, i, until, ctx, depth=0):
                 if level == 0:
                     return i
         elif c == "#":
-            j = s.find("\n", i) if _word_start(s, i) else i + 1
-            i = n if j < 0 else j
+            if _word_start(s, i, ctx.get("pairs", False)):
+                j = s.find("\n", i)
+                j = n if j < 0 else j
+                if "kept" in ctx:
+                    ctx["kept"].append((i, j))
+                i = j
+            else:
+                i += 1
         elif c == "<":
             h = None if s.startswith("<<<", i) else _HEREDOC_OPEN.match(s, i)
             if h:
@@ -541,17 +563,24 @@ def _skip(s, i, until, ctx, depth=0):
         else:  # a newline ends the line of any heredoc openers: their bodies follow
             i += 1
             for h in pending:
-                i = min(_closing(s, ctx, h.group(3), i)[1] + 1, n)
+                end = _closing(s, ctx, h.group(3), i)[1]
+                if "kept" in ctx and h.group(2):
+                    ctx["kept"].append((i, end))
+                i = min(end + 1, n)
             pending = []
 
 
-def _spans(s):
+def _spans(s, pairs=False, inner=None):
     """Quoted text, comments and heredoc bodies in s as the shell reads them, left to right:
     (kind, start, end, meta) with kind single, double, comment or heredoc. A backslash escapes the next
     character, so \\" opens nothing and a\\ # is no comment; # starts a comment only at the start of a
     word; a << inside quotes or a comment opens nothing. A heredoc span runs from the line after its
-    opener through its closing line, and its meta is (opener start, opener end, quoted, body end)."""
+    opener through its closing line, and its meta is (opener start, opener end, quoted, body end).
+    pairs goes to _word_start. inner, a list, gets (start, end) of the comments, '...' and quoted heredoc
+    bodies inside a $(...) in double quotes, which the spans step over."""
     spans, pending, ctx, i, n = [], [], {}, 0, len(s)
+    if inner is not None:
+        ctx["kept"], ctx["pairs"] = inner, pairs
     while True:
         m = _TOP.search(s, i)
         if not m:
@@ -568,7 +597,7 @@ def _spans(s):
             spans.append(("double", i, end, None))
             i = end
         elif c == "#":
-            if _word_start(s, i):
+            if _word_start(s, i, pairs):
                 end = s.find("\n", i)
                 end = n if end < 0 else end
                 spans.append(("comment", i, end, None))
@@ -1337,14 +1366,15 @@ def _plainly_text(command):
         if q < len(quotes) and quotes[q][1] <= at:
             continue  # inside quotes
         (redirects if m.group(0) == ">" else seps).append(at)
+    stop = [len(seps)] * (len(seps) + 1)  # stop[k]: the first separator from k on that is no (, found once
+    for k in range(len(seps) - 1, -1, -1):
+        stop[k] = stop[k + 1] if command[seps[k]] == "(" else k
     trusted, out, last = {}, [], 0
     for _, start, end, _ in quotes:
         k = bisect.bisect_left(seps, start)
         seg_start = seps[k - 1] + 1 if k else 0
         if seg_start not in trusted:
-            j = k
-            while j < len(seps) and command[seps[j]] == "(":
-                j += 1
+            j = stop[k]
             seg_end = seps[j] if j < len(seps) else len(command)
             word = os.path.basename(_LEAD.match(command, seg_start).group(1))
             ok = word in _DATA_COMMANDS
@@ -1375,7 +1405,7 @@ _INERT_OPEN = re.compile(
 
 
 # A function, an alias or a new PATH can make git or cat run what it reads.
-_REDEFINES = re.compile(r"[\w.-]+[ \t]*\([ \t]*\)|\b(?:function|alias)[ \t]|\bPATH=")
+_REDEFINES = re.compile(r"(?<![\w.-])[\w.-]+[ \t]*\([ \t]*\)|\b(?:function|alias)[ \t]|\bPATH=")  # name() from its first letter: linear
 
 
 def _balanced(text):
@@ -1647,11 +1677,71 @@ def _guess_unread_names(texts):
     return None, None
 
 
+_CONTINUED = re.compile(r"(?<!\\)\\+\n")  # from the start of each run of backslashes: linear
+
+
+def join_continued_lines(command):
+    """command with each line continuation (a backslash before a newline) taken out, as the shell joins
+    the two lines, except where the shell leaves it as written: in a comment, in '...' or $'...', in the
+    body of a heredoc whose delimiter is quoted, and after an escaped backslash, where \\\\ before a newline
+    is one backslash and the newline ends the line. This holds inside "$(...)" too. The kept spans never
+    overlap: those inside "$(...)" lie in a double-quoted span, which is not kept."""
+    if "\\\n" not in command:
+        return command
+    inner = []
+    kept = [(a, b) for kind, a, b, meta in _spans(command, pairs=True, inner=inner)
+            if kind in ("comment", "single") or (kind == "heredoc" and meta[2])]
+    kept = sorted(kept + inner)
+    starts = [a for a, _ in kept]
+    out, last = [], 0
+    for m in _CONTINUED.finditer(command):
+        slash = m.end() - 2
+        if (m.end() - m.start()) % 2:
+            continue  # an even run of backslashes: each pair is one backslash, and the newline stays
+        k = bisect.bisect_right(starts, slash) - 1
+        if k >= 0 and slash < kept[k][1]:
+            continue
+        out.append(command[last:slash])
+        last = m.end()
+    out.append(command[last:])
+    return "".join(out)
+
+
+def uncommented(command):
+    """command with its comments taken out, where the shell reads them as comments."""
+    out, last = [], 0
+    for kind, start, end, _ in _spans(command):
+        if kind == "comment":
+            out.append(command[last:start])
+            last = end
+    out.append(command[last:])
+    return "".join(out)
+
+
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
     if len(command) > MAX_CHECKED:
         return "ask", f"a command this long ({len(command)} characters) cannot be checked in time"
-    command = command.replace("\\\n", "")  # a line continuation joins two lines into one command
+    # A line continuation joins two lines into one command, but not in a comment, in quotes or in a quoted
+    # heredoc. The command is also read with every continuation joined, as eval and sh -c join the quoted
+    # text they run, and as a backtick joins its comments. A block in either reading stands.
+    readings = [command.replace("\\\n", "")]
+    try:
+        readings.insert(0, join_continued_lines(command))
+    except Exception:  # noqa: BLE001
+        pass
+    worst = (None, None)
+    for text in dict.fromkeys(readings):
+        found = _check_joined(text)
+        if found[0] == "deny":
+            return found
+        if worst[0] is None:
+            worst = found
+    return worst
+
+
+def _check_joined(command):
+    """check_bash on a command whose line continuations are already taken out."""
     try:
         expanded, short = _expand(command)
         rejoined = _rejoined(expanded)  # cur'l', "-"rf, $x, {a,b}: the words as the shell reads them

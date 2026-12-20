@@ -257,6 +257,21 @@ SECRET_NEGATIVE = [
 
 # ---------------------------------------------------------------- shell: deny
 BASH_DENY = [
+    # a backslash at the end of a comment, in '...' or in a quoted heredoc joins nothing: the next line runs
+    "# clean up\\\nrm -rf /",
+    "ls # a\\\nrm -rf ~",
+    "f() { # c\\\nrm -rf /; }",
+    "echo \\\\ # c\\\nrm -rf /",
+    "cat <<'E'\nx\\\nE\nrm -rf /",
+    "echo 'a\\\n'; rm -rf ~",
+    "echo \\\\\nrm -rf /",
+    # inside "$(...)" too, and a quoted heredoc there closes at its line
+    'echo "$( # c\\\nrm -rf / )"',
+    'x="$( # c\\\nrm -rf ~ )"',
+    'git commit -m "$(cat <<\'EOF\'\nline\\\nEOF\n)"; rm -rf ~',
+    # text the shell reads twice has \\\\ made one backslash first: there # is no comment
+    "echo `echo \\\\ # c; rm -rf /`",
+    "bash <<E\necho \\\\ # c; rm -rf /\nE",
     # { after a case pattern or after for (( )) starts a block, and what it sets is followed
     'case a in a){ d=/; };; esac; rm -rf $d',
     'for ((i=0;i<1;i++)){ d=/; }; rm -rf $d',
@@ -724,6 +739,10 @@ BASH_ASK = [
 
 # ---------------------------------------------------------------- shell: allow
 BASH_ALLOW = [
+    # a line continuation in a comment or in quotes leaves the next line as written
+    "# build it\\\nmake",
+    "echo 'line one\\\n'; ls",
+    "docker run \\\n  -v $PWD:/app \\\n  node:20 npm test",
     # a command name from a variable, with nothing after it that would be blocked; rm stops at an option it does not take
     '$GREP -rn foo ..',
     '$RSYNC -avr ~/ backup/',

@@ -150,6 +150,7 @@ class LongInputs(unittest.TestCase):
                           ("quoted unread command names", '; "$x" -rf /a' * (n // 13)),
                           # ( and { start a statement without ending the one before: the guesses read each part once
                           ("unread names before substitutions", "$x a(" * 31 + '$(a"b" ' * (n // 7)),
+                          ("both line readings", "echo 'a\\\n'; " + "$x a(" * 31 + '$(a"b" ' * (n // 7)),
                           ("unread names before braces", "$x a(" * 31 + "{a,b}" * (n // 5)),
                           ("find -exec unread names", "find / " + "-exec $x " * (n // 9)),
                           ("quoted separators after an unread name", '$x "' + ";" * (n - 10) + '"'),
@@ -172,7 +173,13 @@ class LongInputs(unittest.TestCase):
                           ("doubled braces in assignments", "$y; " + "a={{" * (n // 4) + "("),
                           ("braces after escaped spaces", "$y; " + "X=\\ {" * (n // 5)),
                           ("braces after empty substitutions", "$y; " + "X=$(){" * (n // 6)),
-                          ("escaped spaces before an unread name", "read x; " + "A=\\ { " * (n // 6) + "$x -rf /")):
+                          ("escaped spaces before an unread name", "read x; " + "A=\\ { " * (n // 6) + "$x -rf /"),
+                          ("comments that end in a backslash", "# a\\\n" * (n // 4) + "ls"),
+                          ("a run of backslashes before a comment", "echo " + "\\" * n + " # c\\\nls"),
+                          ("lines joined in a heredoc", "cat <<E\n" + "x\\\n" * (n // 3) + "E"),
+                          ("lines joined in a quoted heredoc", "cat <<'E'\n" + "x\\\n" * (n // 3) + "E"),
+                          ("escaped backslashes at line ends", "echo " + "\\\\\n" * (n // 3)),
+                          ("quotes after many parens", "$y; " + 'a("' * (n // 3))):
             self.assertLess(took(cmd), limit, name)
 
     def test_secrets_stay_fast(self):

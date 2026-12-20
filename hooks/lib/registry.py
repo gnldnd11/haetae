@@ -59,7 +59,13 @@ def _pypi_name(tok):
 
 def parse_install(command):
     """Return [(ecosystem, name, version)] for npm/pnpm/yarn/bun and pip/uv/poetry installs."""
+    from patterns import join_continued_lines, uncommented  # loaded here: the manifest hook needs no shell reading
+
     out = []
+    try:  # npm install \ on one line and the names on the next is one command; a comment names no package
+        command = uncommented(join_continued_lines(command))
+    except Exception:  # the hook asks its plain question after this; it must not fail here  # noqa: BLE001
+        command = command.replace("\\\n", "")
     for segment in re.split(r"&&|\|\||;|\n|\|", command):
         try:
             words = shlex.split(segment, posix=True)

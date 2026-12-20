@@ -190,6 +190,12 @@ class InstallParsing(unittest.TestCase):
         self.assertEqual(p("npm i ./local-pkg user/repo git+https://x/y.git"), [])
         self.assertEqual(p("pip install --index-url https://pypi.internal/simple foo"), [])
         self.assertEqual(p("echo npm i lodash"), [])
+        # names on the lines after npm install \ are installed too; a comment names no package
+        self.assertEqual(p("npm install \\\n  react \\\n  react-dom"), [("npm", "react", ""), ("npm", "react-dom", "")])
+        self.assertEqual(p("pip install \\\n  requests"), [("PyPI", "requests", "")])
+        self.assertEqual(p("npm i lodash # instal the pakage"), [("npm", "lodash", "")])
+        self.assertEqual(p("npm i x; # npm i y\\\nnpm i z"), [("npm", "x", ""), ("npm", "z", "")])
+        self.assertEqual(p("pip install requests # pin; pip install reqeusts"), [("PyPI", "requests", "")])
 
     def test_manifest_diff(self):
         old = '{"dependencies": {"express": "^4.21.2"}}'
