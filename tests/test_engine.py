@@ -433,6 +433,196 @@ def free_port():
         return s.getsockname()[1]
 
 
+class ReviewPlan(InTempDir):
+    FILES = {"server.ts": 40, "routes/order.ts": 60, "lib/auth.ts": 50, "frontend/src/app/cart.component.html": 30,
+             "infrastructure/docker-compose.yml": 20, "package-lock.json": 900, "frontend/src/i18n/en.json": 300,
+             "frontend/src/app/style.scss": 300, "lib/vendor.min.js": 300, "test/order.test.ts": 300, "routes/upload.ts": 70}
+
+    def setUp(self):
+        super().setUp()
+        for path, size in self.FILES.items():
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("x" * (size - 1) + "\n")
+
+    def write(self, n, findings, unread=(), files=None, dismissed=()):
+        files = len(haetae.load_plan()["batches"][n - 1]["files"]) if files is None else files
+        data = {"findings": findings, "coverage": {"files": files, "read": files - len(unread), "unread": list(unread)}}
+        if dismissed:
+            data["dismissed"] = list(dismissed)
+        with open(f".haetae/review-{n}.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    @staticmethod
+    def finding(file, line, cwe="CWE-639", severity="high", fid="F-01"):
+        return {"id": fid, "severity": severity, "title": "t", "location": {"file": file, "line": line}, "cwe": cwe}
+
+    def test_plan_orders_and_leaves_out(self):
+        rc, out = run("plan", "--max-bytes", "60", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        plan = haetae.load_plan()
+        files = [f for b in plan["batches"] for f in b["files"]]
+        self.assertEqual(files, ["server.ts", "routes/order.ts", "routes/upload.ts", "lib/auth.ts",
+                                 "frontend/src/app/cart.component.html", "infrastructure/docker-compose.yml"])
+        self.assertEqual([b["files"] for b in plan["batches"]], [["server.ts"], ["routes/order.ts"], ["routes/upload.ts"],
+                         ["lib/auth.ts"], ["frontend/src/app/cart.component.html", "infrastructure/docker-compose.yml"]])
+        self.assertEqual(plan["batches"][2]["bytes"], 70)  # a file larger than the limit is a batch of its own
+        self.assertEqual(plan["setup"], ["server.ts"])
+        self.assertIn("batches", out)
+        self.assertIn("read these first for the map: server.ts", out)
+        rc, out = run("plan", "routes", "--lang", "en")
+        self.assertIn("one batch", out)
+        self.assertEqual(haetae.load_plan()["batches"], [{"files": ["routes/order.ts", "routes/upload.ts"], "bytes": 130}])
+
+    def test_merge_plan_joins_batches(self):
+        run("plan", "--max-bytes", "60")
+        n = len(haetae.load_plan()["batches"])
+        self.write(1, [self.finding("server.ts", 3, severity="low")])
+        self.write(2, [self.finding("routes/order.ts", 9), self.finding("lib/auth.ts", 4, "CWE-287", fid="F-02")])
+        self.write(3, [self.finding("routes/order.ts", 9, fid="F-01")], unread=["routes/upload.ts"])  # traced into the same line
+        rc, out = run("merge", "--plan", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        for k in range(4, n + 1):
+            self.assertIn(f"batch {k}: no .haetae/review-{k}.json", out)
+        data = haetae.load()
+        review = [f for f in data["findings"] if f["source"] == "review"]
+        self.assertEqual([(f["id"], f["location"]["file"], f["severity"]) for f in review],
+                         [("F-01", "routes/order.ts", "high"), ("F-02", "lib/auth.ts", "high"), ("F-03", "server.ts", "low")])
+        unread = data["coverage"]["unread"]
+        self.assertEqual(unread, ["routes/upload.ts", "lib/auth.ts", "frontend/src/app/cart.component.html",
+                                  "infrastructure/docker-compose.yml"])
+        self.assertEqual((data["coverage"]["files"], data["coverage"]["read"]), (6, 2))
+        # the files left unread become new batches; when one reads them, nothing stays unread
+        rc, out = run("plan", "--unread", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"new batches {n + 1}-", out)
+        plan = haetae.load_plan()
+        for k in range(n + 1, len(plan["batches"]) + 1):
+            self.write(k, [])
+        rc, out = run("merge", "--plan", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(haetae.load()["coverage"]["unread"], [])
+        self.assertIn("every file was read", run("plan", "--unread", "--lang", "en")[1])
+
+    def test_merge_plan_reports_bad_batch(self):
+        run("plan", "--max-bytes", "100")
+        with open(".haetae/review-2.json", "w", encoding="utf-8") as fh:
+            json.dump({"findings": [{"id": "F-01", "severity": "huge", "title": "t", "location": {"file": "a"}, "cwe": "CWE-1"}],
+                       "coverage": {"files": 1, "read": 1, "unread": []}}, fh)
+        rc, out = run("merge", "--plan")
+        self.assertEqual(rc, 1)
+        self.assertIn(".haetae/review-2.json: findings[0]", out)
+        with open(".haetae/review-2.json", "w", encoding="utf-8") as fh:
+            json.dump({"findings": []}, fh)
+        rc, out = run("merge", "--plan")
+        self.assertEqual(rc, 1)
+        self.assertIn("coverage is required", out)
+        self.assertEqual(run("merge")[0], 1)
+
+    def test_merge_plan_checks_coverage(self):
+        run("plan", "--max-bytes", "60")
+        for n in range(1, 6):
+            self.write(n, [])
+        self.write(5, [], files=1)  # batch 5 has two files
+        rc, out = run("merge", "--plan")
+        self.assertEqual(rc, 1)
+        self.assertIn("coverage.files is 1, but batch 5 has 2 files", out)
+        self.write(5, [], unread=["routes/order.ts"])  # a file of another batch
+        rc, out = run("merge", "--plan")
+        self.assertEqual(rc, 1)
+        self.assertIn("not in batch 5: routes/order.ts", out)
+        self.write(5, [], unread=["./frontend/src/app/../app/cart.component.html"])  # the same file, spelled otherwise
+        self.write(2, [self.finding("./lib/../lib/auth.ts", 4), self.finding("lib/auth.ts", 4, fid="F-02")],
+                   dismissed=[{"id": "S-01", "reason": "not called"}])
+        self.write(3, [self.finding("lib/auth.ts", 4)], dismissed=[{"id": "S-01", "reason": "test data"}])
+        self.write(4, [], dismissed=[{"id": "S-01", "reason": "not called"}])  # a reason already given is not repeated
+        rc, out = run("merge", "--plan")
+        self.assertEqual(rc, 0, out)
+        data = haetae.load()
+        self.assertEqual(data["coverage"]["unread"], ["frontend/src/app/cart.component.html"])
+        review = [f for f in data["findings"] if f["source"] == "review"]
+        # the same line twice in one batch is the reviewer's own choice; the other batch's copy goes
+        self.assertEqual([(f["id"], f["location"]["file"]) for f in review], [("F-01", "lib/auth.ts"), ("F-02", "lib/auth.ts")])
+
+    def test_plan_limits_and_lists(self):
+        self.assertEqual(run("plan", "nowhere")[0], 1)
+        self.assertEqual(run("plan", "package-lock.json")[0], 1)  # nothing a review reads
+        rc, out = run("plan", "routes/order.ts", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(haetae.load_plan()["batches"][0]["files"], ["routes/order.ts"])
+        rc, out = run("plan", "--max-bytes", "60", "--max-batches", "3", "--lang", "en")
+        self.assertEqual(rc, 2)
+        self.assertIn("too large to review at once: 6 files", out)
+        self.assertRegex(out, r"(?m)^  routes/\s+0 KB  2 batches$")
+        self.assertRegex(out, r"(?m)^  \./\*\s+0 KB  1 batches$")
+        run("plan", "--max-bytes", "60")
+        rc, out = run("plan", "--batch", "5")
+        self.assertEqual((rc, out), (0, "frontend/src/app/cart.component.html\ninfrastructure/docker-compose.yml\n"))
+        self.assertEqual(run("plan", "--batch", "9")[0], 1)
+        self.assertEqual(run("plan", "--max-bytes", "0")[0], 1)
+        for path in ("lib/a/one.ts", "lib/b/two.ts"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("x" * 49 + "\n")
+        rc, out = run("plan", "lib", "--max-bytes", "60", "--max-batches", "1", "--lang", "en")
+        self.assertEqual(rc, 2)  # the table names folders below the scope, not the scope again
+        self.assertEqual(sorted(re.findall(r"(?m)^  (\S+)", out)), ["lib/*", "lib/a/", "lib/b/"])
+
+    def test_large_files(self):
+        with open("lib/bundle.js", "w", encoding="utf-8") as fh:
+            fh.write("x" * (haetae.TOO_LARGE + 1))
+        rc, out = run("plan", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("lib/bundle.js", [f for b in haetae.load_plan()["batches"] for f in b["files"]])
+        self.assertEqual(haetae.load_plan()["left_out"], ["lib/bundle.js"])
+        self.assertIn("left out as over 300 KB", out)
+        with open("lib/huge.ts", "w", encoding="utf-8") as fh:  # past what any scan reads
+            fh.write("x" * 1_000_001)
+        with open("lib/blob.ts", "wb") as fh:
+            fh.write(b"\0" * 1_000_001)
+        rc, out = run("plan", "--max-bytes", "100", "--lang", "en")
+        plan = haetae.load_plan()
+        self.assertEqual(plan["left_out"], ["lib/bundle.js", "lib/huge.ts"])
+        for n, b in enumerate(plan["batches"], 1):
+            self.write(n, [])
+        rc, out = run("merge", "--plan", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        cov = haetae.load()["coverage"]
+        self.assertEqual((cov["files"], cov["read"]), (8, 6))  # what was left out for size counts as not read
+        self.assertEqual(cov["unread"], ["lib/bundle.js", "lib/huge.ts"])
+        rc, out = run("plan", "--unread", "--lang", "en")
+        self.assertEqual((rc, len(haetae.load_plan()["batches"])), (0, len(plan["batches"])))  # and gets no batch
+        self.assertIn("but the 2 left out", out)
+        self.assertEqual(run("plan", "lib/bundle.js")[0], 0)  # named on its own, it is read
+        # a file over the batch limit is a batch of its own, and the run around it goes on filling
+        self.assertEqual(haetae.batches_of([("a", 30), ("big", 90), ("b", 20), ("c", 20)], 60),
+                         [{"files": ["a", "b"], "bytes": 50}, {"files": ["big"], "bytes": 90}, {"files": ["c"], "bytes": 20}])
+
+    def test_new_plan_drops_old_results(self):
+        run("plan", "--max-bytes", "100")
+        self.write(1, [self.finding("server.ts", 3)])
+        with open(".haetae/map.md", "w", encoding="utf-8") as fh:
+            fh.write("routes\n")
+        self.assertEqual(run("plan", "--max-bytes", "10", "--max-batches", "1")[0], 2)
+        self.assertTrue(os.path.exists(".haetae/review-1.json"))  # a plan that was not made keeps the last one
+        run("plan", "--max-bytes", "100")
+        self.assertFalse(os.path.exists(".haetae/review-1.json") or os.path.exists(".haetae/map.md"))
+
+    def test_reading_order(self):
+        for path, want in [("app.py", 1), ("src/main/java/x/WebConfig.java", 3), ("src/routes/api.js", 2), ("src/router.ts", 1),
+                           ("app/controllers/orders_controller.rb", 2), ("src/main/java/x/OrderController.java", 2),
+                           ("shop/views.py", 2), ("lib/crypto.ts", 3), ("templates/order.html", 4), ("src/App.tsx", 4), ("src/components/Cart.tsx", 4), ("src/utils/trouter.ts", 3),
+                           ("src/components/Button/index.tsx", 4), ("public/main.js", 4), ("frontend/src/app/app.routing.ts", 1),
+                           ("a/b/c/d/server.ts", 3), ("src/server.ts", 1), ("src/userRoutes.js", 1), ("web/AppRouter.ts", 1),
+                           ("src/Grouter.ts", 3),
+                           ("deploy/k8s/app.yaml", 5), ("Dockerfile", 5), ("contracts/Wallet.sol", 5), ("app/urls.py", 1)]:
+            with self.subTest(path):
+                self.assertEqual(haetae.reading_order(path), want)
+        self.assertEqual(haetae.reading_order("a/b/c/d/server.ts", 0), 1)  # at the top of the folder under review
+        os.makedirs("a/b/c")
+        self.assertEqual(haetae.in_scope("a/b/c/server.ts", haetae.scope_dirs(["a/b", "a"])), "c/server.ts")
+
+
 @unittest.skipUnless(haetae.find_bash() and shutil.which("curl"), "needs bash and curl")
 class EndToEnd(InTempDir):
     """Start the example app, run the scenarios, fix it, run them again."""
@@ -550,7 +740,7 @@ class Commands(unittest.TestCase):
                 self.assertLess(len(desc) + len(when.group(1)), 1536)
                 self.assertNotRegex(head, r"(?m)^disable-model-invocation: true")
                 for sub in re.findall(r'scripts/haetae" (\w+)', text):
-                    self.assertIn(sub, ("scan", "show", "validate", "merge", "report", "repro", "verify", "deps", "audit", "mark"))
+                    self.assertIn(sub, ("scan", "show", "validate", "merge", "plan", "report", "repro", "verify", "deps", "audit", "mark"))
 
     def test_launcher(self):
         bash = haetae.find_bash()

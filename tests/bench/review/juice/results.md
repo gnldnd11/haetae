@@ -7,7 +7,7 @@ Juice Shop commit `e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4`, copy made by `prep
 |---|---|---|---|---|---|
 | 2026-12-19 | 0.6.7 | sonnet | 8/33, 8/24 | 8/33, 8/24 | $0.70 |
 | 2026-12-19 | 0.6.8 | sonnet | 16/33, 16/24 | 15/33, 15/24 | $2.02 |
-| 2026-12-19 | 0.6.11 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $2.37 |
+| 2026-12-19 | 0.6.11 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $2.22 |
 
 Dropped by hand in the 0.6.8 run:
 
@@ -15,9 +15,77 @@ Dropped by hand in the 0.6.8 run:
 
 Files read in the 0.6.8 run (the `coverage` field): 50/50, 61/61, 7/235 (frontend) and 33/33.
 Files read in the 0.6.11 run: 49/49, 62/62, 28/235 (frontend) and 22/24.
+Files read by 0.7.0 on the frontend scope alone (2026-12-21): 235/235, in five batches of at most 150 KB, each read
+whole by its own reviewer at the same time; the batches' own counts add up to it (73, 53, 37, 57 and 15). It took 2.6
+minutes and $2.17 (0.6.11: 2.2 minutes, $0.49) and wrote 40 findings against 17. The two marked flaws in that folder
+(localXss, restfulXss) were found both times, so the score is the same. An earlier run, before `merge --plan` checked
+each batch's count, said 235/235 while its batches counted 230, and is not used.
+The other three scopes are under 150 KB and are still read by one reviewer each.
 
 The 0.6.11 checklist added three rows after the 0.6.8 misses were read (a verification result that does not decide the
 outcome, password rules, a title test for joined findings), so the two new finds here, passkeySignature and
 weakPassword, are not evidence that the rows work elsewhere; OWASP Benchmark is the set it was not tuned on.
 Still joined in 0.6.11: "Review update has no ownership check and accepts operator objects as _id" is
 forgedReview and noSqlReviews in one finding, so only one of them counts.
+
+## Without haetae
+
+`baselines.sh` runs other reviewers on the same copy, with the same truth and the same `score.py`. Cost is the sum of
+the sessions' own totals.
+
+| Date | Reviewer | score.py (marked / code flaws) | After reading each match | Right file and flaw, any line | Findings | Sessions | Cost |
+|---|---|---|---|---|---|---|---|
+| 2026-12-19 | `/haetae:review` 0.6.11, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 109 | 4 | $2.22 |
+| 2026-12-21 | The same model with no plugin, asked for a security review of the same four scopes | 15/33, 15/24 | 12/33, 12/24 | 12/33, 12/24 | 141 | 4 | $1.13 |
+| 2026-12-21 | Claude Code's `/security-review`, sonnet, the four scopes as eleven branches | 3/33, 3/24 | 3/33, 3/24 | 7/33, 7/24 | 30 | 11 | $3.38 |
+| 2026-12-20 | Semgrep 1.190.0, twelve free registry rulesets (`p/default`, `p/owasp-top-ten`, `p/javascript` and others in `baselines.sh`) | 4/33, 4/24 | 4/33, 4/24 | 4/33, 4/24 | 34 | no model | none |
+
+Dropped by hand in the plain model run, each a finding on a marked line about another defect (the defect is the one the
+challenge's correct fix in Juice Shop's `codefixes` removes):
+
+- `weakPasswordChallenge` (`models/user.ts:41`): the finding is MD5 hashing in the setter; the flaw is that any password
+  length is accepted.
+- `nftMintChallenge` (`HoneyPotNFT.sol`): the finding is the unchecked `transferFrom`; the flaw is the underflow in
+  `totalSupply - 1`.
+- `vulnerableDockerImageChallenge` (`infrastructure/docker-compose.yml`): the finding is MongoDB without authentication,
+  as in the 0.6.8 run.
+
+"Right file and flaw, any line" also counts a finding in a marked flaw's file that names the flaw the correct fix
+removes, however far its line is from the mark: for `/haetae:review` the role taken from the request at registration
+(`server.ts:504`, mark at 515); for `/security-review` the private key in Terraform (183 against 170), the search
+DOM XSS (115 against 136), the trusted product descriptions (101 against 108) and the passkey login that ignores the
+verification result (205 against 217).
+
+`/security-review` reads the diff of a pull request in its prompt, and a diff over the Bash output limit (30,000
+characters by default) goes to a file with a 2 KB preview in the prompt instead. A first run with 200 KB parts did
+that in all six parts, so it is not in the table. The sessions now run with `bashOutputMaxChars` at its top, 128,000,
+the parts are cut under it, and `baselines.py` reads each session's own transcript and fails a part whose diff still
+went to a file. Some of its line numbers count lines of the whole diff, and some are written `:~24` for about line 24;
+`baselines.py` turns a number past the end of a file back into a line of that file when the diff puts it there. It is
+built to review the change in a pull request, and its own rules tell it not to report about six of the 24 code flaws
+here: rate limiting (resetPasswordMorty), outdated third-party images (vulnerableDockerImage), missing hardening
+(weakPassword), user content in AI prompts (the two chatbot flaws) and open redirects unless extremely sure
+(redirect).
+
+Semgrep's four are two directory listings and two SQL injections, all four also found by `/haetae:review`.
+
+Read before comparing the rows:
+
+- Most of the marked flaws are logic (a missing ownership check, a verification result that is ignored, guessable security
+  questions), which pattern rules do not see. The gap to Semgrep is mostly model against rules; the plain model row says
+  what haetae adds: five more of the marked flaws here, 17 against 12, for twice the cost and about four and a half
+  times the time. Two of the five (passkeySignature, weakPassword) came with the 0.6.11 checklist rows written after reading this
+  set's misses; with the 0.6.8 checklist it was 15 against 12. Each row is one run, and runs of the same reviewer vary
+  (OWASP Benchmark gave 97 and 88).
+- The score counts a finding on the marked line only. Semgrep flags the open redirect where it is used
+  (`routes/redirect.ts:16`), while the mark is on the allowlist check in `lib/insecurity.ts`, so it does not count.
+- Semgrep also finds real flaws that carry no mark: `eval` on profile input (`routes/userProfile.ts:65`), the hard-coded
+  JWT and HMAC keys in `lib/insecurity.ts`, and the unescaped template in `views/promotionVideo.pug`. Unmarked findings of
+  any reviewer are not scored.
+- `prep.py` drops the `{ // vuln-code-snippet hide-start` line of `models/user.ts` whole, so the `{` after `User.init(` is
+  gone. A model reads past it; Semgrep parsed that file only in part.
+- Juice Shop is well known and models may have seen it. `prep.py` takes out the marks and the challenge names, but the
+  code is the same, so a model's score here may be higher than on code it has never seen, and not by the same amount
+  for every reviewer.
+- The haetae row ran on 12-19 with more plugins and MCP servers turned on in this machine's settings than the 12-21 rows.
+  Its transcripts use Bash, Read and Write only. Claude Code (2.1.337) and the model are the same.

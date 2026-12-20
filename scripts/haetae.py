@@ -24,6 +24,7 @@ import datetime as dt
 import html
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -355,7 +356,8 @@ TEST_HINT = re.compile(r"(^|[\\/])([\w-]*[_-]tests?|tests?|__tests__|specs?|test
 MINIFIED = re.compile(r"[.-]min\.(?:js|mjs|cjs|css)$", re.I)
 
 
-def iter_files(root, include_tests):
+def iter_files(root, include_tests, too_big=None):
+    """(path from root, text) of each text file. A text file over 1 MB is skipped, and named on `too_big` when given."""
     for dirpath, dirnames, filenames in os.walk(root):
         # Hidden folders are skipped, except .github: its workflows run with the repository's secrets.
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (not d.startswith(".") or d == ".github")]
@@ -366,6 +368,10 @@ def iter_files(root, include_tests):
                 continue
             try:
                 if os.path.getsize(path) > 1_000_000:
+                    if too_big is not None:
+                        with open(path, "rb") as fh:
+                            if b"\0" not in fh.read(4096):
+                                too_big.append(rel)
                     continue
                 with open(path, "rb") as fh:
                     raw = fh.read()
@@ -506,6 +512,188 @@ def visible(findings):
 def replace_source(data, source, new):
     data["findings"] = [f for f in data.get("findings", []) if f.get("source") != source] + new
     return data
+
+
+# ------------------------------------------------------------------ review plan
+
+PLAN = os.path.join(OUT, "plan.json")
+BATCH_BYTES = 150_000  # what one review agent reads whole and still has room to trace values in
+SETUP_BYTES = 60_000
+MAX_BATCHES = 16  # past this a review starts more reviewers than anyone asked for: name a folder instead
+TOO_LARGE = 300_000  # one hand-written source file is rarely this big; a bundled library, a backup or data file is
+NOT_REVIEWED = re.compile(r"(^|/)(i18n|l10n|locales?|translations?)/"
+                          r"|(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Pipfile\.lock"
+                          r"|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|bun\.lockb?)$"
+                          r"|\.(map|svg|po|mo|snap|lock|css|scss|sass|less|stl|obj|ply|gltf)$", re.I)
+CODE_EXT = r"\.(?:[cm]?[jt]sx?|py|rb|go|java|kt|php|cs|rs|scala|exs?)$"
+ENTRY = re.compile(r"(^|/)(server|app|main|index|application|program|startup|bootstrap|wsgi|asgi|urls)" + CODE_EXT, re.I)
+ROUTES = re.compile(r"(?:^|[/._-]|(?-i:[a-z0-9](?=R)))rout(?:e|er|es|ing)(?:[._-][\w.-]*)?" + CODE_EXT
+                    + r"|(^|/)middlewares?(/|" + CODE_EXT + ")", re.I)
+HANDLER = re.compile(r"(^|/)(routes?|controllers?|handlers?|api|views|endpoints?|resolvers?|servlets?)/"
+                     r"|(Controller|Handler|Resource|Servlet|Endpoint)\.[a-z]+$|views?\.py$", re.I)
+INFRA = re.compile(r"\.(ya?ml|json|toml|ini|cfg|conf|properties|tf|tfvars|hcl|xml|gradle|sol)$"
+                   r"|(^|/)(Dockerfile[^/]*|docker-compose[^/]*|Makefile|Jenkinsfile|Procfile)$"
+                   r"|(^|/)(infrastructure|infra|deploy|k8s|helm|charts|terraform)/", re.I)
+CLIENT = re.compile(r"\.(html?|pug|ejs|hbs|handlebars|jinja2?|j2|njk|twig|erb|jsp|vue|svelte|jsx|tsx|cshtml|razor)$"
+                    r"|(^|/)(templates?|components?|pages|frontend|client|public|static|web|ui)/", re.I)
+
+
+def reading_order(path, depth=None):
+    """1 app setup and route registration, 2 handlers, 3 what they call, 4 templates and client code,
+    5 config, containers, infrastructure and contracts: the order of the review agent's Coverage section.
+    `depth` is how many folders below the scope the file is; an entry point counts only near the top."""
+    depth = path.count("/") if depth is None else depth
+    if ROUTES.search(path) or (ENTRY.search(path) and not CLIENT.search(path) and depth <= 2):
+        return 1
+    if HANDLER.search(path):
+        return 2
+    if INFRA.search(path):
+        return 5
+    if CLIENT.search(path):
+        return 4
+    return 3
+
+
+def review_files(paths, left_out=None):
+    """[(path from here, bytes)] that a review of these folders or files reads, in reading order.
+    Tests, generated and vendored folders, binaries, minified code, lock files, translations, style sheets
+    and source maps are left out, and so is a file over TOO_LARGE, which goes on `left_out` when given."""
+    seen, out = set(), []
+    scopes = scope_dirs(paths)
+    for root in paths:
+        if os.path.isfile(root):
+            found = [(from_here(os.path.abspath(root)), os.path.getsize(root))]
+        else:
+            big = []
+            found = [(shown_path(root, rel), os.path.getsize(os.path.join(root, rel))) for rel, _ in iter_files(root, False, big)]
+            found += [(shown_path(root, rel), os.path.getsize(os.path.join(root, rel))) for rel in big]
+        for path, size in found:
+            path = norm_path(path)
+            if path not in seen and not NOT_REVIEWED.search(path) and not MINIFIED.search(path):
+                seen.add(path)
+                if size > TOO_LARGE and os.path.isdir(root):
+                    if left_out is not None:
+                        left_out.append(path)
+                    continue
+                out.append((path, size))
+    return sorted(out, key=lambda x: (reading_order(x[0], in_scope(x[0], scopes).count("/")), x[0]))
+
+
+def scope_dirs(paths):
+    return sorted({norm_path(p) for p in paths if os.path.isdir(p)}, key=len, reverse=True)
+
+
+def in_scope(path, scopes):
+    """The path from the scope folder that holds it; a file named on its own is just its name."""
+    for s in scopes:
+        if s == ".":
+            return path
+        if path.startswith(s + "/"):
+            return path[len(s) + 1:]
+    return posixpath.basename(path)
+
+
+def batches_of(files, limit):
+    """Runs of files in reading order, of at most `limit` bytes. A larger file is a batch of its own, and the run
+    it came in goes on filling."""
+    out, run = [], None
+    for path, size in files:
+        if size > limit:
+            out.append({"files": [path], "bytes": size})
+            continue
+        if run is None or run["bytes"] + size > limit:
+            run = {"files": [], "bytes": 0}
+            out.append(run)
+        run["files"].append(path)
+        run["bytes"] += size
+    return out
+
+
+def load_plan():
+    try:
+        with open(PLAN, encoding="utf-8") as fh:
+            plan = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(plan, dict) and isinstance(plan.get("batches"), list) and all(
+        isinstance(b, dict) and isinstance(b.get("files"), list) for b in plan["batches"]) and isinstance(
+        plan.get("left_out", []), list)
+    return plan if ok else None
+
+
+def batch_path(n):
+    return os.path.join(OUT, f"review-{n}.json")
+
+
+def norm_path(path):
+    """One spelling for a path from here: ./a/../b.ts and an absolute path inside the folder are both b.ts."""
+    return posixpath.normpath(from_here(str(path)))
+
+
+def plan_results(plan):
+    """(the batches' results as one review, notes) or (None, problems to fix). A batch with no result
+    leaves its files unread; a file is read when some batch that had it wrote a result and did not list
+    it as unread."""
+    findings, dismissed, read, notes = [], {}, set(), []
+    for n, batch in enumerate(plan["batches"], 1):
+        path = batch_path(n)
+        if not os.path.exists(path):
+            notes.append(f"batch {n}: no {path}, its {len(batch['files'])} files count as not read")
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                part = json.load(fh)
+        except (OSError, ValueError) as e:
+            return None, [f"{path}: not valid JSON ({e})"]
+        errs = validate(part) if isinstance(part, dict) else ["the file must hold an object"]
+        mine = set(batch["files"])
+        if not errs:
+            cov = part.get("coverage")
+            unread = {norm_path(u) for u in (cov or {}).get("unread", [])}
+            if cov is None:
+                errs = ["coverage is required: say how many of the batch's files you read and which you did not"]
+            elif cov["files"] != len(mine):
+                errs = [f"coverage.files is {cov['files']}, but batch {n} has {len(mine)} files"
+                        f" (`haetae plan --batch {n}` lists them): count every one, read or not"]
+            elif unread - mine:
+                errs = [f"coverage.unread names files that are not in batch {n}: {', '.join(sorted(unread - mine)[:3])};"
+                        f" write each path as `haetae plan --batch {n}` prints it"]
+        if errs:
+            return None, [f"{path}: {e}" for e in errs]
+        read |= mine - unread
+        for f in part["findings"]:
+            f = dict(f, location=dict(f["location"], file=norm_path(f["location"]["file"])), batch=n)
+            findings.append(f)
+        for d in part.get("dismissed", []):
+            if d["id"] in dismissed and d["reason"] not in dismissed[d["id"]].split(" / "):
+                dismissed[d["id"]] += " / " + d["reason"]
+            else:
+                dismissed.setdefault(d["id"], d["reason"])
+    files = list(dict.fromkeys(f for b in plan["batches"] for f in b["files"]))
+    unread = [f for f in files if f not in read]
+    left = [f for f in dict.fromkeys(plan.get("left_out", [])) if f not in set(files)]  # too large to read: not read
+    kept, seen = [], {}
+    for f in sorted(findings, key=lambda f: SEVERITIES.index(f["severity"])):  # stable: batch order within a severity
+        key = (f["location"]["file"], f["location"].get("line"), f["cwe"])
+        batch = f.pop("batch")
+        if key[1] and seen.get(key, batch) != batch:  # two batches traced into the same line
+            continue
+        seen.setdefault(key, batch)
+        kept.append(f)
+    for i, f in enumerate(kept, 1):
+        f["id"] = f"F-{i:02d}"
+    review = {"scope": plan.get("scope"), "findings": kept,
+              "coverage": {"files": len(files) + len(left), "read": len(files) - len(unread), "unread": unread + left},
+              "dismissed": [{"id": k, "reason": v} for k, v in dismissed.items()]}
+    return review, notes
+
+
+def plan_text(plan, first, lang):
+    ko = lang == "ko"
+    lines = []
+    for n, b in enumerate(plan["batches"][first - 1:], first):
+        lines.append(f"batch {n}: {len(b['files'])} " + ("개 파일" if ko else "files") + f", {b['bytes'] // 1000:,} KB")
+    return lines
 
 
 # ------------------------------------------------------------------ report
@@ -910,7 +1098,10 @@ def main(argv=None):
     p = sub.add_parser("deps"); p.add_argument("path", nargs="?", default="."); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("audit"); p.add_argument("path", nargs="?", default="."); p.add_argument("--user", action="store_true"); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("validate"); p.add_argument("file", nargs="?", default=FINDINGS)
-    p = sub.add_parser("merge"); p.add_argument("file"); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("merge"); p.add_argument("file", nargs="?"); p.add_argument("--plan", action="store_true"); p.add_argument("--lang", choices=tuple(L))
+    p = sub.add_parser("plan"); p.add_argument("paths", nargs="*"); p.add_argument("--max-bytes", type=int, default=BATCH_BYTES)
+    p.add_argument("--max-batches", type=int, default=MAX_BATCHES); p.add_argument("--batch", type=int)
+    p.add_argument("--unread", action="store_true"); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("report"); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("repro"); p.add_argument("--lang", choices=tuple(L))
     p = sub.add_parser("verify"); p.add_argument("--lang", choices=tuple(L))
@@ -987,9 +1178,114 @@ def main(argv=None):
         print("\n".join(errs) if errs else "valid")
         return 1 if errs else 0
 
+    if a.cmd == "plan":
+        ko = lang == "ko"
+        ensure_out()
+        if a.max_bytes < 1 or a.max_batches < 1:
+            print("--max-bytes and --max-batches must be positive")
+            return 1
+        if a.batch is not None:  # the file list of one batch, for the reviewer that reads it
+            plan = load_plan()
+            if plan is None or not 1 <= a.batch <= len(plan["batches"]):
+                print(f"no batch {a.batch} in {PLAN}")
+                return 1
+            print("\n".join(plan["batches"][a.batch - 1]["files"]))
+            return 0
+        if a.unread:
+            plan = load_plan()
+            if plan is None:
+                print(f"no {PLAN}: run plan with the scope first" if not ko else f"{PLAN} 이 없어요. 범위를 주고 plan 부터 돌리세요.")
+                return 1
+            review, notes = plan_results(plan)
+            if review is None:
+                print("\n".join(notes))
+                return 1
+            left = set(plan.get("left_out", []))
+            unread = [f for f in review["coverage"]["unread"] if f not in left]
+            if not unread:
+                print(("every file was read" if not left else
+                       f"every file was read, but the {len(left)} left out as over {TOO_LARGE // 1000} KB") if not ko else
+                      ("모든 파일을 읽었어요." if not left else f"{TOO_LARGE // 1000} KB 가 넘어 뺀 {len(left)}개 말고는 모두 읽었어요."))
+                return 0
+            first = len(plan["batches"]) + 1
+            plan["batches"] += batches_of([(f, os.path.getsize(f) if os.path.isfile(f) else 0) for f in unread], a.max_bytes)
+            write_text(PLAN, json.dumps(plan, ensure_ascii=False, indent=1))
+            print(("새 묶음" if ko else "new batches") + f" {first}-{len(plan['batches'])} ({len(unread)} " + ("개 파일" if ko else "files") + ")")
+            print("\n".join(plan_text(plan, first, lang)))
+            return 0
+        paths = a.paths or ["."]
+        missing = [p for p in paths if not os.path.exists(p)]
+        if missing:
+            print(("없는 경로: " if ko else "no such path: ") + ", ".join(missing))
+            return 1
+        left_out = []
+        files = review_files(paths, left_out)
+        if not files:
+            print(("리뷰할 파일이 없어요: " if ko else "no files to review in ") + " ".join(paths))
+            return 1
+        scopes = scope_dirs(paths)
+        setup, size = [], 0
+        for f, n in sorted(files, key=lambda x: (in_scope(x[0], scopes).count("/"), x[0])):  # the top of the app first
+            if reading_order(f, in_scope(f, scopes).count("/")) == 1 and size + n <= SETUP_BYTES:
+                setup.append(f)
+                size += n
+        batches = batches_of(files, a.max_bytes)
+        total = sum(n for _, n in files)
+        if len(batches) > a.max_batches:
+            tops = {}
+            for f, n in files:  # one folder below the scope: a smaller scope to name
+                rel = in_scope(f, scopes)
+                base = f[:len(f) - len(rel)]
+                tops.setdefault(base + rel.split("/")[0] + "/" if "/" in rel else (base or "./") + "*", []).append((f, n))
+            print((f"범위가 너무 커요: {len(files):,}개 파일, {total // 1000:,} KB, {len(batches)} 묶음 (상한 {a.max_batches}). 폴더를 골라 다시 맡기세요:"
+                   if ko else f"too large to review at once: {len(files):,} files, {total // 1000:,} KB, {len(batches)} batches"
+                   f" (at most {a.max_batches}). Name a folder instead:"))
+            for top, fs in sorted(tops.items(), key=lambda x: -sum(n for _, n in x[1]))[:12]:
+                print(f"  {top:40} {sum(n for _, n in fs) // 1000:>8,} KB  {len(batches_of(fs, a.max_bytes))} "
+                      + ("묶음" if ko else "batches"))
+            return 2
+        for old in [n for n in os.listdir(OUT) if re.fullmatch(r"review-\d+\.json|map\.md", n)]:
+            os.remove(os.path.join(OUT, old))  # results of an earlier plan must not join this one
+        plan = {"scope": " ".join(paths), "files": len(files), "bytes": total, "setup": setup, "batches": batches,
+                "left_out": left_out}
+        write_text(PLAN, json.dumps(plan, ensure_ascii=False, indent=1))
+        head = f"{' '.join(paths)}: {len(files):,} " + ("개 파일" if ko else "files") + f", {total // 1000:,} KB → "
+        if len(batches) <= 1:
+            print(head + ("한 묶음: 직접 리뷰하세요" if ko else "one batch: review it yourself") + f" ({PLAN})")
+            if left_out:
+                print((f"{TOO_LARGE // 1000} KB 가 넘어 뺀 파일 {len(left_out)}개(읽지 말고 coverage 에 안 읽음으로 세세요): " if ko else
+                       f"left out as over {TOO_LARGE // 1000} KB, count them in coverage as not read {len(left_out)}: ")
+                      + ", ".join(left_out))
+            return 0
+        print(head + f"{len(batches)} " + ("묶음" if ko else "batches") + f" ({PLAN})")
+        if setup:
+            print(("지도를 쓰려면 먼저 읽을 파일: " if ko else "read these first for the map: ") + ", ".join(setup))
+        print("\n".join(plan_text(plan, 1, lang)))
+        if left_out:
+            more = f" … +{len(left_out) - 5}" if len(left_out) > 5 else ""
+            print((f"{TOO_LARGE // 1000} KB 가 넘어 뺀 파일(묶은 라이브러리, 백업, 데이터일 때가 많아요) {len(left_out)}개: " if ko else
+                   f"left out as over {TOO_LARGE // 1000} KB (usually a bundled library, a backup or data) {len(left_out)}: ")
+                  + ", ".join(left_out[:5]) + more)
+        return 0
+
     if a.cmd == "merge":
-        with open(a.file, encoding="utf-8") as fh:
-            new = json.load(fh)
+        if a.plan:
+            plan = load_plan()
+            if plan is None:
+                print(f"no {PLAN}")
+                return 1
+            new, notes = plan_results(plan)
+            if new is None:
+                print("\n".join(notes))
+                return 1
+            for note in notes:
+                print(note)
+        elif not a.file:
+            print("merge needs a review file, or --plan")
+            return 1
+        else:
+            with open(a.file, encoding="utf-8") as fh:
+                new = json.load(fh)
         errs = validate(new)
         if errs:
             print("\n".join(errs))
