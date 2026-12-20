@@ -442,7 +442,7 @@ class ReviewPlan(InTempDir):
         super().setUp()
         for path, size in self.FILES.items():
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:  # the same size on Windows
                 fh.write("x" * (size - 1) + "\n")
 
     def write(self, n, findings, unread=(), files=None, dismissed=()):

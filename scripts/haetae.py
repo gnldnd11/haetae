@@ -516,7 +516,7 @@ def replace_source(data, source, new):
 
 # ------------------------------------------------------------------ review plan
 
-PLAN = os.path.join(OUT, "plan.json")
+PLAN = OUT + "/plan.json"  # printed for the reviewer: the same spelling everywhere
 BATCH_BYTES = 150_000  # what one review agent reads whole and still has room to trace values in
 SETUP_BYTES = 60_000
 MAX_BATCHES = 16  # past this a review starts more reviewers than anyone asked for: name a folder instead
@@ -622,7 +622,7 @@ def load_plan():
 
 
 def batch_path(n):
-    return os.path.join(OUT, f"review-{n}.json")
+    return f"{OUT}/review-{n}.json"
 
 
 def norm_path(path):
