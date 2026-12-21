@@ -177,7 +177,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 1,360 cases, covering both what must be caught and what must not: 1,136 for the hooks, 166 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,382 cases, covering both what must be caught and what must not: 1,158 for the hooks, 166 for the scan rules and 58 for the workflow check.
 - The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
@@ -248,6 +248,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | A variable changed where the statement may not run was read as changed, so `d=/; [ -d build ] && d=build; rm -rf $d` and `d=/; if false; then d=tmp; fi; rm -rf $d` passed. When `build` is missing the shell runs `rm -rf /`. The command is now read once more without what is set after `&&` or `\|\|`, inside `if`, loops and `case`, and is asked about if that reading would be blocked | evasion survey |
 | A 64 KB command that repeated `{` in one word took 65 to 70 seconds to check, and `\| xargs -a sudo …` repeated took 30 to 55, past the hook's time limit | code review |
 | A download run through `\| sudo -u root bash`, `\| sudo -p "…" bash`, `\| command -- bash` or `\| tcsh`, or fed to an interpreter as `\| tee log \| python3`, `\| python3 /dev/stdin` or `\| lua`, got through. So did `rm -rf /tmp/../etc/nginx`, `rm -rf ~/.[!.]*` and `git -C/repo push --force` | ArmorCode's tests, once compare.py read the ones that loop over a list |
+| xargs or parallel put what came in where `{}` stands and passed it to a shell (`echo / \| xargs -I{} bash -c 'rm -rf {}'`), and input that became shell code, the command or an option (`xargs bash -c`, `xargs -I{} sh -c {}`, `xargs -I{} git {}`) was not asked about. What echo hands over is now read in that place, and input that cannot be read but becomes code is asked about | comparison with cc-safety-net |
 
 To run them yourself:
 

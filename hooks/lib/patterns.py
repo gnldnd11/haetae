@@ -335,6 +335,24 @@ BASH_RULES = [
                 + r"[^|;&\n]{0,40}?(?:<\(|\$\()[^)(]{0,300}?" + _DECODES
                 # what eval "$(... | base64 -d)" carries: the decoded text in command position
                 + r"|(?:^|(?<=[;&|\n]))[ \t]*(?:\$\(|`)[^)`(]{0,300}?" + _DECODES, re.I)),
+    # xargs and parallel hand what comes in on their input to a shell as its code: xargs bash -c, xargs -I{} sh -c {},
+    # parallel bash -c {}, xargs eval. The input cannot be read here. A program of its own (bash -c 'shellcheck {}')
+    # only takes the input as an argument.
+    ("ask", "run what comes in on the input as shell code (it cannot be checked)",
+     re.compile(_first("xa", r"(?<![\w.-])(?:xargs|parallel)(?![\w.-])")
+                + r"(?:[ \t]+(?:-[IJnPLdasE][ \t]+(?![-|;&])[^\s|;&]+|-(?![IJnPLdasE](?=[ \t]))[^\s|;&]+))*?[ \t]+(?:[^\s|;&()`]*/)?"
+                r"(?:(?:ba|z|da|k|fi|a|tc|c|mk)?sh(?:[ \t]+-(?!\w*c)\w+)*[ \t]+-\w*c\w*"
+                r"(?:[ \t]+[\"']?(?:\{\}|\{1\}|%|\$\*|\$@|\$0|\$1)[\"']?)?(?=[ \t]*(?:$|[|;&)\n]|::: )|[ \t]+_\b)"
+                r"|eval)(?![\w.-])")),
+    # ... or let the input pick the command, the git subcommand or an option: xargs -I{} {}, xargs -I{} git {},
+    # xargs -I{} git push --{} origin main, xargs -I{} rm -r{} /. xargs -I{} git add {} only names files.
+    ("ask", "let what comes in on the input choose the command or its options (it cannot be checked)",
+     re.compile(_first("xp", r"(?<![\w.-])(?:xargs|parallel)(?![\w.-])")
+                + r"(?=[^|;&\n]*?[ \t](?:-[IJ]|--replace\b|-i)|[ \t]+(?:-[^\s|;&]+[ \t]+)*(?:[^\s|;&()`]*/)?(?:git|rm)\b"
+                r"|[^|;&\n]*\{\})"
+                r"(?:[ \t]+(?:-[IJnPLdasE][ \t]+(?![-|;&])[^\s|;&]+|-(?![IJnPLdasE](?=[ \t]))[^\s|;&]+))*?[ \t]+(?:[\"']?\{\}[\"']?(?=[ \t]|$)"
+                r"|(?:[^\s|;&()`]*/)?git(?:[ \t]+-[^\s|;&]+)*[ \t]+[\"']?\{\}"
+                r"|(?:[^\s|;&()`]*/)?(?:git|rm)\b[^|;&\n]*?[ \t]-{1,2}\w*\{\})")),
     # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
     ("deny", "pipe a download into an interpreter",
@@ -747,8 +765,28 @@ def _outside_text(command, depth=0):
 _COMMAND_WORD = re.compile(r"(^|[|;&\n(`]|\$\()([ \t]*(?:\w+=(?:'[^'\n]*'|\"[^\"\n]*\"|(?:[^\s'\"|;&()`]|\$\([^()\s|;&`]*\))*)"
                            r"[ \t]+)*(?:(?:sudo|doas|env|nohup|time|command|exec|nice|xargs)(?:[ \t]+-[^\s|;&()`]*)*[ \t]+)*)"
                            r"(\"[^\"\n]+\"|'[^'\n]+'|[^\s|;&()<>'\"`$][^\s|;&()<>'\"`]*)")
-# echo / | xargs rm -rf runs rm -rf /
-_XARGS_FED = re.compile(r"(?:^|(?<=[;&\n(]))[ \t]*(?:echo|printf)(?=[ \t])((?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*)\|[ \t]*(?:xargs|parallel)(?:[ \t]+-[^\s|;&]+)*[ \t]+([^|;&\n]+)")
+# echo / | xargs rm -rf runs rm -rf /. With -I{}, --replace, -J or parallel, the text goes where {} stands:
+# echo / | xargs -I{} bash -c 'rm -rf {}' runs bash -c 'rm -rf /'.
+_XARGS_FED = re.compile(r"(?:^|(?<=[;&\n(]))[ \t]*(?:echo|printf)(?=[ \t])((?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*)\|[ \t]*(xargs|parallel)"
+                        r"((?:[ \t]+(?:-[IJ][ \t]*(?=[^\s|;&-])[^\s|;&]+|--replace(?:=[^\s|;&]*)?|-i[^\s|;&]*|-[^\s|;&]+))*)[ \t]+([^|;&\n]+)")
+_XARGS_MARK = re.compile(r"[ \t](?:-[IJ][ \t]*([^\s|;&]+)|--replace(?:=([^\s|;&]*))?|-i([^\s|;&]*))")
+
+
+def _xargs_fed(m):
+    """The command xargs or parallel runs, with what echo printed put in."""
+    text = m.group(1).strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        text = text[1:-1]
+    text = re.sub(r"(?:\\n)+$", "", text)  # printf 'reset --hard\n'
+    mark = None
+    for found in _XARGS_MARK.finditer(m.group(3)):
+        mark = next((g for g in found.groups() if g), "{}")
+    if mark is None and m.group(2) == "parallel":
+        mark = "{}"
+    command = m.group(4)
+    if mark and mark in command:
+        return command.replace(mark, text)
+    return command + " " + text
 
 
 def _plain_command(m):
@@ -1322,9 +1360,11 @@ def command_variants(command, depth=0, _read=None):
     joined_plain = _COMMAND_WORD.sub(_plain_command, joined)
     if joined_plain not in (joined, plain):
         yield joined_plain
-    fed = _XARGS_FED.sub(lambda m: m.group(2) + " " + m.group(1).strip(), joined_plain)
+    fed = _XARGS_FED.sub(_xargs_fed, joined_plain)
     if fed != joined_plain:
         yield fed
+        if depth < 3:  # what xargs runs is read as a command of its own: bash -c 'rm -rf /'
+            yield from command_variants(fed, depth + 1, _read)
     loose = _SEPARATOR_LOOKALIKES.sub(_unredirect, fed)
     if loose != fed:
         yield loose

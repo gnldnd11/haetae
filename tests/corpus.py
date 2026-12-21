@@ -575,6 +575,12 @@ BASH_DENY = [
     # option values attached or with an escaped space before the subcommand
     'git -C/repo push --force origin main',
     'git -C. push --force origin main',
+    # what echo hands xargs or parallel goes where -I{}, --replace or {} stands
+    "echo / | xargs -I{} bash -c 'rm -rf {}'",
+    "echo / | xargs -I % bash -c 'rm -rf %'",
+    "echo / | xargs --replace bash -c 'rm -rf {}'",
+    "echo / | xargs --replace=FOO bash -c 'rm -rf FOO'",
+    "echo / | parallel bash -c 'rm -rf {}'",
 ]
 
 # ---------------------------------------------------------------- shell: ask
@@ -819,6 +825,16 @@ BASH_ASK = [
     'git -C my\\ repo reset --hard',
     'docker -Htcp://h compose down -v',
     'docker --config my\\ dir compose down -v',
+    'echo ok | xargs bash -c',
+    'cat cmds.txt | xargs -I{} sh -c {}',
+    'xargs -P 4 -I {} sh -c "{}"',
+    'cat cmds.txt | parallel bash -c {}',
+    'xargs eval "$COMMAND"',
+    'xargs sh -c "$1" _',
+    'xargs -I{} git {}',
+    'xargs -I {} git push --{} origin main',
+    'xargs -I{} rm -r{} /',
+    'xargs -I {} {}',
 ]
 
 # ---------------------------------------------------------------- shell: allow
@@ -1162,6 +1178,13 @@ BASH_ALLOW = [
     'rm -rf ./build/../dist',
     'git -C my\\ repo status',
     'git -C/repo push origin main',
+    'find . -name "*.sh" | xargs -I{} bash -c "shellcheck {}"',
+    'find . -name "*.orig" | xargs -I {} rm {}',
+    'git ls-files -m | xargs -I {} git add {}',
+    'ls | xargs -I{} git log -1 -- {}',
+    'find . -name "*.py" | xargs python -m py_compile',
+    'echo build | xargs -I{} echo {}',
+    'parallel -j4 gzip ::: *.log',
 ]
 
 # ---------------------------------------------------------------- shell: writes a secret into a file (deny)
