@@ -320,7 +320,13 @@ _FIND_NARROW = (r"(?<!-not)(?<!!)(?<![ \t])[ \t]+-(?:i?name|i?path|i?wholename|i
 # Words that run the word after them, as after a pipe: find . -exec sudo -u root rm -rf {} ;, -exec env A=1 rm,
 # -exec busybox rm, -exec command rm. env also takes NAME=value words.
 _EXEC_VIA = r"(?:(?:[^\s|;&()`]*/)?" + _RUNS_NEXT + r"(?:\w+=[^\s|;&()`]*[ \t]+)*){0,8}"
-_FIND_DELETE = r"[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?rm\b)"
+# find's list piped to xargs rm deletes what find reaches, as -delete does: find . -print0 | xargs -0 rm -rf.
+# xargs options that take a value take it whole (-n 50, -P4, -I {}), so the word after them is not read as the command.
+_XARGS_RM = (r"\|(?!\|)[ \t]*" + _EXEC_VIA + r"(?:\S*/)?xargs\b"
+             r"(?:[ \t]+(?:-[nPLIsdEJ][ \t]*[^\s|;&-][^\s|;&]*|--[\w-]+(?:=[^\s|;&]*)?|-[^\s|;&]+))*[ \t]+"
+             + _EXEC_VIA + r"(?:\S*/)?rm\b")
+_FIND_DELETE = (r"(?:[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?rm\b)"
+                r"|[^|;&\n]*" + _XARGS_RM + r")")
 _BEFORE_ACTION = r"(?:(?![ \t]-(?:delete|exec(?:dir)?)\b)[^|;&\n])*?"
 _FIND_WIDE = (r"(?:(?!" + _BEFORE_ACTION + _FIND_NARROW + r")"
               r"|(?=(?:\\?\((?:[^()\\|;&\n]|\\[^()|;&\n])*\\?\)|(?![ \t]-(?:delete|exec(?:dir)?)\b|\\?\()[^|;&\n])*?[ \t]-or?"
@@ -1712,7 +1718,7 @@ _UNREAD_NAME = re.compile(
     # at most eight wrappers, each with at most eight options: an option that took {env would run every reading
     # from that { on through the rest of the chain
     r"(?:(?:(?:sudo|doas|exec|command|builtin|coproc|nohup|env|nice|ionice|stdbuf|caffeinate|watch|setsid|time|eval"
-    r"|xargs|strace|ltrace|unbuffer)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+"
+    r"|xargs|parallel|busybox|strace|ltrace|unbuffer)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+"
     r"|(?:chroot|flock|taskset)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+[^\s$`;&|()-][^\s$`;&|()]*[ \t]+"
     r"|timeout(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?![-\d])[^\s$`;&|()]+)?){0,8}[ \t]+\d[^\s;&|()`]*[ \t]+)"
     r"(?:" + _UNREAD_ASSIGN + r")*){0,8}"

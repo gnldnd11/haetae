@@ -177,7 +177,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 1,464 cases, covering both what must be caught and what must not: 1,240 for the hooks, 166 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,484 cases, covering both what must be caught and what must not: 1,260 for the hooks, 166 for the scan rules and 58 for the workflow check.
 - The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
@@ -255,6 +255,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | `find -exec` through a word that runs the next one (`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`) got past the delete rules, and `find` handing secret files to a reader (`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`) was not asked about | comparison with cc-safety-net |
 | A review finding could join two flaws in one title ("Review update has no ownership check and accepts operator objects as _id"), so only one of them counted and only one would be fixed. The rule against it was only in the reviewer's instructions. `haetae merge` now names such a title, and the review splits it and merges again | Juice Shop results |
 | A finding could point at the route registration or the loop around it while the flaw sat lines below (`server.ts:504` against 515 for the role taken from the request at registration), and a check by place missed it. When a finding's quoted evidence is found once in its file and the line points elsewhere, `haetae merge` now moves the finding to the quote | Juice Shop results |
+| `find` piped to `xargs rm` was not read as deleting what find reaches: `find / \| xargs rm -rf` and `find ~ -type f \| xargs rm` passed, and `find . -print0 \| xargs -0 rm -rf` was not asked about. It now gets the same verdict as `find … -delete`. A command name filled in by the shell after `parallel` or `busybox` (`parallel r$(printf m) -rf ::: /`) is now guessed as it is after `xargs` | comparison with cc-safety-net |
 
 To run them yourself:
 
