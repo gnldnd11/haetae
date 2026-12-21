@@ -253,6 +253,7 @@ flowchart LR
 | `GIT_SSH=./x git push`、`GIT_SSH_COMMAND=./x git fetch`、`git -c core.sshCommand=./x fetch`、`core.fsmonitor`、`diff.external`、パスを指定した `credential.helper` のように git にプログラムを実行させる設定を確認せず、`git -- reset --hard`、`git -C $(printf /tmp) reset --hard`、`git push origin main:+main` が規則をすり抜けた。`GIT_SSH_COMMAND="ssh -i …"` はそのまま通します | cc-safety-net との比較 |
 | プロジェクト外のフォルダの `rm -r`(`rm -rf ../old`、`rm -rf ~/.npm/_cacache`、`rm -rf /srv/data/old`)を確認していなかった。ルート、ホームフォルダそのもの、システムフォルダだけを見ていた。今は `/tmp`、`/var/tmp`、`/var/folders` の下でなければ確認します。`rm -rf ~/.cache/pip` のような日常の掃除も確認します | cc-safety-net との比較 |
 | 次の語を実行する語を挟んだ `find -exec`(`find . -exec sudo rm -rf {} ;`、`-exec env rm`、`-exec busybox rm`、`find / -exec env rm -rf {} +`)が削除の規則をすり抜け、秘密ファイルを選んで読み取りコマンドに渡す `find`(`find . -name .env -exec cat {} \;`、`find ~/.ssh -type f -exec cat {} +`)を確認していなかった | cc-safety-net との比較 |
+| レビューの指摘 1 件が 1 つのタイトルに欠陥を 2 つまとめることがあった("Review update has no ownership check and accepts operator objects as _id")。その場合、点数に入るのも修正されるのも片方だけになる。これを防ぐ規則はレビュアーの指示にしかなかった。今は `haetae merge` がそのようなタイトルを指摘し、レビューが 2 件に分けて merge し直します | Juice Shop の結果 |
 
 自分で実行するには:
 

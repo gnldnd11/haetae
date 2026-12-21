@@ -27,11 +27,13 @@ Scope: `$ARGUMENTS` (empty means uncommitted changes; if there are none, or this
           If you cannot start subagents, review the batches one after another yourself and write each `review-N.json` the same way.
        3. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" merge --plan`.
           If it names a `review-N.json` with problems, fix only those fields in that file and run it again, at most twice.
+          If it names a finding that names two flaws, split it in the `review-N.json` it names into two findings, each with its own CWE and line (or, if it is one flaw, keep only that flaw in the title), and run it again. Do this once.
           If it says files were not read, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" plan --unread`, start a subagent for each new batch it prints in the same way, and run `merge --plan` again. Do this once.
           Then go to step 5.
 3. Write the result to `.haetae/review.json` with the Write tool, in the shape described under "Output for /haetae:review". Use file paths relative to the current directory.
 4. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" merge .haetae/review.json`.
    If it prints validation errors, fix only the fields it names and run merge again.
+   If it names a finding that names two flaws, split it into two findings, each with its own CWE and line (or, if it is one flaw, keep only that flaw in the title), and merge again.
    If it prints files that were not read, read them now (not the ones `plan` left out for size), add what they show to `.haetae/review.json`, update `coverage`, and merge again.
    Do this at most twice; whatever is still unread stays listed.
 5. Your final answer, in the user's language:

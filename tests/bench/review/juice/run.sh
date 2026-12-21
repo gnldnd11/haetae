@@ -3,6 +3,8 @@
 # The source is fetched at a fixed commit, the marks and the answers in it are taken out (prep.py), and four sessions
 # review four parts of it at once. The score counts the maintainers' marked lines that a finding lands on.
 # Usage: MODELS="sonnet opus" bash tests/bench/review/juice/run.sh   (needs git and network; uses API credits)
+# SCOPES=routes runs one session on that part alone and scores only the flaws marked in it (8 of the 33, among them the
+# two that 0.6.11 joined in one finding), for about a quarter of the cost. Several parts go on separate lines.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
@@ -19,6 +21,11 @@ if [ ! -d "$OUT/src" ]; then
 fi
 "$PY" -I "$HERE/prep.py" "$OUT/src" "$OUT/clean" "$OUT/truth.json" || exit 1
 
+ALL='server.ts app.ts lib models
+routes
+frontend/src/app
+data/static infrastructure terraform'
+
 for MODEL in $MODELS; do
   i=0
   while IFS= read -r SCOPE; do
@@ -28,14 +35,12 @@ for MODEL in $MODELS; do
     cp -R "$OUT/clean" "$RUN"
     (cd "$RUN" && "$CLAUDE" -p --plugin-dir "$ROOT" --model "$MODEL" --max-budget-usd 8 \
       --output-format stream-json --verbose "/haetae:review $SCOPE" </dev/null >"$RUN.jsonl" 2>"$RUN.err") &
-  done <<'SCOPES'
-server.ts app.ts lib models
-routes
-frontend/src/app
-data/static infrastructure terraform
+  done <<SCOPES
+${SCOPES:-$ALL}
 SCOPES
   wait
   echo "== $MODEL"
-  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/$MODEL"-*/.haetae/review.json --out "$OUT/$MODEL-score.json"
+  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/$MODEL"-*/.haetae/review.json --out "$OUT/$MODEL-score.json" \
+    ${SCOPES:+--scope $SCOPES}
 done
 echo "transcripts: $OUT"

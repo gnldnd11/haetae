@@ -107,6 +107,54 @@ def finding(**over):
     return {"findings": [f]}
 
 
+# Titles that join two flaws, and titles of one flaw that look like it. The first is the Juice Shop finding that held
+# forgedReview and noSqlReviews in 0.6.11; the second is the example in agents/security-reviewer.md.
+JOINED_TITLES = [
+    "Review update has no ownership check and accepts operator objects as _id",
+    "Any user can delete any comment, and the comment id goes into the query unescaped",
+    "Passwords are hashed with MD5 and any password length is accepted",
+    "Hard-coded JWT key and missing signature verification on tokens",
+    "Search builds SQL from input; results render unescaped HTML (XSS)",
+    "Login has no rate limit and SQL injection in the username",
+    "리뷰 수정에 소유자 검사가 없고 _id에 연산자 객체를 받음",
+    "댓글 삭제에 권한 검사가 없으며 댓글 id가 SQL 쿼리에 그대로 들어감",
+    "비밀번호를 MD5로 저장하고 길이 제한도 없음",
+    "レビュー更新に所有者チェックがなく、_id に演算子オブジェクトを受け付ける",
+]
+ONE_FLAW_TITLES = [
+    "Any user can read another user's order, card number included",
+    "Search keyword goes straight into SQL, letting any user read every order",
+    "Admin routes have no authentication and no role check",
+    "SQL injection in search and in the sort parameter",
+    "JWT is decoded without verification, so anyone can act as another user",
+    "Login accepts any password length, and common passwords",
+    "No rate limit on password reset; security answers can be brute-forced",
+    "Basket ID from the request is trusted, so any user can view and change another user's basket",
+    "NoSQL operator injection in order tracking and review lookup",
+    "Anyone can upload any file type and it is served as HTML",
+    "Metrics endpoint reachable without login and exposes process data",
+    "Open redirect: the allowlist check matches any URL that contains an allowed one",
+    "관리자 API에 인증과 권한 검사가 없음",
+    "로그인 실패 횟수 제한이 없고 계정 잠금도 없음",
+    "JWT를 서명 검증 없이 읽어서 누구나 다른 사용자로 행세할 수 있음",
+    "파일 이름으로 경로 조작이 가능해 서버의 아무 파일이나 읽음",
+    "검색어가 SQL에 그대로 들어감",
+]
+
+
+class JoinedTitles(unittest.TestCase):
+    def test_joined(self):
+        for t in JOINED_TITLES:
+            self.assertTrue(haetae.joined_kinds(t), t)
+
+    def test_one_flaw(self):
+        titles = ONE_FLAW_TITLES[:]
+        for name in ("findings.review.json", "findings.review.en.json"):
+            titles += [f["title"] for f in json.loads(read(os.path.join(APP, name)))["findings"]]
+        for t in titles:
+            self.assertIsNone(haetae.joined_kinds(t), t)
+
+
 class Validate(unittest.TestCase):
     def test_example_is_valid(self):
         with open(REVIEW, encoding="utf-8") as fh:
@@ -355,6 +403,19 @@ class ReportAndRepro(InTempDir):
                 if f["id"].startswith("F-"):
                     self.assertEqual((f["source"], f["status"], f["confidence"]), ("review", "open", "suspected"))
 
+    def test_merge_names_joined_findings(self):
+        data = {"findings": [{"id": "F-01", "severity": "high", "location": {"file": "a.ts", "line": 3}, "cwe": "CWE-639",
+                              "title": "Review update has no ownership check and accepts operator objects as _id"},
+                             {"id": "F-02", "severity": "high", "location": {"file": "a.ts", "line": 9}, "cwe": "CWE-89",
+                              "title": "Search keyword goes straight into SQL"}]}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertEqual(rc, 0, out)  # saved all the same: the reviewer splits it and merges again
+        self.assertIn('r.json: F-01 "Review update has no ownership check', out)
+        self.assertIn("(access control; injection)", out)
+        self.assertNotIn("F-02 \"", out)
+
     def test_coverage_shown_then_dropped(self):
         data = json.loads(read(REVIEW))
         data["coverage"] = {"files": 7, "read": 6, "unread": ["src/legacy.py"]}
@@ -503,6 +564,16 @@ class ReviewPlan(InTempDir):
         self.assertEqual(rc, 0, out)
         self.assertEqual(haetae.load()["coverage"]["unread"], [])
         self.assertIn("every file was read", run("plan", "--unread", "--lang", "en")[1])
+
+    def test_merge_plan_names_joined_findings(self):
+        run("plan", "--max-bytes", "60")
+        n = len(haetae.load_plan()["batches"])
+        joined = dict(self.finding("routes/order.ts", 9), title="리뷰 수정에 소유자 검사가 없고 _id에 연산자 객체를 받음")
+        self.write(2, [joined])
+        rc, out = run("merge", "--plan", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(haetae.batch_path(2) + ": F-01", out)
+        self.assertEqual(len([f for f in haetae.load()["findings"] if f["source"] == "review"]), 1)
 
     def test_merge_plan_reports_bad_batch(self):
         run("plan", "--max-bytes", "100")
