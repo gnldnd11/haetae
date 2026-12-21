@@ -41,7 +41,7 @@ for KIND in $WHICH; do
       --config p/terraform --config p/docker-compose --json -o "$OUT/semgrep.json" "$OUT/clean"
     "$PY" -I "$HERE/baselines.py" semgrep "$OUT/semgrep.json" "$OUT/clean" >"$OUT/semgrep-findings.json"
     echo "== semgrep"
-    "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/semgrep-findings.json"
+    "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/semgrep-findings.json" --out "$OUT/semgrep-score.json"
     ;;
   plain)
     i=0
@@ -60,7 +60,7 @@ $SCOPES
 EOF
     wait
     echo "== plain $MODEL"
-    "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/plain-$MODEL"-*/findings.json
+    "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/plain-$MODEL"-*/findings.json --out "$OUT/plain-$MODEL-score.json"
     ;;
   secreview)
     rm -rf "$OUT/secreview-$MODEL"-*  # results of an earlier run must not join this one
@@ -89,7 +89,7 @@ EOF
     OK=$(cat "$OUT/secreview-$MODEL"-*.status | grep -c '^ok$')
     echo "== /security-review $MODEL: $OK of $N parts reviewed their diff"
     grep -v '^ok$' "$OUT/secreview-$MODEL"-*.status
-    "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/secreview-$MODEL"-*.findings.json
+    "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/secreview-$MODEL"-*.findings.json --out "$OUT/secreview-$MODEL-score.json"
     "$PY" -I -c 'import json, sys; n = sum(len(json.load(open(p)).get("unlocated", [])) for p in sys.argv[1:]); print(f"unlocated findings (not scored): {n}")' "$OUT/secreview-$MODEL"-*.findings.json
     [ "$OK" -eq "$N" ] || FAILED=1
     ;;

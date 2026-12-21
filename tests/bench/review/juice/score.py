@@ -1,4 +1,4 @@
-"""Score /haetae:review on the cleaned Juice Shop. Usage: python score.py <truth.json> <review.json>...
+"""Score /haetae:review on the cleaned Juice Shop. Usage: python score.py <truth.json> <review.json>... [--out <score.json>]
 
 A flaw is found when a finding is in one of its files within `window` lines of a marked line.
 Juice Shop gives no CWE, so only the place counts: read the matched titles before quoting a number,
@@ -8,15 +8,24 @@ hand). Each finding counts for one flaw at most, and the pairing that finds the 
 Two counts are printed. "marked" is every flaw the maintainers mark. "code flaws" leaves out the
 puzzles that are not defects in code (hidden pages, leftover addresses on a list) and counts the
 guessable security questions in one data file as the one design flaw they are.
+
+--out writes every flaw with found or missed and the finding that matched, for both counts, so a run's misses can
+be read later without its transcripts. Keep that file next to the run's row in results.md.
 """
 import json
 import re
 import sys
 
-truth = json.load(open(sys.argv[1], encoding="utf-8"))
+args = sys.argv[1:]
+out = None
+if "--out" in args:
+    at = args.index("--out")
+    out = args[at + 1]
+    del args[at:at + 2]
+truth = json.load(open(args[0], encoding="utf-8"))
 win = truth["window"]
 findings = []
-for path in sys.argv[2:]:
+for path in args[1:]:
     try:
         findings += json.load(open(path, encoding="utf-8"))["findings"]
     except (OSError, ValueError, KeyError):
@@ -71,6 +80,18 @@ def code_flaws(flaws):
     return out
 
 
+def record(flaws, got):
+    rows = []
+    for k, flaw in enumerate(flaws):
+        row = {"id": flaw["id"], "at": flaw["at"], "found": k in got}
+        if k in got:
+            f = findings[got[k]]
+            file, line = where(f)
+            row["finding"] = {"title": f.get("title"), "cwe": f.get("cwe"), "file": file, "line": line}
+        rows.append(row)
+    return rows
+
+
 marked = truth["flaws"]
 got = match(marked)
 print(f"marked: found {len(got)}/{len(marked)}, findings {len(findings)}, not on a marked line {len(findings) - len(got)}")
@@ -81,4 +102,13 @@ for k, flaw in enumerate(marked):
     else:
         print(f"  MISSED {flaw['id']}")
 code = code_flaws(marked)
-print(f"code flaws: found {len(match(code))}/{len(code)}")
+code_got = match(code)
+print(f"code flaws: found {len(code_got)}/{len(code)}")
+for k, flaw in enumerate(code):
+    if k not in code_got:
+        print(f"  MISSED {flaw['id']}")
+if out:
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump({"window": win, "findings": len(findings),
+                   "marked": record(marked, got), "code_flaws": record(code, code_got)}, fh, ensure_ascii=False, indent=1)
+    print(f"per-flaw record: {out}")
