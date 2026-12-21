@@ -109,7 +109,7 @@ curl -i \
 | 워크플로우 쓰기 | `run:` 안의 `${{ github.event.issue.title }}` 처럼 외부인이 쓴 글이 명령이 되거나, `pull_request_target` 에서 PR 코드를 받아 오는 GitHub Actions 변경은 먼저 확인을 받아요 |
 | 명령 실행 | `curl \| sh`, `curl \| python3`, `rm -rf ~`, `chmod 777`, 리버스 셸, 자격증명 외부 전송, `--no-verify`, 강제 push, 디스크 덮어쓰기(`dd`, `mkfs`), 포크 폭탄. `bash -c`, `python -c`, `node -e`, `awk system()` 으로 감싸거나 `$'\x72\x6d'`, `RM`(macOS·Windows 는 대소문자를 가리지 않아요), `"C:\...\git.exe"` 처럼 바꿔 써도 막아요. `find / -delete`, `echo / | xargs rm -rf`, `parallel` 로 넘기는 것도 막아요. 변수(`x=rm; $x -rf /`), `${IFS}`, 중괄호(`{rm,-rf,/}`), 따옴표 조각(`rm "-"rf ~`)으로 지어도 셸이 채워 넣는 대로 읽어 막고, 읽을 수 없는 값에서 온 명령 이름(`read x; $x -rf /`)은 물어보고, `base64 -d \| sh` 처럼 풀거나 바꾼 글을 셸에 넘기면 확인을 받아요. `git -c alias.x=…` 처럼 명령줄에서 정한 git alias 는 어떤 명령이든 숨길 수 있어서 먼저 확인을 받아요. 받은 스크립트를 저장해서 바로 실행하면(`curl -o x.sh … && bash x.sh`) 먼저 확인을 받아요 |
 | 비밀 파일 읽기 | `.env`, 개인키, 자격증명 파일을 Read, Grep, `cat` 으로 읽거나 `git add` 로 커밋에 넣기 전에 확인을 받아요. `.env.example` 같은 견본은 그냥 통과해요 |
-| 작업 날리기 | `git reset --hard`, `git clean -f`, `git checkout .` 이나 `HEAD <경로>`, `git switch -f`, `git restore`, `git stash drop`, `git rm -f`, `rm -rf .`, `find . -delete`(경로 없는 `find -delete` 도), `shred`, 원격 브랜치 삭제, `git reflog delete`, `git gc --prune=now`, Docker 볼륨 삭제 전에 확인을 받아요. git 이 받아 주는 `--forc` 같은 줄인 옵션도 알아봐요 |
+| 작업 날리기 | `git reset --hard`, `git clean -f`, `git checkout .` 이나 `HEAD <경로>`, `git switch -f`, `git restore`, `git stash drop`, `git rm -f`, `rm -rf .`, 프로젝트 밖 폴더의 `rm -r`(`../old`, `~/.cache/pip`, 임시 폴더가 아닌 절대 경로), `find . -delete`(경로 없는 `find -delete` 도), `shred`, 원격 브랜치 삭제, `git reflog delete`, `git gc --prune=now`, Docker 볼륨 삭제 전에 확인을 받아요. git 이 받아 주는 `--forc` 같은 줄인 옵션도 알아봐요 |
 | 안전장치 끄기 | `claude plugin disable haetae`, `--dangerously-skip-permissions`, 셸 명령으로 Claude Code 설정 파일을 고치는 것은 먼저 확인을 받아요. 파일 도구로 고칠 때는 훅, 해태, 샌드박스를 끄거나 권한을 넓히는 변경(`disableAllHooks`, `bypassPermissions`, `Bash(*)`), deny·ask 규칙을 지우거나 모든 명령에 끼어드는 환경변수(`BASH_ENV`, `PYTHONPATH`)를 넣는 변경만 물어요 |
 | 의존성 추가 | npm·PyPI 에 없는 이름(AI 가 지어낸 패키지)과 악성으로 등록된 패키지는 차단. 나머지는 취약점과 다운로드 수를 알려 주고 사용자에게 확인 |
 | 웹·MCP 결과, 파일, 명령 출력 읽기 | 숨어 있는 지시문을 찾으면 에이전트에게 따르지 말라고 알림. 받아 온 저장소의 README 나 `curl` 로 받은 페이지도 봐요 |
@@ -177,7 +177,7 @@ flowchart LR
 
 ## 얼마나 믿을 수 있나요
 
-- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,419개 사례로 시험하고 있어요. 훅 1,195개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,441개 사례로 시험하고 있어요. 훅 1,217개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
 - KISA 번호는 KISA 원문 세 권(「소프트웨어 보안약점 진단가이드(2021)」, 「Python·JavaScript 시큐어코딩 가이드(2023 개정본)」)과 49개 항목을 한 줄씩 대조했어요. 항목 이름과 순서가 원문과 같고, 원문이 항목마다 인용한 CWE 로 단 결과를 받아요(2021년판이 다른 항목의 참고자료를 잘못 옮겨 적은 한 곳은 빼요). 시험이 매번 확인해요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
@@ -251,6 +251,7 @@ flowchart LR
 | `echo / \| xargs -I{} bash -c 'rm -rf {}'` 처럼 xargs·parallel 이 받은 글을 `{}` 자리에 넣어 셸에 넘기면 통과했고, `xargs bash -c`, `xargs -I{} sh -c {}`, `xargs -I{} git {}` 처럼 입력이 셸 코드나 명령·옵션이 되는 꼴도 묻지 않았음. 지금은 echo 가 넘긴 글을 그 자리에 넣어 읽고, 읽을 수 없는 입력이 코드가 되면 확인을 받아요 | cc-safety-net 과 비교 |
 | `curl -d @.npmrc`, `curl -F f=@.pypirc`, `curl -T ~/.codex/auth.json` 처럼 .ssh·.aws·.env·.netrc 말고 다른 비밀 파일을 보내면 통과했고, Codex·Claude Code·gh·Vault·cargo 가 홈 폴더에 두는 토큰 파일과 `*.key` 는 읽어도 묻지 않았음 | cc-safety-net 과 비교 |
 | `GIT_SSH=./x git push`, `GIT_SSH_COMMAND=./x git fetch`, `git -c core.sshCommand=./x fetch`, `core.fsmonitor`, `diff.external`, 경로를 준 `credential.helper` 처럼 git 이 프로그램을 돌리게 하는 설정을 묻지 않았고, `git -- reset --hard`, `git -C $(printf /tmp) reset --hard`, `git push origin main:+main` 이 규칙을 빠져나갔음. `GIT_SSH_COMMAND="ssh -i …"` 는 그대로 둬요 | cc-safety-net 과 비교 |
+| 프로젝트 밖 폴더의 `rm -r`(`rm -rf ../old`, `rm -rf ~/.npm/_cacache`, `rm -rf /srv/data/old`)을 묻지 않았음. 루트, 홈 폴더 자체, 시스템 폴더만 봤어요. 이제 `/tmp`, `/var/tmp`, `/var/folders` 아래가 아니면 물어요. `rm -rf ~/.cache/pip` 같은 일상 정리도 물어요 | cc-safety-net 과 비교 |
 
 직접 돌려 보려면:
 

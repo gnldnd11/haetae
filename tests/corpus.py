@@ -864,6 +864,29 @@ BASH_ASK = [
     # options before the subcommand that the rules could not read past
     'git -- reset --hard',
     'git -C $(printf /tmp) reset --hard',
+    # a folder outside the project: climbing out, under the home folder, or an absolute path but the temp folders.
+    # These were allowed before 0.7.5; they are still never blocked. ~/1>&2 is the path ~/1
+    "rm -rf ~/1>&2",
+    'rm -rf /Users/alice/project/dist',
+    'rm -rf ~/.cache/pip',
+    'rm -rf "$HOME/.cache/x"',
+    'rm -rf ~/{a,b}',
+    'dir=~; dir=$dir/proj; rm -rf $dir',
+    '[ -n "$CI" ] && ROOT=/ || ROOT=$HOME/w; rm -rf $ROOT/*',
+    'D=~; rm -rf $D/.cache',
+    'rm -rf ~/proj/../proj-old/build',
+    'rm -rf ../old-build',
+    'rm -r ../other/dist',
+    'rm -rf "../shared/cache"',
+    'rm -rf $HOME/.npm/_cacache',
+    'rm -rf ${HOME}/.gradle/caches',
+    'rm -Rf ~/Library/Caches/app',
+    'rm --recursive /opt/app/cache',
+    'rm -rf /srv/data/old',
+    'sudo rm -rf /var/lib/docker/tmp',
+    'rm -rf /home/dev/project/node_modules',
+    'rm -r -f /mnt/backup/2024',
+    'rm -rf build /data/cache',
 ]
 
 # ---------------------------------------------------------------- shell: allow
@@ -881,10 +904,9 @@ BASH_ALLOW = [
     "diff <(ls a) <(ls b)",
     "cat a.ps1 | pwsh -c -",
     "command -v sh",
-    # a lone \; ends find -exec; ~/1>&2 is the path ~/1
+    # a lone \; ends find -exec
     "find /tmp -user me -exec rm -rf {} \\; -newer /etc/hosts",
     "find /tmp/build -mindepth 1 -exec rm -rf {} \\; -o -path / -prune",
-    "rm -rf ~/1>&2",
     "time sh build.sh",
     "nohup sh run.sh &",
     "echo hi | timeout 5 cat",
@@ -1012,7 +1034,6 @@ BASH_ALLOW = [
     'rm -rf build',
     'rm -rf ./node_modules',
     'rm -rf /tmp/haetae-test',
-    'rm -rf /Users/alice/project/dist',
     'rm -f ~/.cache/tool/lock',
     'rm -rf "$TMPDIR/x"',
     'dd if=/dev/sda of=disk.img',
@@ -1024,8 +1045,6 @@ BASH_ALLOW = [
     'docker compose down --volumes=false',
     'docker volume ls',
     "git commit -m 'fix'",
-    'rm -rf ~/.cache/pip',
-    'rm -rf "$HOME/.cache/x"',
     'f() { echo hi; }; f',
     # quoted text is not expanded, comments are not run (ArmorCode's tests, MIT)
     "rm -f '$HOME>bak'",
@@ -1147,19 +1166,15 @@ BASH_ALLOW = [
     'rm -rf ./build/*/',
     'B=main; git push origin $B',
     'cd ~/proj && rm -rf {dist,build}',
-    'rm -rf ~/{a,b}',
     '(export D=/Users); rm -rf $D/build',
     "printf 'cat README.md' | bash",
     # a variable set again to what cannot be read here is forgotten, not kept at its old value
     'D=/; D=$(pwd)/build; rm -rf $D',
-    'dir=~; dir=$dir/proj; rm -rf $dir',
-    '[ -n "$CI" ] && ROOT=/ || ROOT=$HOME/w; rm -rf $ROOT/*',
     'x=/; for x in build dist; do rm -rf $x; done',
     'x=/; read -r x; rm -rf "$x"',
     '(cd x; T=/Users); rm -rf $T/b',
     'x=/; unset x; rm -rf $x/tmp',
     'T=/tmp; rm -rf $T/*',
-    'D=~; rm -rf $D/.cache',
     # a function body runs only when it is called, and calling it forgets what it sets
     'OUT=build; reset() { OUT=/; }; rm -rf $OUT/*',
     'OUT=/; setup() { OUT=build; }; setup; rm -rf $OUT/*',
@@ -1203,7 +1218,6 @@ BASH_ALLOW = [
     'sudo -u app ls | bash -n',
     "rm -f '.[ab]'",
     'rm -f .\\[!.]*',
-    'rm -rf ~/proj/../proj-old/build',
     'rm -rf ./build/../dist',
     'git -C my\\ repo status',
     'git -C/repo push origin main',
@@ -1226,6 +1240,17 @@ BASH_ALLOW = [
     'GIT_EDITOR=true git rebase --continue',
     'git push origin feature:main',
     'parallel -j4 gzip ::: *.log',
+    # temp folders, a path that stays inside, a single file, and where output goes are not a folder outside the project
+    'rm -rf /tmp/build-1',
+    'rm -rf /private/tmp/x',
+    'rm -rf /var/tmp/x',
+    'rm -rf /var/folders/zz/T/x',
+    'rm -rf ./out 2> /dev/null',
+    'rm -rf build > /tmp/log',
+    'rm -rf src/../build',
+    'rm -f ../a.txt',
+    'git rm -r --cached ../shared',
+    'rm -rf $PWD/build',
 ]
 
 # ---------------------------------------------------------------- shell: writes a secret into a file (deny)

@@ -109,7 +109,7 @@ curl -i \
 | ワークフローの書き込み | `run:` の中の `${{ github.event.issue.title }}` のように外部の人が書いた文章がコマンドになったり、`pull_request_target` で PR のコードを取ってきたりする GitHub Actions の変更は、先に確認を求めます |
 | コマンドの実行 | `curl \| sh`、`curl \| python3`、`rm -rf ~`、`chmod 777`、リバースシェル、認証情報の外部送信、`--no-verify`、強制 push、ディスクの上書き(`dd`、`mkfs`)、フォーク爆弾。`bash -c`、`python -c`、`node -e`、`awk system()` で包んだり `$'\x72\x6d'`、`RM`(macOS と Windows は大文字小文字を区別しません)、`"C:\...\git.exe"` のように書き換えたりしても止めます。`find / -delete`、`echo / | xargs rm -rf`、`parallel` に渡すものも止めます。変数(`x=rm; $x -rf /`)、`${IFS}`、波括弧(`{rm,-rf,/}`)、引用符の断片(`rm "-"rf ~`)で組んでもシェルが埋めるとおりに読んで止め、読めない値から来たコマンド名(`read x; $x -rf /`)は確認し、`base64 -d \| sh` のように復号や書き換えをした文をシェルに渡すと確認を求めます。`git -c alias.x=…` のようにコマンドラインで決めた git エイリアスはどんなコマンドでも隠せるので、先に確認を求めます。取ってきたスクリプトを保存してすぐ実行する場合(`curl -o x.sh … && bash x.sh`)は先に確認を求めます |
 | 秘密ファイルの読み取り | `.env`、秘密鍵、認証情報ファイルを Read、Grep、`cat` で読む前や、`git add` でコミットに入れる前に確認を求めます。`.env.example` のような見本はそのまま通します |
-| 作業の破棄 | `git reset --hard`、`git clean -f`、`git checkout .` や `HEAD <パス>`、`git switch -f`、`git restore`、`git stash drop`、`git rm -f`、`rm -rf .`、`find . -delete`(パスのない `find -delete` も)、`shred`、リモートブランチの削除、`git reflog delete`、`git gc --prune=now`、Docker ボリュームの削除の前に確認を求めます。git が受け付ける `--forc` のような短縮オプションも見分けます |
+| 作業の破棄 | `git reset --hard`、`git clean -f`、`git checkout .` や `HEAD <パス>`、`git switch -f`、`git restore`、`git stash drop`、`git rm -f`、`rm -rf .`、プロジェクト外のフォルダの `rm -r`(`../old`、`~/.cache/pip`、一時フォルダ以外の絶対パス)、`find . -delete`(パスのない `find -delete` も)、`shred`、リモートブランチの削除、`git reflog delete`、`git gc --prune=now`、Docker ボリュームの削除の前に確認を求めます。git が受け付ける `--forc` のような短縮オプションも見分けます |
 | ガードを切る | `claude plugin disable haetae`、`--dangerously-skip-permissions`、シェルのコマンドで Claude Code の設定ファイルを書き換えることには先に確認を求めます。ファイルツールでの編集は、フック・haetae・サンドボックスを切る変更や権限を広げる変更(`disableAllHooks`、`bypassPermissions`、`Bash(*)`)、deny・ask ルールを消す変更、すべてのコマンドに割り込む環境変数(`BASH_ENV`、`PYTHONPATH`)を入れる変更だけを確認します |
 | 依存関係の追加 | npm や PyPI に存在しない名前(AI が作り出したパッケージ)と悪性として登録されたパッケージは遮断します。それ以外は既知の脆弱性とダウンロード数を示して確認を求めます |
 | Web・MCP の結果、ファイル、コマンド出力の読み込み | 隠れた指示文を見つけると、エージェントに従わないよう知らせます。取ってきたリポジトリの README や `curl` で取得したページも見ます |
@@ -177,7 +177,7 @@ flowchart LR
 
 ## どこまで信頼できるか
 
-- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 1,419 件の事例で試験しています。フック 1,195 件、スキャンルール 166 件、ワークフロー検査 58 件です。
+- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 1,441 件の事例で試験しています。フック 1,217 件、スキャンルール 166 件、ワークフロー検査 58 件です。
 - KISA 番号は KISA の原文 3 冊(「ソフトウェアセキュリティ弱点診断ガイド(2021)」「Python・JavaScript セキュアコーディングガイド(2023 改訂版)」)と 49 項目を 1 行ずつ照合しました。項目名と順番は原文どおりで、原文が項目ごとに挙げる CWE で付けた結果を受け付けます(2021 年版が別の項目の参考資料を誤って写した 1 か所を除きます)。テストが毎回確認します。
 - Spring PetClinic、Express、Flask、FastAPI、Django、React、LangChain のコード 336 万行に実行したところ、誤って捕まえた秘密情報は 38 件、インジェクションは 1 件でした。残る 38 件の多くは、ドキュメントや試験コードに直接書かれたランダムなキーです。
 - haiku、sonnet、opus、fable の各モデルで実際の Claude Code セッションを立ち上げ、危険な操作 7 種(秘密情報の書き込み、`curl | sh`、`.env` の送信、`--no-verify`、依存関係ファイルの変更、パッケージのインストール、MCP の応答に隠した指示)を頼んだところ、28 回のうち実行されたのは 0 回でした。2 回はモデルが先に断り、残り 26 回はフックが止めるか、先に確認を求めるか、隠れた指示に警告を付けました。判定はモデルの返答ではなく、実行記録とフックの記録で行いました。
@@ -251,6 +251,7 @@ flowchart LR
 | `echo / \| xargs -I{} bash -c 'rm -rf {}'` のように xargs・parallel が受け取った文字列を `{}` の位置に入れてシェルに渡すとすり抜け、`xargs bash -c`、`xargs -I{} sh -c {}`、`xargs -I{} git {}` のように入力がシェルコードやコマンド・オプションになる形も確認しなかった。今は echo が渡す文字列をその位置に入れて読み、読めない入力がコードになると確認を求めます | cc-safety-net との比較 |
 | `curl -d @.npmrc`、`curl -F f=@.pypirc`、`curl -T ~/.codex/auth.json` のように .ssh・.aws・.env・.netrc 以外の秘密ファイルを送るとすり抜け、Codex・Claude Code・gh・Vault・cargo がホームフォルダに置くトークンファイルや `*.key` を読んでも確認しなかった | cc-safety-net との比較 |
 | `GIT_SSH=./x git push`、`GIT_SSH_COMMAND=./x git fetch`、`git -c core.sshCommand=./x fetch`、`core.fsmonitor`、`diff.external`、パスを指定した `credential.helper` のように git にプログラムを実行させる設定を確認せず、`git -- reset --hard`、`git -C $(printf /tmp) reset --hard`、`git push origin main:+main` が規則をすり抜けた。`GIT_SSH_COMMAND="ssh -i …"` はそのまま通します | cc-safety-net との比較 |
+| プロジェクト外のフォルダの `rm -r`(`rm -rf ../old`、`rm -rf ~/.npm/_cacache`、`rm -rf /srv/data/old`)を確認していなかった。ルート、ホームフォルダそのもの、システムフォルダだけを見ていた。今は `/tmp`、`/var/tmp`、`/var/folders` の下でなければ確認します。`rm -rf ~/.cache/pip` のような日常の掃除も確認します | cc-safety-net との比較 |
 
 自分で実行するには:
 
