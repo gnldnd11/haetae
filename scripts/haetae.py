@@ -187,6 +187,45 @@ _RESULT = re.compile(r"(?:so|so that|which|letting|allowing|leading to|exposing|
                      r"|따라서)\b", re.I)
 
 
+# CWEs that say each kind. A finding whose title names one kind and whose CWE says another has one of the two wrong:
+# the KISA code, the report and a scorer that checks the CWE all follow the CWE.
+KIND_CWES = {
+    "access control": {639, 284, 285, 862, 863, 306, 287, 288, 290, 345, 347, 269, 266, 915, 1390, 613, 384, 565, 602},
+    "injection": {89, 943, 77, 78, 94, 95, 74, 917, 90, 643, 652, 1336, 1321},
+    "XSS": {79, 80, 83, 87},
+    "SSRF": {918},
+    "path traversal": {22, 23, 35, 36, 73, 59},
+    "open redirect": {601},
+    "CSRF": {352},
+    "secret in code": {798, 259, 321, 522, 312, 540, 615},
+    "weak crypto": {327, 328, 916, 759, 760, 326, 330, 261},
+    "password rules": {521, 262, 263},
+    "rate limit": {307, 770, 799, 400},
+    "deserialization": {502},
+    "XXE": {611, 776},
+    "file upload": {434},
+}
+
+
+def title_kinds(title):
+    return {name for name, rx in _JOIN_KIND_RE if rx.search(str(title or ""))}
+
+
+def cwe_mismatch(f):
+    """(the kind the title names, the kind the CWE says) when they differ, else None. Only a title that names one
+    kind and a CWE that belongs to another known kind is named; a CWE no kind lists says nothing."""
+    kinds = title_kinds(f.get("title"))
+    m = re.fullmatch(r"CWE-(\d+)", str(f.get("cwe") or ""))
+    if len(kinds) != 1 or not m:
+        return None
+    (kind,) = kinds
+    cwe = int(m.group(1))
+    if cwe in KIND_CWES.get(kind, ()):
+        return None
+    other = sorted(k for k, cwes in KIND_CWES.items() if cwe in cwes)
+    return (kind, other[0]) if other else None
+
+
 def joined_kinds(title):
     """The two kinds a title joins, or None. Each part is matched alone; parts that share a kind are one flaw."""
     parts = []
@@ -207,7 +246,7 @@ def joined_kinds(title):
 
 
 def joined_notes(findings, where):
-    """One line for each finding whose title joins two kinds of weakness."""
+    """One line for each finding whose title joins two kinds of weakness, or names one kind under another's CWE."""
     notes = []
     for f in findings:
         pair = joined_kinds(f.get("title"))
@@ -215,6 +254,11 @@ def joined_notes(findings, where):
             notes.append(f"{where(f)}: {f.get('id')} \"{one_line(f.get('title'))}\" names two flaws ({pair[0]}; {pair[1]})."
                          " Write each as its own finding with its own CWE and line; if it is one flaw, name only that one"
                          " in the title.")
+            continue
+        off = cwe_mismatch(f)
+        if off:
+            notes.append(f"{where(f)}: {f.get('id')} \"{one_line(f.get('title'))}\" reads as {off[0]}, but {f.get('cwe')} is"
+                         f" {off[1]}. Fix whichever is wrong: the CWE (and its KISA code) or the title.")
     return notes
 
 

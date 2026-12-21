@@ -256,6 +256,7 @@ flowchart LR
 | 리뷰 결과 하나가 제목 하나에 결함 두 개를 묶을 수 있었음("Review update has no ownership check and accepts operator objects as _id"). 그러면 하나만 점수에 들어가고 하나만 고쳐져요. 이를 막는 규칙은 리뷰어 지시문에만 있었어요. 이제 `haetae merge` 가 그런 제목을 짚고, 리뷰가 둘로 나눠 다시 merge 해요 | Juice Shop 결과 |
 | 결함은 몇 줄 아래 있는데 결과가 라우트 등록이나 그 반복문을 가리킬 수 있었음(가입 때 요청에서 역할을 받는 결함이 `server.ts:504`, 표시는 515). 위치로 확인하면 놓쳐요. 이제 결과가 인용한 근거 코드가 그 파일에 한 번만 있고 줄 번호가 다른 곳을 가리키면, `haetae merge` 가 결과를 인용한 줄로 옮겨요 | Juice Shop 결과 |
 | `find` 결과를 `xargs rm` 으로 넘기면 find 가 닿는 것을 지운다고 읽지 않았음: `find / \| xargs rm -rf` 와 `find ~ -type f \| xargs rm` 이 통과했고, `find . -print0 \| xargs -0 rm -rf` 를 묻지 않았어요. 이제 `find … -delete` 와 같은 판정을 받아요. `parallel` 이나 `busybox` 뒤에서 셸이 채우는 명령 이름(`parallel r$(printf m) -rf ::: /`)도 `xargs` 뒤처럼 짐작해요 | cc-safety-net 과 비교 |
+| 리뷰 결과가 한 종류의 결함을 다른 종류의 CWE 로 적을 수 있었음("Passwords are hashed with MD5" 를 비밀번호 규칙인 CWE-521 로). KISA 코드와 보고서는 CWE 를 따라가요. 이제 `haetae merge` 가 그런 결과를 짚고, 리뷰가 CWE 나 제목을 고쳐요 | Juice Shop 결과(플러그인 없는 모델) |
 
 직접 돌려 보려면:
 

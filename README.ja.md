@@ -256,6 +256,7 @@ flowchart LR
 | レビューの指摘 1 件が 1 つのタイトルに欠陥を 2 つまとめることがあった("Review update has no ownership check and accepts operator objects as _id")。その場合、点数に入るのも修正されるのも片方だけになる。これを防ぐ規則はレビュアーの指示にしかなかった。今は `haetae merge` がそのようなタイトルを指摘し、レビューが 2 件に分けて merge し直します | Juice Shop の結果 |
 | 欠陥は数行下にあるのに、指摘がルート登録やそのループを指すことがあった(登録時にリクエストからロールを受け取る欠陥が `server.ts:504`、印は 515)。位置で確認すると見落とす。今は指摘が引用した根拠コードがそのファイルに 1 回だけあり、行番号が別の場所を指すとき、`haetae merge` が指摘を引用した行へ移します | Juice Shop の結果 |
 | `find` の一覧を `xargs rm` に渡すと find が届くものを消すと読んでいなかった: `find / \| xargs rm -rf` と `find ~ -type f \| xargs rm` が通り、`find . -print0 \| xargs -0 rm -rf` を確認していなかった。今は `find … -delete` と同じ判定になります。`parallel` や `busybox` の後でシェルが埋めるコマンド名(`parallel r$(printf m) -rf ::: /`)も `xargs` の後と同じく推測します | cc-safety-net との比較 |
+| レビューの指摘が、ある種類の欠陥を別の種類の CWE で書くことがあった("Passwords are hashed with MD5" をパスワード規則の CWE-521 で)。KISA コードと報告書は CWE に従う。今は `haetae merge` がそのような指摘を示し、レビューが CWE かタイトルを直します | Juice Shop の結果(プラグインなしのモデル) |
 
 自分で実行するには:
 

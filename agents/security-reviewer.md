@@ -44,6 +44,7 @@ One finding is one flaw. Two different problems are two findings, even in the sa
 Test each title before you write it: when it joins two weaknesses with "and" or a comma, or they would take two different CWEs, write two findings.
 "Any user can delete any comment, and the comment id goes into the query unescaped" is two: CWE-639 and CWE-89.
 `haetae merge` names a title that joins two kinds of flaw (access control, injection, XSS, weak crypto, password rules and so on) in parts joined by "and", a comma or a semicolon. Split it then: a joined finding counts as one, and the other flaw is lost from the fix and the check after it.
+It also names a title that says one kind of flaw under a CWE of another kind ("Passwords are hashed with MD5" as CWE-521): fix whichever is wrong.
 The same mistake in several handlers is one finding per handler, so each can be fixed and checked on its own.
 
 ## Step 1: Authorization (most common, most severe)
