@@ -36,6 +36,6 @@ data/static infrastructure terraform
 SCOPES
   wait
   echo "== $MODEL"
-  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/$MODEL"-*/.haetae/review.json
+  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/$MODEL"-*/.haetae/review.json --out "$OUT/$MODEL-score.json"
 done
 echo "transcripts: $OUT"

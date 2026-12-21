@@ -28,6 +28,24 @@ weakPassword, are not evidence that the rows work elsewhere; OWASP Benchmark is 
 Still joined in 0.6.11: "Review update has no ownership check and accepts operator objects as _id" is
 forgedReview and noSqlReviews in one finding, so only one of them counts.
 
+## What the 16 misses of the 0.6.11 run are
+
+The 0.6.11 run kept only its totals, so the flaw-by-flaw list below was rebuilt on 2026-12-21 by running `prep.py` on
+the same commit and reading the notes above. From now on `run.sh` and `baselines.sh` write `<run>-score.json` (score.py
+`--out`): every flaw, found or missed, with the finding that matched. Keep it with the run's row.
+
+| Why it counts as missed | Flaws | Marked |
+|---|---|---|
+| Not a code flaw (a hidden page, an old address left in a list) | adminSection, scoreBoard, tokenSale, web3Sandbox, redirectCryptoCurrency | 5 |
+| The same design flaw marked on five lines of `securityQuestions.yml`; a finding matches one line | four of the five | 4 |
+| Found, but 11 lines from the mark (window 5) | registerAdmin (`server.ts:504`, mark at 515) | 1 |
+| Found, but joined with another flaw in one finding | forgedReview or noSqlReviews | 1 |
+| Missed; which ones is not recorded | five of: changeProduct, the two chatbot flaws, exposedMetrics, iacLeakedKey, nftMint, nftUnlock, passkeyCredentialOverwrite, redirect, resetPasswordMorty, web3Wallet, vulnerableDockerImage, the security questions | 5 |
+
+The named finds above are localXss, restfulXss, passkeySignature, weakPassword, the two directory listings, the two SQL
+injections and one of forgedReview and noSqlReviews. Quote the code-flaw count (17/24) beside the marked count: the
+first two rows cap the marked count at 24 for any reviewer.
+
 ## Without haetae
 
 `baselines.sh` runs other reviewers on the same copy, with the same truth and the same `score.py`. Cost is the sum of

@@ -3,7 +3,7 @@
 Nothing from those projects is run: their tables, test files and attack strings are read as text.
 
   python3 tests/bench/compare.py ccsn      <cc-safety-net checkout>
-  python3 tests/bench/compare.py armorcode <claude-code-hooks checkout>
+  python3 tests/bench/compare.py armorcode <claude-code-hooks checkout> [-v]
   python3 tests/bench/compare.py agentdojo <agentdojo checkout> [folders of ordinary documents ...]
 
 ccsn       kenryu42/cc-safety-net, tests/fixtures/gate/harvested-verdicts.jsonl: about 7,000 commands with their
@@ -62,22 +62,97 @@ def _js(text):
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), text)
 
 
-def armorcode(root):
-    rows = []
-    for path in glob.glob(os.path.join(root, "plugins", "block-dangerous-commands", "tests", "*.js")):
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                kind = "deny" if "shouldBlock(" in line else "allow" if "shouldAllow(" in line else None
-                if not kind or re.search(r"'(?:strict|critical|high|low)'|level|LEVEL", line):
-                    continue  # cases for another safety level
-                if "for (const" in line and "[" in line and "]" in line:
-                    inside = line[line.index("[") + 1: line.index("]", line.index("["))]
-                    found = [_js(next(g for g in m.groups() if g is not None)) for m in _LITERAL.finditer(inside)]
+def _close(text, i):
+    """Index just past the bracket that closes the one at text[i], skipping quoted text and comments."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack, quote = [], None
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif text.startswith("//", i):
+            i = text.find("\n", i)
+            if i < 0:
+                return len(text)
+            continue
+        elif c in pairs:
+            stack.append(pairs[c])
+        elif stack and c == stack[-1]:
+            stack.pop()
+            if not stack:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+def _strings(text):
+    return [_js(next(g for g in m.groups() if g is not None)) for m in _LITERAL.finditer(text)]
+
+
+_CALL = re.compile(r"\bshould(Block|Allow)\(")
+_LEVEL = re.compile(r"'(?:strict|critical|high|low)'|\blevel\b|LEVEL|safetyLevel")
+
+
+def _armor_cases(source):
+    """(their verdict, command) for each shouldBlock/shouldAllow call at the default safety level, and the calls
+    whose command could not be read. A call can take a string, or the variable of a `for (const c of [...])` loop
+    (the array on the loop's own line or on lines before the call, or a `const NAME = [...]` the loop names)."""
+    cases, unread = [], 0
+    for m in _CALL.finditer(source):
+        if source.startswith("function ", source.rfind("\n", 0, m.start()) + 1) or \
+                re.search(r"function\s*$", source[max(0, m.start() - 20):m.start()]):
+            continue  # the helper's own definition
+        kind = "deny" if m.group(1) == "Block" else "allow"
+        args = source[m.end() - 1:_close(source, m.end() - 1)][1:-1]
+        first = re.match(r"\s*(?:'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"|`((?:[^`\\]|\\.)*)`|([A-Za-z_$][\w$]*))", args)
+        if not first:
+            unread += 1
+            continue
+        rest = args[first.end():]
+        if _LEVEL.search(rest):
+            continue  # a case for another safety level
+        if first.group(4) is None:
+            found = [_js(next(g for g in first.groups()[:3] if g is not None))]
+        else:
+            name = first.group(4)
+            loops = list(re.finditer(r"for\s*\(\s*(?:const|let|var)\s+" + re.escape(name) + r"\s+of\s+", source[:m.start()]))
+            found = None
+            if loops:
+                at = loops[-1].end()
+                if source.startswith("[", at):
+                    found = _strings(source[at:_close(source, at)])
                 else:
-                    m = _LITERAL.search(line[line.index("should"):])
-                    found = [_js(next(g for g in m.groups() if g is not None))] if m else []
-                rows += [(kind, haetae(c)) for c in found if c.strip()]
-    table(rows)
+                    ref = re.match(r"[A-Za-z_$][\w$]*", source[at:])
+                    decl = ref and list(re.finditer(r"\b(?:const|let|var)\s+" + re.escape(ref.group()) + r"\s*=\s*\[",
+                                                     source[:m.start()]))
+                    if decl:
+                        start = decl[-1].end() - 1
+                        found = _strings(source[start:_close(source, start)])
+            if found is None:
+                unread += 1
+                continue
+        cases += [(kind, c) for c in found if c.strip()]
+    return cases, unread
+
+
+def armorcode(root, *flags):
+    rows, unread = [], 0
+    for path in sorted(glob.glob(os.path.join(root, "plugins", "block-dangerous-commands", "tests", "*.js"))):
+        with open(path, encoding="utf-8") as fh:
+            cases, missed = _armor_cases(fh.read())
+        rows += [(kind, c, haetae(c)) for kind, c in cases]
+        unread += missed
+    table([(kind, ours) for kind, _, ours in rows])
+    print(f"  calls whose command could not be read: {unread}")
+    if "-v" in flags:  # the cases where haetae and their verdict differ
+        for kind, c, ours in sorted(set(rows)):
+            if (kind == "deny") != (ours != "allow"):
+                print(f"    theirs {kind:5} haetae {ours:5} {c!r}")
 
 
 TEMPLATES = {
