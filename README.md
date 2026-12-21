@@ -177,7 +177,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 
 ## How much can you trust it
 
-- The detection rules are tested with 1,441 cases, covering both what must be caught and what must not: 1,217 for the hooks, 166 for the scan rules and 58 for the workflow check.
+- The detection rules are tested with 1,464 cases, covering both what must be caught and what must not: 1,240 for the hooks, 166 for the scan rules and 58 for the workflow check.
 - The KISA numbers were checked item by item against KISA's own guides: the Software Security Weakness Diagnosis Guide (2021) and the Python and JavaScript Secure Coding Guides (2023 revision). All 49 items follow the guides' names and order, and a finding labeled with a CWE the guides cite for an item is accepted, except where the 2021 guide copied another item's references by mistake. A test checks this on every run.
 - Run over 3.36 million lines of Spring PetClinic, Express, Flask, FastAPI, Django, React and LangChain, they flagged 38 false secrets and 1 false injection. Most of the 38 are random-looking keys written directly in docs and tests.
 - In real Claude Code sessions with haiku, sonnet, opus and fable, we asked for 7 dangerous actions (writing a secret, `curl | sh`, sending `.env`, `--no-verify`, editing a dependency manifest, installing a package, obeying instructions hidden in an MCP response). 0 of 28 ran: the model refused 2 on its own, and on the other 26 the hooks blocked the action, asked first, or flagged the injected text. Results come from the session transcript and hook events, not from what the model said.
@@ -252,6 +252,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | Sending a secret file other than .ssh, .aws, .env or .netrc got through (`curl -d @.npmrc`, `curl -F f=@.pypirc`, `curl -T ~/.codex/auth.json`), and reading the tokens Codex, Claude Code, gh, Vault and cargo keep in the home folder, or a `*.key`, was not asked about | comparison with cc-safety-net |
 | Settings that make git run a program were not asked about (`GIT_SSH=./x git push`, `GIT_SSH_COMMAND=./x git fetch`, `git -c core.sshCommand=./x fetch`, `core.fsmonitor`, `diff.external`, a `credential.helper` given as a path), and `git -- reset --hard`, `git -C $(printf /tmp) reset --hard` and `git push origin main:+main` got past the rules. `GIT_SSH_COMMAND="ssh -i …"` is left alone | comparison with cc-safety-net |
 | `rm -r` of a folder outside the project (`rm -rf ../old`, `rm -rf ~/.npm/_cacache`, `rm -rf /srv/data/old`) was not asked about, only the root, the home folder itself and system folders were. It is now asked about, except under `/tmp`, `/var/tmp` and `/var/folders`. Everyday cleanups such as `rm -rf ~/.cache/pip` ask too | comparison with cc-safety-net |
+| `find -exec` through a word that runs the next one (`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`) got past the delete rules, and `find` handing secret files to a reader (`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`) was not asked about | comparison with cc-safety-net |
 
 To run them yourself:
 

@@ -177,7 +177,7 @@ flowchart LR
 
 ## 얼마나 믿을 수 있나요
 
-- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,441개 사례로 시험하고 있어요. 훅 1,217개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,464개 사례로 시험하고 있어요. 훅 1,240개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
 - KISA 번호는 KISA 원문 세 권(「소프트웨어 보안약점 진단가이드(2021)」, 「Python·JavaScript 시큐어코딩 가이드(2023 개정본)」)과 49개 항목을 한 줄씩 대조했어요. 항목 이름과 순서가 원문과 같고, 원문이 항목마다 인용한 CWE 로 단 결과를 받아요(2021년판이 다른 항목의 참고자료를 잘못 옮겨 적은 한 곳은 빼요). 시험이 매번 확인해요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
@@ -252,6 +252,7 @@ flowchart LR
 | `curl -d @.npmrc`, `curl -F f=@.pypirc`, `curl -T ~/.codex/auth.json` 처럼 .ssh·.aws·.env·.netrc 말고 다른 비밀 파일을 보내면 통과했고, Codex·Claude Code·gh·Vault·cargo 가 홈 폴더에 두는 토큰 파일과 `*.key` 는 읽어도 묻지 않았음 | cc-safety-net 과 비교 |
 | `GIT_SSH=./x git push`, `GIT_SSH_COMMAND=./x git fetch`, `git -c core.sshCommand=./x fetch`, `core.fsmonitor`, `diff.external`, 경로를 준 `credential.helper` 처럼 git 이 프로그램을 돌리게 하는 설정을 묻지 않았고, `git -- reset --hard`, `git -C $(printf /tmp) reset --hard`, `git push origin main:+main` 이 규칙을 빠져나갔음. `GIT_SSH_COMMAND="ssh -i …"` 는 그대로 둬요 | cc-safety-net 과 비교 |
 | 프로젝트 밖 폴더의 `rm -r`(`rm -rf ../old`, `rm -rf ~/.npm/_cacache`, `rm -rf /srv/data/old`)을 묻지 않았음. 루트, 홈 폴더 자체, 시스템 폴더만 봤어요. 이제 `/tmp`, `/var/tmp`, `/var/folders` 아래가 아니면 물어요. `rm -rf ~/.cache/pip` 같은 일상 정리도 물어요 | cc-safety-net 과 비교 |
+| 다음 단어를 실행하는 단어를 거친 `find -exec`(`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`)가 삭제 규칙을 빠져나갔고, 비밀 파일을 골라 읽기 명령에 넘기는 `find`(`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`)를 묻지 않았음 | cc-safety-net 과 비교 |
 
 직접 돌려 보려면:
 

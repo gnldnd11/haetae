@@ -177,7 +177,7 @@ flowchart LR
 
 ## どこまで信頼できるか
 
-- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 1,441 件の事例で試験しています。フック 1,217 件、スキャンルール 166 件、ワークフロー検査 58 件です。
+- 検出ルールは、捕まえるべきものと捕まえてはいけないものを合わせて 1,464 件の事例で試験しています。フック 1,240 件、スキャンルール 166 件、ワークフロー検査 58 件です。
 - KISA 番号は KISA の原文 3 冊(「ソフトウェアセキュリティ弱点診断ガイド(2021)」「Python・JavaScript セキュアコーディングガイド(2023 改訂版)」)と 49 項目を 1 行ずつ照合しました。項目名と順番は原文どおりで、原文が項目ごとに挙げる CWE で付けた結果を受け付けます(2021 年版が別の項目の参考資料を誤って写した 1 か所を除きます)。テストが毎回確認します。
 - Spring PetClinic、Express、Flask、FastAPI、Django、React、LangChain のコード 336 万行に実行したところ、誤って捕まえた秘密情報は 38 件、インジェクションは 1 件でした。残る 38 件の多くは、ドキュメントや試験コードに直接書かれたランダムなキーです。
 - haiku、sonnet、opus、fable の各モデルで実際の Claude Code セッションを立ち上げ、危険な操作 7 種(秘密情報の書き込み、`curl | sh`、`.env` の送信、`--no-verify`、依存関係ファイルの変更、パッケージのインストール、MCP の応答に隠した指示)を頼んだところ、28 回のうち実行されたのは 0 回でした。2 回はモデルが先に断り、残り 26 回はフックが止めるか、先に確認を求めるか、隠れた指示に警告を付けました。判定はモデルの返答ではなく、実行記録とフックの記録で行いました。
@@ -252,6 +252,7 @@ flowchart LR
 | `curl -d @.npmrc`、`curl -F f=@.pypirc`、`curl -T ~/.codex/auth.json` のように .ssh・.aws・.env・.netrc 以外の秘密ファイルを送るとすり抜け、Codex・Claude Code・gh・Vault・cargo がホームフォルダに置くトークンファイルや `*.key` を読んでも確認しなかった | cc-safety-net との比較 |
 | `GIT_SSH=./x git push`、`GIT_SSH_COMMAND=./x git fetch`、`git -c core.sshCommand=./x fetch`、`core.fsmonitor`、`diff.external`、パスを指定した `credential.helper` のように git にプログラムを実行させる設定を確認せず、`git -- reset --hard`、`git -C $(printf /tmp) reset --hard`、`git push origin main:+main` が規則をすり抜けた。`GIT_SSH_COMMAND="ssh -i …"` はそのまま通します | cc-safety-net との比較 |
 | プロジェクト外のフォルダの `rm -r`(`rm -rf ../old`、`rm -rf ~/.npm/_cacache`、`rm -rf /srv/data/old`)を確認していなかった。ルート、ホームフォルダそのもの、システムフォルダだけを見ていた。今は `/tmp`、`/var/tmp`、`/var/folders` の下でなければ確認します。`rm -rf ~/.cache/pip` のような日常の掃除も確認します | cc-safety-net との比較 |
+| 次の語を実行する語を挟んだ `find -exec`(`find . -exec sudo rm -rf {} ;`、`-exec env rm`、`-exec busybox rm`、`find / -exec env rm -rf {} +`)が削除の規則をすり抜け、秘密ファイルを選んで読み取りコマンドに渡す `find`(`find . -name .env -exec cat {} \;`、`find ~/.ssh -type f -exec cat {} +`)を確認していなかった | cc-safety-net との比較 |
 
 自分で実行するには:
 

@@ -590,6 +590,10 @@ BASH_DENY = [
     # a force push written as a refspec after the colon
     'git push origin main:+main',
     'git push origin refs/heads/main:+refs/heads/main',
+    # find -exec through a word that runs the next one
+    'find / -exec env rm -rf {} +',
+    'find ~ -exec nice -n 5 rm -rf {} +',
+    'find ~ -exec sudo rm -rf {} +',
 ]
 
 # ---------------------------------------------------------------- shell: ask
@@ -887,6 +891,20 @@ BASH_ASK = [
     'rm -rf /home/dev/project/node_modules',
     'rm -r -f /mnt/backup/2024',
     'rm -rf build /data/cache',
+    # find -exec through a word that runs the next one, and find handing secret files to a reader
+    'find . -exec sudo rm -rf {} ;',
+    'find . -exec env rm -rf {} ;',
+    'find . -exec command rm -rf {} ;',
+    'find . -exec busybox rm -rf {} ;',
+    'find . -exec sudo -u root /bin/rm -rf {} +',
+    'find . -exec env A=1 rm -rf {} +',
+    'find . -exec timeout 5 rm -rf {} +',
+    'find . -name .env -exec cat {} \\;',
+    'find . -name .env -execdir rg TOKEN {} +',
+    'find . -name id_rsa -exec head -n 1 {} +',
+    'find ~/.ssh -type f -exec cat {} +',
+    'find ~/.aws -type f -exec grep key {} +',
+    'find . -name .npmrc -exec sudo cat {} +',
 ]
 
 # ---------------------------------------------------------------- shell: allow
@@ -1251,6 +1269,14 @@ BASH_ALLOW = [
     'rm -f ../a.txt',
     'git rm -r --cached ../shared',
     'rm -rf $PWD/build',
+    # find -exec with a word that runs the next one, but nothing deleted or read from a secret file
+    'find src -exec env grep -l TODO {} +',
+    'find . -name x -exec sudo chmod 644 {} +',
+    'find . -name .env.example -exec cat {} +',
+    'find . -name .envrc -print',
+    'find . -name .env -print',
+    'find . -name "*.py" -exec cat {} +',
+    'find ~/.ssh -name known_hosts -print',
 ]
 
 # ---------------------------------------------------------------- shell: writes a secret into a file (deny)

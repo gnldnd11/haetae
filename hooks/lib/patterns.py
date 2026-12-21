@@ -317,7 +317,10 @@ def _at_command(word, starts=r"[|;&\n(`]", opener=""):
 # tests leave almost everything in, so they do not count.
 _FIND_NARROW = (r"(?<!-not)(?<!!)(?<![ \t])[ \t]+-(?:i?name|i?path|i?wholename|i?regex|i?lname|newer\w*|[acm]time|[acm]min|empty"
                 r"|inum|samefile)\b(?![ \t]+[\"']?\\?\*(?:\.\\?\*)?[\"']?(?=[ \t]|$))")
-_FIND_DELETE = r"[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+(?:\S*/)?rm\b)"
+# Words that run the word after them, as after a pipe: find . -exec sudo -u root rm -rf {} ;, -exec env A=1 rm,
+# -exec busybox rm, -exec command rm. env also takes NAME=value words.
+_EXEC_VIA = r"(?:(?:[^\s|;&()`]*/)?" + _RUNS_NEXT + r"(?:\w+=[^\s|;&()`]*[ \t]+)*){0,8}"
+_FIND_DELETE = r"[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?rm\b)"
 _BEFORE_ACTION = r"(?:(?![ \t]-(?:delete|exec(?:dir)?)\b)[^|;&\n])*?"
 _FIND_WIDE = (r"(?:(?!" + _BEFORE_ACTION + _FIND_NARROW + r")"
               r"|(?=(?:\\?\((?:[^()\\|;&\n]|\\[^()|;&\n])*\\?\)|(?![ \t]-(?:delete|exec(?:dir)?)\b|\\?\()[^|;&\n])*?[ \t]-or?"
@@ -486,6 +489,13 @@ BASH_RULES = [
                 + _first("dk", r"(?<![\w.-])docker(?![\w.-])") + _OPTS + r"[ \t]+(?:volume[ \t]+(?:rm|remove|prune)\b"
                 r"|system[ \t]+prune\b(?:[ \t]+[^\s|;&]+)*?[ \t]+--volumes\b|compose\b" + _OPTS + _DOWN_V + r"))"
                 r"(?![^|;&\n]*[ \t](?:--help|--dry-run)\b)")),
+    # find picks the secret files by name or folder and hands each to a reader: find . -name .env -exec cat {} \;,
+    # find ~/.ssh -type f -exec cat {} +. Read once per segment from the find.
+    ("ask", "read a secret file (.env, a private key or credentials), which puts its values in front of the model",
+     re.compile(_first("fs", r"(?<![\w.-])find(?![\w.-])")
+                + r"(?=[^|;&\n]*?(?:" + _SECRET_AT + r"|(?<=[\s/~])\.(?:ssh|aws|gnupg)(?=[/\s\"']|$)(?![^|;&\n]*\.pub\b)))"
+                r"[^|;&\n]*[ \t]-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?(?:cat|tac|nl|less|more|head|tail|bat|base64|xxd|od"
+                r"|hexdump|strings|awk|gawk|sed|cut|sort|grep|egrep|rg|cp|scp|rsync|curl)\b", re.I)),
     ("ask", "read a secret file (.env, a private key or credentials), which puts its values in front of the model",
      re.compile(_first("reader", r"\b(?:cat|type|less|more|head|tail|tac|nl|bat|scp|rsync|base64|xxd|od|hexdump|strings|awk|gawk|sed|cut"
                                      r"|sort|diff|Get-Content|gc)\b") + r"[^|;&\n]*?" + _SECRET_AT
