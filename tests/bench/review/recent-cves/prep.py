@@ -98,7 +98,8 @@ def pick_scope(clean, files):
         return sum(reviewed(clean, scope).values())
 
     dirs = [os.path.dirname(f) for f in files]
-    scope = (os.path.commonpath(dirs) if all(dirs) else "") or "."
+    # always with /: the scope goes into truth.json and the session's prompt (commonpath gives \ on Windows)
+    scope = ((os.path.commonpath(dirs) if all(dirs) else "") or ".").replace(os.sep, "/")
     if fits([scope]):
         while scope != "." and size([scope]) < MIN_BYTES:
             wider = os.path.dirname(scope) or "."

@@ -17,8 +17,8 @@ SCORE = os.path.join(HERE, "score.py")
 def write(root, rel, size):
     path = os.path.join(root, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(("x = 1\n" * (size // 6 + 1))[:size])
+    with open(path, "wb") as fh:  # bytes, so Windows does not turn each \n into two and change the size
+        fh.write((b"x = 1\n" * (size // 6 + 1))[:size])
 
 
 class Marks(unittest.TestCase):
