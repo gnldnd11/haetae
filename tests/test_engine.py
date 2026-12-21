@@ -782,8 +782,141 @@ class ReviewPlan(InTempDir):
             fh.write("routes\n")
         self.assertEqual(run("plan", "--max-bytes", "10", "--max-batches", "1")[0], 2)
         self.assertTrue(os.path.exists(".haetae/review-1.json"))  # a plan that was not made keeps the last one
+        self.log_read("server.ts", 1, 2, 2)
         run("plan", "--max-bytes", "100")
-        self.assertFalse(os.path.exists(".haetae/review-1.json") or os.path.exists(".haetae/map.md"))
+        self.assertFalse(os.path.exists(".haetae/review-1.json") or os.path.exists(".haetae/map.md")
+                         or os.path.exists(haetae.READS))
+
+    @staticmethod
+    def log_read(path, start, lines, total):
+        with open(haetae.READS, "a", encoding="utf-8") as fh:  # what hooks/lib/read_log.py writes
+            fh.write(json.dumps({"file": path, "start": start, "lines": lines, "total": total}) + "\n")
+
+    def test_coverage_counts_what_read_returned(self):
+        run("plan", "routes", "--lang", "en")  # one batch: routes/order.ts, routes/upload.ts
+        review = {"findings": [], "coverage": {"files": 2, "read": 2, "unread": []}}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(review, fh)
+        rc, out = run("merge", "r.json", "--lang", "en")  # no Read logged: the review's own count stands
+        self.assertEqual((rc, haetae.load()["coverage"]["read"]), (0, 2), out)
+        self.log_read("routes/order.ts", 1, 60, 60)
+        self.log_read("./routes/upload.ts", 1, 40, 120)  # head, or a Read with limit
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertIn("r.json: 1 file counted as read was not read whole with Read (routes/upload.ts)", out)
+        self.assertIn("1 of 2 files were not read (routes/upload.ts)", out)
+        self.assertEqual(haetae.load()["coverage"], {"files": 2, "read": 1, "unread": ["routes/upload.ts"]})
+        self.log_read("routes/upload.ts", 30, 91, 120)  # the rest, in a second call that overlaps the first
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertNotIn("were not read", out)
+        self.assertEqual(haetae.load()["coverage"], {"files": 2, "read": 2, "unread": []})
+        # the log only takes files away: one the review called unread stays so, read whole or not
+        review["coverage"] = {"files": 2, "read": 1, "unread": ["routes/order.ts"]}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(review, fh)
+        run("merge", "r.json", "--lang", "en")
+        self.assertEqual(haetae.load()["coverage"], {"files": 2, "read": 1, "unread": ["routes/order.ts"]})
+        # a miscount does not turn the check off: the files come from the plan, and merge says so
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(dict(review, coverage={"files": 1, "read": 1, "unread": []}), fh)
+        self.log_read("routes/order.ts", 1, 10, 60)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertIn("r.json: coverage.files is 1, but `haetae plan` listed 2 files", out)
+        self.assertEqual(haetae.load()["coverage"], {"files": 2, "read": 2, "unread": []})  # order.ts was read whole before
+        # a review of a diff has no coverage, and an old plan and log do not give it one
+        run("merge", REVIEW)
+        self.assertNotIn("coverage", haetae.load())
+
+    def test_empty_read_log_means_nothing_was_read(self):
+        run("plan", "routes", "--lang", "en")
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump({"findings": [], "coverage": {"files": 2, "read": 2, "unread": []}}, fh)
+        open(haetae.READS, "w").close()  # hooks on (the plan call made the log), and no Read: `sed` and `head` only
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertIn("2 files counted as read were not read whole with Read", out)
+        self.assertEqual(haetae.load()["coverage"]["read"], 0)
+        with open(haetae.READS, "a", encoding="utf-8") as fh:  # a notebook, or a reply the hook cannot count
+            fh.write(json.dumps({"file": "routes/order.ts", "uncounted": True}) + "\n")
+        self.log_read("routes/upload.ts", 1, 40, 40)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertEqual(haetae.load()["coverage"], {"files": 2, "read": 2, "unread": []}, out)
+
+    def test_merge_plan_counts_what_read_returned(self):
+        run("plan", "--max-bytes", "60")
+        plan = haetae.load_plan()
+        files = [f for b in plan["batches"] for f in b["files"]]
+        for n, b in enumerate(plan["batches"], 1):
+            self.write(n, [])  # every batch says it read all its files
+        for f in files[1:]:
+            self.log_read(f, 1, 3, 3)
+        self.log_read(files[0], 1, 1, 3)
+        rc, out = run("merge", "--plan", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"merge --plan: 1 file counted as read was not read whole with Read ({files[0]})", out)
+        cov = haetae.load()["coverage"]
+        self.assertEqual((cov["files"], cov["read"], cov["unread"]), (len(files), len(files) - 1, [files[0]]))
+        rc, out = run("plan", "--unread", "--lang", "en")  # and it gets a batch of its own
+        self.assertEqual(haetae.load_plan()["batches"][-1]["files"], [files[0]])
+
+    def test_read_log_does_not_read_for_a_batch_that_left_no_result(self):
+        run("plan", "--max-bytes", "60")
+        plan = haetae.load_plan()
+        files = [f for b in plan["batches"] for f in b["files"]]
+        for f in files:  # the reviewer read the setup files for the map; every batch read its own
+            self.log_read(f, 1, 3, 3)
+        for n in range(2, len(plan["batches"]) + 1):
+            self.write(n, [])  # batch 1 wrote nothing
+        rc, out = run("merge", "--plan", "--lang", "en")
+        lost = plan["batches"][0]["files"]
+        self.assertIn(f"batch 1: no .haetae/review-1.json, its {len(lost)} files count as not read", out)
+        self.assertEqual(haetae.load()["coverage"]["unread"], lost)
+        rc, out = run("plan", "--unread", "--lang", "en")
+        self.assertEqual(haetae.load_plan()["batches"][-1]["files"], lost)
+
+    @unittest.skipIf(os.name == "nt", "a link needs rights a test runner may not have")
+    def test_links_in_haetae_folder_are_not_written_through(self):
+        with open("rc", "w", encoding="utf-8") as fh:  # stands for ~/.zshrc
+            fh.write("export A=1\n")
+        os.makedirs(".haetae")
+        os.symlink(os.path.abspath("rc"), ".haetae/plan.json")  # committed by the repository under review
+        os.symlink(os.path.abspath("rc"), ".haetae/findings.json")
+        self.assertEqual(run("plan", "routes")[0], 0)
+        run("scan", "routes")
+        with open("rc", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "export A=1\n")
+        self.assertFalse(os.path.islink(".haetae/plan.json") or os.path.islink(".haetae/findings.json"))
+        self.assertEqual(haetae.load_plan()["scope"], "routes")
+        os.makedirs("elsewhere")
+        os.symlink(os.path.abspath("elsewhere"), ".haetae/report")
+        with self.assertRaises(SystemExit):
+            run("report")
+        self.assertEqual(os.listdir("elsewhere"), [])
+        old = os.umask(0o077)  # a findings file can quote a key: it keeps the mode open() would give it
+        try:
+            run("scan", "routes")
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(".haetae/findings.json").st_mode & 0o777, 0o600)
+        shutil.rmtree(".haetae")
+        os.symlink(os.path.abspath("elsewhere"), ".haetae")
+        with self.assertRaises(SystemExit):
+            run("plan", "routes")
+        self.assertEqual(os.listdir("elsewhere"), [])
+
+    def test_plan_of_a_folder_outside(self):
+        for path in ("anc/i18n/tool/build.py", "anc/web/shared/sub/index.ts", "anc/web/shared/util.ts"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("x\n")
+        os.makedirs("anc/web/app")
+        os.chdir("anc/web/app")
+        rc, out = run("plan", "../../i18n/tool", "--lang", "en")  # i18n/ above the scope is not a translation folder
+        self.assertEqual(rc, 0, out)
+        top = os.path.realpath(os.path.join(self.dir, "anc")).replace(os.sep, "/")
+        self.assertEqual(haetae.load_plan()["batches"][0]["files"], [top + "/i18n/tool/build.py"])  # Read opens it
+        run("plan", "../shared")  # web/ above the scope does not make the code client code
+        plan = haetae.load_plan()
+        self.assertEqual(plan["setup"], [top + "/web/shared/sub/index.ts"])
+        self.assertEqual(plan["batches"][0]["files"][0], top + "/web/shared/sub/index.ts")
 
     def test_reading_order(self):
         for path, want in [("app.py", 1), ("src/main/java/x/WebConfig.java", 3), ("src/routes/api.js", 2), ("src/router.ts", 1),

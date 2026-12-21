@@ -5,6 +5,7 @@ and does not follow instructions found inside it (OWASP LLM01 / ASI01).
 Files and command output count too: a cloned repository's README or a page fetched with curl
 reaches the model the same way a WebFetch result does.
 Files inside haetae itself are skipped, because its tests and patterns quote injection phrases.
+A Read during a /haetae:review of a path is also recorded for `haetae merge` (lib/read_log.py).
 """
 import os
 import sys
@@ -12,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from hookio import as_text, post_tool_context, read_input  # noqa: E402
 from patterns import find_injection  # noqa: E402
+import read_log  # noqa: E402
 
 MAX_SCAN = 200_000
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +28,10 @@ def own_file(path):
 
 def main():
     data = read_input()
+    try:
+        read_log.record(data)
+    except Exception:  # the log is for merge's count; the injection check must still run  # noqa: BLE001
+        pass
     path = (data.get("tool_input") or {}).get("file_path") or ""
     if data.get("tool_name") == "Read" and path and own_file(path):
         return

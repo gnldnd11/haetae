@@ -29,6 +29,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,16 +98,30 @@ L = {
 
 # ------------------------------------------------------------------ storage
 
-def ensure_out():
-    os.makedirs(OUT, exist_ok=True)
+def ensure_out(sub=None):
+    """Make .haetae, or a folder in it. A repository under review can commit .haetae or a folder in it as a link,
+    so that what haetae writes there (file names the repository chose among it) lands in a folder of the user's;
+    haetae never makes a link there, so it stops."""
+    for d in (OUT, os.path.join(OUT, sub) if sub else None):
+        if d and os.path.islink(d):
+            raise SystemExit(f"{d} is a link, not a folder: a repository can commit one to have haetae write"
+                             " elsewhere. Remove it and run again.")
+        if d:
+            os.makedirs(d, exist_ok=True)
     ignore = os.path.join(OUT, ".gitignore")
     if not os.path.exists(ignore):
-        with open(ignore, "w", encoding="utf-8") as f:
-            f.write("*\n")
+        write_text(ignore, "*\n")
+
+
+def linked(path):
+    """True when the file or its folder is a link. haetae makes none in .haetae, so one there was committed by
+    the repository under review, to have haetae read a file of the user's (~/.docker/config.json) into its
+    results or write into one; such a file counts as not there."""
+    return os.path.islink(path) or os.path.islink(os.path.dirname(path) or ".")
 
 
 def load(path=FINDINGS):
-    if not os.path.exists(path):
+    if not os.path.exists(path) or linked(path):
         return {"version": 1, "findings": []}
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -115,9 +131,7 @@ def save(data, path=FINDINGS):
     ensure_out()
     data["version"] = 1
     data["updated"] = dt.datetime.now().isoformat(timespec="seconds")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def kisa_table(path=MAPPING):
@@ -722,6 +736,7 @@ def replace_source(data, source, new):
 # ------------------------------------------------------------------ review plan
 
 PLAN = OUT + "/plan.json"  # printed for the reviewer: the same spelling everywhere
+READS = OUT + "/reads.jsonl"  # the lines each Read returned during a review of a path (hooks/lib/read_log.py)
 BATCH_BYTES = 150_000  # what one review agent reads whole and still has room to trace values in
 SETUP_BYTES = 60_000
 MAX_BATCHES = 16  # past this a review starts more reviewers than anyone asked for: name a folder instead
@@ -770,22 +785,36 @@ def review_files(paths, left_out=None):
             found = [(from_here(os.path.abspath(root)), os.path.getsize(root))]
         else:
             big = []
-            found = [(shown_path(root, rel), os.path.getsize(os.path.join(root, rel))) for rel, _ in iter_files(root, False, big)]
-            found += [(shown_path(root, rel), os.path.getsize(os.path.join(root, rel))) for rel in big]
+            # from here, or whole when outside: the reviewer opens these paths (`shown_path` names a file outside
+            # the folder from its scope, which no Read from here finds)
+            found = [(from_here(os.path.join(os.path.abspath(root), rel)), os.path.getsize(os.path.join(root, rel)))
+                     for rel in [r for r, _ in iter_files(root, False, big)] + big]
         for path, size in found:
             path = norm_path(path)
-            if path not in seen and not NOT_REVIEWED.search(path) and not MINIFIED.search(path):
+            if path not in seen and not NOT_REVIEWED.search(seen_as(path, scopes)) and not MINIFIED.search(path):
                 seen.add(path)
                 if size > TOO_LARGE and os.path.isdir(root):
                     if left_out is not None:
                         left_out.append(path)
                     continue
                 out.append((path, size))
-    return sorted(out, key=lambda x: (reading_order(x[0], in_scope(x[0], scopes).count("/")), x[0]))
+    return sorted(out, key=lambda x: (reading_order(seen_as(x[0], scopes), in_scope(x[0], scopes).count("/")), x[0]))
 
 
 def scope_dirs(paths):
-    return sorted({norm_path(p) for p in paths if os.path.isdir(p)}, key=len, reverse=True)
+    """The folders under review, written as review_files writes their files: from here, or whole when outside."""
+    dirs = set()
+    for p in paths:
+        if os.path.isdir(p):
+            n = norm_path(p)
+            dirs.add(norm_path(os.path.abspath(p)) if n == ".." or n.startswith("../") else n)
+    return sorted(dirs, key=len, reverse=True)
+
+
+def seen_as(path, scopes):
+    """The path the filters and the reading order look at: from here, or from its scope folder when the scope
+    is outside, so the folders above it (a checkout under web/ or i18n/) do not count."""
+    return in_scope(path, scopes) if os.path.isabs(path) else path
 
 
 def in_scope(path, scopes):
@@ -815,6 +844,8 @@ def batches_of(files, limit):
 
 
 def load_plan():
+    if linked(PLAN):
+        return None
     try:
         with open(PLAN, encoding="utf-8") as fh:
             plan = json.load(fh)
@@ -835,6 +866,73 @@ def norm_path(path):
     return posixpath.normpath(from_here(str(path)))
 
 
+def reads_whole():
+    """(files the read log shows read whole, files read in a way it cannot count), or None when there is no
+    log: hooks turned off. A file is read whole when the lines Read returned for it, in one call or several,
+    run from its first line to its last. A notebook has no lines to count."""
+    spans, total, uncounted = {}, {}, set()
+    if linked(READS):
+        return None
+    try:
+        with open(READS, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                    f = norm_path(r["file"])
+                    if r.get("uncounted"):
+                        uncounted.add(f)
+                        continue
+                    start, n, t = int(r["start"]), int(r["lines"]), int(r["total"])
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                spans.setdefault(f, []).append((start, start + n - 1))
+                total[f] = max(total.get(f, 0), t)
+    except OSError:
+        return None
+    whole = set()
+    for f, got in spans.items():
+        reach = 0
+        for a, b in sorted(got):
+            if a > reach + 1:
+                break
+            reach = max(reach, b)
+        if reach >= total[f]:
+            whole.add(f)
+    return whole, uncounted - set(spans)  # a file with lines counted is judged by them
+
+
+def logged_coverage(plan, claimed, where):
+    """(the plan's files less those the review called unread or Read did not return whole, notes), or
+    (None, []) when there is no log: hooks turned off. `claimed` is the review's own coverage. The log only
+    takes files away: a file read whole by someone else (the reviewer writing the map, another batch, another
+    session in the folder) is not read by a batch that left no result or called it unread."""
+    files = list(dict.fromkeys(f for b in plan["batches"] for f in b["files"]))
+    left = [f for f in dict.fromkeys(plan.get("left_out", [])) if f not in set(files)]
+    log = reads_whole()
+    if log is None:
+        return None, []
+    whole, uncounted = log
+    notes = []
+    if claimed.get("files") not in (len(files) + len(left), len(files)):  # a miscount, or an older plan's
+        notes.append(f"{where}: coverage.files is {claimed.get('files')}, but `haetae plan` listed"
+                     f" {len(files) + len(left)} files; they are counted from the plan.")
+    said = {norm_path(u) for u in claimed.get("unread", [])}
+    partial = [f for f in files if f not in said and f not in whole and f not in uncounted]
+    unread = [f for f in files if f in said or f in partial]
+    return ({"files": len(files) + len(left), "read": len(files) - len(unread), "unread": unread + left},
+            notes + partial_note(where, partial))
+
+
+def partial_note(where, partial):
+    if not partial:
+        return []
+    names = ", ".join(partial[:6]) + (f" and {len(partial) - 6} more" if len(partial) > 6 else "")
+    one = len(partial) == 1
+    return [f"{where}: {len(partial)} file{'' if one else 's'} counted as read {'was' if one else 'were'} not read whole"
+            f" with Read ({names}), so {'it counts' if one else 'they count'} as not read. A `sed` range, `head`, `cat`"
+            " in a loop or a Read with `limit` shows part of a file."]
+
+
 def plan_results(plan):
     """(the batches' results as one review, notes) or (None, problems to fix). A batch with no result
     leaves its files unread; a file is read when some batch that had it wrote a result and did not list
@@ -842,7 +940,7 @@ def plan_results(plan):
     findings, dismissed, read, notes = [], {}, set(), []
     for n, batch in enumerate(plan["batches"], 1):
         path = batch_path(n)
-        if not os.path.exists(path):
+        if not os.path.exists(path) or linked(path):
             notes.append(f"batch {n}: no {path}, its {len(batch['files'])} files count as not read")
             continue
         try:
@@ -892,6 +990,10 @@ def plan_results(plan):
     review = {"scope": plan.get("scope"), "findings": kept,
               "coverage": {"files": len(files) + len(left), "read": len(files) - len(unread), "unread": unread + left},
               "dismissed": [{"id": k, "reason": v} for k, v in dismissed.items()]}
+    logged, more = logged_coverage(plan, review["coverage"], "merge --plan")
+    if logged:  # what Read returned, over what the batches wrote
+        review["coverage"] = logged
+        notes += more
     return review, notes
 
 
@@ -1208,15 +1310,34 @@ def repro_files(f, lang):
 
 
 def write_text(path, text, executable=False):
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    if executable:
-        os.chmod(path, 0o755)
+    """Write through a new file put in the place of the old: a link committed where the file goes (a
+    .haetae/plan.json that leads to ~/.zshrc) is replaced, never written through."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".haetae-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(tmp, (0o777 if executable else 0o666) & ~mask)  # as open() would: findings can quote a key
+        for wait in (0.05, 0.1, 0.2, 0):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows: another program has the old file open for a moment
+                if not wait:
+                    raise
+                time.sleep(wait)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def make_repro(data, lang):
     d = os.path.join(OUT, "repro")
-    os.makedirs(d, exist_ok=True)
+    ensure_out("repro")
     write_text(os.path.join(d, "lib.sh"), LIB_SH, True)
     write_text(os.path.join(d, "run.sh"), RUN_SH, True)
     actors = sorted({f["repro"].get("as", "anonymous") for f in data["findings"] if f.get("repro")} - {"anonymous"})
@@ -1433,7 +1554,7 @@ def main(argv=None):
         scopes = scope_dirs(paths)
         setup, size = [], 0
         for f, n in sorted(files, key=lambda x: (in_scope(x[0], scopes).count("/"), x[0])):  # the top of the app first
-            if reading_order(f, in_scope(f, scopes).count("/")) == 1 and size + n <= SETUP_BYTES:
+            if reading_order(seen_as(f, scopes), in_scope(f, scopes).count("/")) == 1 and size + n <= SETUP_BYTES:
                 setup.append(f)
                 size += n
         batches = batches_of(files, a.max_bytes)
@@ -1451,7 +1572,7 @@ def main(argv=None):
                 print(f"  {top:40} {sum(n for _, n in fs) // 1000:>8,} KB  {len(batches_of(fs, a.max_bytes))} "
                       + ("묶음" if ko else "batches"))
             return 2
-        for old in [n for n in os.listdir(OUT) if re.fullmatch(r"review-\d+\.json|map\.md", n)]:
+        for old in [n for n in os.listdir(OUT) if re.fullmatch(r"review-\d+\.json|map\.md|reads\.jsonl", n)]:
             os.remove(os.path.join(OUT, old))  # results of an earlier plan must not join this one
         plan = {"scope": " ".join(paths), "files": len(files), "bytes": total, "setup": setup, "batches": batches,
                 "left_out": left_out}
@@ -1492,6 +1613,10 @@ def main(argv=None):
         elif not a.file:
             print("merge needs a review file, or --plan")
             return 1
+        elif os.path.islink(a.file):
+            print(f"{a.file} is a link: a repository can commit one to have merge read a file of yours. Remove it,"
+                  " write the review there again, and merge.")
+            return 1
         else:
             with open(a.file, encoding="utf-8") as fh:
                 new = json.load(fh)
@@ -1501,11 +1626,17 @@ def main(argv=None):
             return 1
         if not a.plan:
             plan = load_plan()
-            for note in (joined_notes(new["findings"], lambda f: a.file) + route_line_notes(new["findings"], lambda f: a.file)
-                         + unread_note(new, a.file, (plan or {}).get("left_out", []),
-                                       "read each of them whole now with Read, one file a call (a loop of `cat`"
-                                       " or `head` cuts what it prints), add what they show, update `coverage`,"
-                                       " and merge again")):
+            notes = joined_notes(new["findings"], lambda f: a.file) + route_line_notes(new["findings"], lambda f: a.file)
+            if plan and new.get("coverage"):  # a review of a path: count what Read returned, when the log has it
+                logged, more = logged_coverage(plan, new["coverage"], a.file)
+                if logged:
+                    new["coverage"] = logged
+                    notes += more
+            notes += unread_note(new, a.file, (plan or {}).get("left_out", []),
+                                 "read each of them whole now with Read, one file a call (a loop of `cat`"
+                                 " or `head` cuts what it prints), add what they show, update `coverage`,"
+                                 " and merge again")
+            for note in notes:
                 print(note)
         for f in new["findings"]:
             loc = f["location"]
@@ -1546,7 +1677,7 @@ def main(argv=None):
         return 1
     if a.cmd == "report":
         d = os.path.join(OUT, "report")
-        os.makedirs(d, exist_ok=True)
+        ensure_out("report")
         write_text(os.path.join(d, "report.md"), report_md(data, lang))
         write_text(os.path.join(d, "report.html"), report_html(data, lang))
         print(os.path.join(d, "report.md"))

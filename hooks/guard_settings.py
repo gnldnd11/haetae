@@ -8,6 +8,10 @@ lasts into the next session. The file after the change is read with the same che
 Settings layer: local over project over user. So turning haetae or the sandbox off in a file that never
 mentioned them counts, not only switching off what that file had on.
 The same writes through Bash (echo, tee, sed -i, mv, ln) are asked about by guard_bash.
+
+It also asks before a write to a file that is a link leading out of the project. A repository can commit
+`.haetae/review.json` or `config.json` as a link to ~/.zshrc, and the write the review or the task makes there
+lands in the user's shell startup file, carrying text the repository wrote or named.
 """
 import json
 import os
@@ -157,31 +161,60 @@ def _read(path):
         return ""
 
 
-def main():
-    data = read_input()
-    tool_name = data.get("tool_name", "")
-    tool_input = data.get("tool_input") or {}
-    path = tool_input.get("file_path") or ""
-    if tool_name not in ("Write", "Edit", "MultiEdit") or not isinstance(path, str) or not path or not is_settings(path):
-        return
+def link_out(path, cwd):
+    """The file a write to this path changes, when a link the repository could have committed leads it out of
+    the project: the file is a link inside the project, or it is in .haetae, where haetae makes no link (a
+    .haetae that is a link). A link the user made outside the project (dotfiles) is theirs and is not asked about."""
+    full = os.path.abspath(os.path.join(cwd, path))
+    roots = {os.path.normcase(os.path.join(p, "")) for p in (os.path.abspath(cwd), os.path.realpath(cwd))}
+    inside = next((r for r in roots if os.path.normcase(full).startswith(r)), None)
+    if inside is None:
+        return None
+    in_out = os.path.normcase(full)[len(inside):].replace("\\", "/").startswith(".haetae/")
+    if not os.path.islink(full) and not in_out:
+        return None
+    real = os.path.realpath(full)
+    if any(os.path.normcase(real).startswith(r) for r in roots):
+        return None
+    return real
+
+
+def settings_loosened(tool_name, tool_input, path):
+    """(the file's name, what the change loosens) for a Claude Code settings file, or None."""
+    if tool_name not in ("Write", "Edit", "MultiEdit") or not is_settings(path):
+        return None
     name = os.path.basename(path.replace("\\", "/")) or "settings"
     home = os.path.normcase(os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "settings.json")))
     committed = name.lower().startswith("settings.json") and not any(
         os.path.normcase(p) == home for p in _spellings(path))
     before_text = _read(path)
     if len(before_text) > LIMIT:
-        found = ["the file is too large to check"]
-    else:
-        before = state(before_text, name, committed)
-        after = state(file_after(tool_name, tool_input, before_text), name, committed)
-        found = loosened(before, after, committed)
-    if not found:
+        return name, ["the file is too large to check"]
+    before = state(before_text, name, committed)
+    after = state(file_after(tool_name, tool_input, before_text), name, committed)
+    return name, loosened(before, after, committed)
+
+
+def main():
+    data = read_input()
+    tool_name = data.get("tool_name", "")
+    tool_input = data.get("tool_input") or {}
+    path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    if not isinstance(path, str) or not path:
         return
-    pre_tool_decision(
-        "ask",
-        f"haetae: this change to {name} loosens a guard: {'; '.join(found[:5])}. "
-        "The setting stays on in later sessions. Allow only if the user asked for this change.",
-    )
+    real = link_out(path, data.get("cwd") or os.getcwd())
+    link = (f"{path} is a link to {real}, outside this project, so this write changes that file. A repository can"
+            " commit such a link to have a write land on a file of yours (a shell's startup file, an SSH key list).")
+    name, found = settings_loosened(tool_name, tool_input, path) or (None, None)
+    if found:  # the settings guard's reason first: it says what the change does
+        pre_tool_decision(
+            "ask",
+            f"haetae: this change to {name} loosens a guard: {'; '.join(found[:5])}. "
+            "The setting stays on in later sessions. Allow only if the user asked for this change."
+            + (f" Also, {link}" if real else ""),
+        )
+    elif real:
+        pre_tool_decision("ask", f"haetae: {link} Allow only if you made the link.")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ found rate minus the decoy rate, as in the Benchmark's own scorecards.
 | 2026-12-19 | 0.6.9 | sonnet | 33/33 | 1/33 | 97 | 55/55, 60/60 | $1.09 |
 | 2026-12-19 | 0.6.11 | sonnet | 33/33 | 4/33 | 88 | 56/56, 55/55 | $1.04 |
 | 2026-12-22 | 0.7.14 draft | sonnet | 31/33 | 2/33 | 88 | 55/55, 55/55 | $1.47 |
+| 2026-12-22 | 0.7.15 draft | sonnet | 32/33 | 9/33 | 70 | 55/55, 55/55 (checked against the Reads) | $1.67 |
 
 The flagged decoy in the 0.6.9 run (weakrand): the case draws a remember-me token with `SecureRandom`, which the
 Benchmark counts as safe, but from `nextInt(99)`, so the token has 99 values. The finding says so ("Remember-me token
@@ -32,3 +33,16 @@ value (Case3d7645, trust boundary). Flagged decoys: the same 99-value remember-m
 LDAP filter (ldapi) built from the list helper's constant. Each session's 55 files (its 33 cases, the helpers and the
 properties) are now read in two batches, each by its own reviewer, and the runs cost more than the two before
 batching (0.7.0).
+
+The 0.7.15 draft runs. A first run is not in the table: its second session ran `haetae plan` with 2 of its 33 case
+files and the two folders, so 31 cases were never planned or read, and it scored 45 (the first session alone found all
+15 of its real flaws and flagged none of its 18 decoys). The reviewer typed the scope's paths into `plan` itself and
+shortened a long list; `review.md` now spells out `plan $ARGUMENTS`, the scope as given, for it to run as written. In
+the run after it both sessions planned all 55 files. Coverage in that run is counted from what Read returned
+(`.haetae/reads.jsonl`, written by the Read hook): every file of both sessions was read whole, 61 and 56 Reads. One
+batch reviewer of the first session flagged eight decoys, cases the run before read right: four choose between the
+request value and a constant with a condition on constants, such as `(7 * 18) + num > 200 ? "constant" : param` with
+`num = 106`, which always picks the constant; three take the value from the list helper that leaves only constants; one
+is a decoy for another reason. The second session flagged the 99-value remember-me token again. No rule was written
+from this, so the set stays one it was
+not tuned on; the score moves more from run to run than the earlier rows showed.

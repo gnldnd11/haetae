@@ -31,6 +31,11 @@ of moving it; 0.7.14 says to open the handler, even outside the scope, and to ke
 handler cannot be found or a framework generates it. In the 0.7.14 run the note fired on the address route that finale
 generates (`server.ts:449`), and the reviewer kept the finding.
 
+A 0.7.15 draft ran scopes 1 and 4 again with the read log (`.haetae/reads.jsonl`, written by the Read hook; `haetae
+merge` counts a file as read only when Read returned all of it). Both reviewers read every file with Read, one file a
+call: 50 Reads for 50 files and 24 for 24, every file whole by the log. They found 9 of the 19 marks in those two
+scopes, the same as the 0.7.14 run.
+
 Dropped by hand: vulnerableDockerImage in the draft (MongoDB without authentication, as in 0.6.8). Both runs paired
 forgedReview and noSqlReviews the other way round by place; each run had a finding for each, so both count. Against
 0.7.12 / 0.7.13 the 0.7.14 run missed passkeyCredentialOverwrite (a registration that overwrites the passkey found by

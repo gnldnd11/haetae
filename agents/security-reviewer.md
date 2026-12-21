@@ -36,7 +36,7 @@ A diff is small enough to read whole. A directory or a whole repository is not, 
    3. what they call for login, sessions, crypto, files, queries and outbound calls;
    4. templates and client code that turns data into HTML;
    5. config, container, infrastructure and contract files.
-3. Read each file whole with Read. Do not print several files with one Bash command: long output is cut, and you will not see where. A file you saw only in part (a `sed` range, `head`, a Read with `limit`) is unread: read the rest, or count it so in `coverage`.
+3. Read each file whole with Read. Do not print several files with one Bash command: long output is cut, and you will not see where. A file you saw only in part (a `sed` range, `head`, a Read with `limit`) is unread: read the rest, or count it so in `coverage`. Under /haetae:review, `haetae merge` counts a file as read only when Read returned all of its lines, in one call or several.
 4. Read every file on the list before you write the result. Finding the first problems is not a reason to stop.
 5. Record what you read. For /haetae:review, this is the `coverage` field below. When `haetae merge` says files were not read, read them: a list of unread files is work left, not a report.
 
