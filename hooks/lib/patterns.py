@@ -243,7 +243,9 @@ _RUNS_NEXT = (r"(?:(?:sudo|doas)(?:\s+(?:-[ugCDhprRTUt]|--(?:user|group|chdir|ho
               r"|exec(?:\s+-a\s+[^\s|;&()`]+|\s+-[cl]+)*|command(?:\s+-p)?(?:\s+--)?|unbuffer|stdbuf(?:\s+-[^\s|;&()`]+)*"
               r"|builtin|nohup|busybox|time(?:\s+-p)?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|setsid(?:\s+-[a-z]+)*"
               r"|timeout(?:\s+-[^\s|;&()`]+)*\s+\d+(?:\.\d+)?[smhd]?)\s+")
-_SHELL = (r"(?:" + _RUNS_NEXT + r"){0,8}"
+# env -S and --split-string read the next word as a command line of its own: | env -Sbash, | env --split-string=bash
+_ENV_SPLIT = r"(?:env(?:\s+-(?!S|-split)[^\s|;&()`]+)*\s+(?:-S|--split-string)(?:=|\s*)[\"']?)?"
+_SHELL = (r"(?:" + _RUNS_NEXT + r"){0,8}" + _ENV_SPLIT +
           r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"]|\$\([^()\s|;&`]*\))*\s+)*"
           r"(?:(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi|a|tc|c|mk)?sh\b(?![.\w/-])"
           r"|(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?!c\b|command\b|f\b|file\b)[A-Za-z]+(?:\s+(?![-|;&()`])[^\s|;&()`]+)?)*\s+(?:-(?:c|command|f|file)\s+)?-(?![\w-]))")
@@ -254,9 +256,12 @@ _SHELL = (r"(?:" + _RUNS_NEXT + r"){0,8}"
 _MAKES_TEXT = (r"(?<![\w.-])(?:base64|basenc|base32|openssl|xxd|uudecode|rev|tr|sed|awk|gawk|perl|python[0-9.]*|node|ruby"
                r"|php|gunzip|gzip|zcat|bzcat|bzip2|xzcat|unxz|xz|zstd|unzstd|zstdcat|iconv)(?![\w.-])")
 _DECODES = r"(?<![\w.-])(?:base64|basenc|base32|openssl|xxd|uudecode|rev|gunzip|zcat|bzcat|xzcat|unxz|zstdcat|unzstd)(?![\w.-])"
-_TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
+# a case arm runs the command after its ): | case a in a) bash;; esac, and inside a loop or an if too
+_CASE_ARM = r"(?:case\b[^|&\n]*?\)\s*)?"
+_TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _CASE_ARM + _SHELL
              + r"|[({](?:[^)}|\n]*?(?:[;({]|&&|\|\||\b(?:then|do|else)\b))?\s*" + _SHELL
-             + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL
+             + r"|\{[^}|\n]*?(?:;|&&|\|\|)\s*" + _CASE_ARM + _SHELL
+             + r"|(?:if|while|until|for)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _CASE_ARM + _SHELL
              + r"|(?:xargs|parallel)\b(?:[ \t]+-[^\s|;&]+(?:[ \t]+[^\s|;&-][^\s|;&]*)?)*[ \t]+" + _SHELL + r")")
 # An interpreter with no program of its own, at the end of the same pipelines: | python3, | sudo -u app node,
 # | tee log | perl, | env PYTHONPATH=. python3, | python3 /dev/stdin. Options that name a program (-c, -m,
@@ -264,8 +269,11 @@ _TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
 _INTERPRETER = (r"(?:python[0-9.]*|pypy[0-9.]*|node|perl|ruby|irb|php|lua(?:jit|[0-9.]+)?|tclsh[0-9.]*|osascript)")
 _TO_INTERPRETER = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _RUNS_NEXT + r"){0,8}"
                    r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"])*\s+)*(?:/[^\s|;&()`]*/)?" + _INTERPRETER
-                   + r"(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0))?"
-                   r"(?=\s*(?:$|\n|[;&|)]|\d*>|<\s*(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0)))")
+                   # python -W ignore, -X dev, perl -I lib, node --stack-size 1000, --input-type=module
+                   + r"(?:\s+(?:-(?-i:[WXI])\s*[^\s|;&()`<>-][^\s|;&()`<>]*|--(?!(?:version|help|check|v8-options)\b)[\w-]+(?:=[^\s|;&()`<>]+|\s+\d+(?![^\s|;&)]))?"
+                   r"|-(?!(?-i:[cmepr])\b)[A-Za-z]+))*(?:\s+(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0))?"
+                   # 2>/dev/null or 3< local.py leave the pipe on the interpreter's input
+                   r"(?=\s*(?:$|\n|[;&|)]|\d*>|[1-9]\d*<(?!<)|<\s*(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0)))")
 # git config keys whose value is a program git runs
 # (a credential helper named store, cache or osxkeychain is git's own; one that starts with ! or names a path runs it)
 _GIT_RUNS_KEY = (r"(?:core\.(?:fsmonitor|askPass|gitProxy)|diff\.external|diff\.[\w.-]+\.command"
@@ -343,11 +351,16 @@ _FIND_HERE = (_at_command("find", r"[|;&\n]", r"(?:(?:[({!]|(?:then|do|else)(?=[
 # Claude Code's settings files, at the start of a word
 _SETTINGS = r"(?<![^\s\"'=>])[^\s|;&\"'<>]*\.claude(?:[/\\]+\.(?=[/\\]))*[/\\]+settings(?:\.local)?\.json(?![\w.-])"
 
+# A group whose commands download, piped on as one: { curl -s x; } | sh, { echo; curl -s x; } | python3.
+# Only a group opening scans, to its first brace or parenthesis.
+_DL_GROUP = (r"(?:^|(?<=[;&\n])|(?<=\|\|))[ \t]*[{(](?=[^{}()\n]*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b)"
+             r"[^{}()\n]*[})][ \t]*(?=\|)")
+
 # Shell commands. "deny" blocks the call. "ask" asks the user.
 BASH_RULES = [
     ("deny", "pipe a download into a shell",
      re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<dl>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=dl)"
-                r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
+                r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|" + _DL_GROUP + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
     # Text decoded or rewritten on its way into a shell cannot be read here (base64 -d, rev, tr, sed, a
     # program's output): the shell runs whatever comes out. Asked, since sed ... | sh is sometimes meant.
     ("ask", "run text that is decoded or generated on its way into a shell (it cannot be checked)",
@@ -379,7 +392,7 @@ BASH_RULES = [
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
     ("deny", "pipe a download into an interpreter",
      re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<di>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=di)"
-                r"[^|;&\n]*(?=\|)" + _TO_INTERPRETER, re.I)),
+                r"[^|;&\n]*(?=\|)" + _TO_INTERPRETER + r"|" + _DL_GROUP + _TO_INTERPRETER, re.I)),
     ("deny", "delete a root, home, system or parent directory", re.compile(_RM + _RM_TARGET + _END)),
     ("ask", "delete everything in the current directory",
      re.compile(_RM + r"(?:(?:\./+)*" + _GLOB + r"*[*?]" + _GLOB + r"*/*|\.|\./+)" + _END)),
@@ -464,8 +477,8 @@ BASH_RULES = [
                 r"|\bopen\s*\(\s*[\"'][^\"']*\.claude[/\\]settings[^\"']*[\"']\s*,\s*[\"'][wa]"
                 r"|" + _first("rmh", r"(?<![\w-])rm\b") + r"(?![^|;&\n]*[ \t]--cached\b)[^|;&\n]*(?:\.claude[/\\]settings|\.claude[/\\]plugins\S*haetae)", re.I)),
     ("deny", "overwrite a disk device", re.compile(_first("dd", r"\bdd\b") + r"[^|;&\n]*\bof=[\"']?" + _DEVICE + r"|" + _first("mkfs", r"\bmkfs(?:\.\w+)?\b")
-                                                + r"[^|;&\n]*[ \t][\"']?/dev/|(?<![0-9&])>\s*" + _DEVICE + r"|"
-                                                + _first("wipe", r"\b(?:shred|wipefs)\b") + r"[^|;&\n]*[ \t]/dev/", re.I)),
+                                                + r"[^|;&\n]*[ \t][\"']?/+(?:\./+)*dev/|(?<![0-9&])>\s*" + _DEVICE + r"|"
+                                                + _first("wipe", r"\b(?:shred|wipefs)\b") + r"[^|;&\n]*[ \t]/+(?:\./+)*dev/", re.I)),
     ("ask", "discard uncommitted changes (git cannot bring them back)",
      re.compile(_first("gd", _GIT) + _OPTS + r"[ \t]+(?=(?:reset|clean|checkout|restore|stash|switch|rm|worktree|reflog|gc)\b)(?![^;&|\n]*[ \t](?:-h|--help|--version)\b)"
                 r"(?:reset\b[^;&|\n]*[ \t](?:--h(?:a(?:rd?)?)?|--me(?:r(?:ge?)?)?)\b"
@@ -489,7 +502,11 @@ BASH_RULES = [
     # feeds the download to bash as its input, as bash <(curl ...) gives it as a file.
     ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
                 # -o and -O take a value: bash -O extglob <(curl ...)
-                r"(?:\s+(?:[-+][oO]\s+(?![-+(<])|-)(?![^\s()<|;&]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<|;&]|$))[^\s()<|;&]+)*\s+(?:0?<\s*)?<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)|\bBASH_ENV=<\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
+                # --rcfile rc and --init-file rc take a value too; curl may come after cd /tmp && in the <( )
+                r"(?:\s+(?:[-+][oO]\s+(?![-+(<])|--(?:rcfile|init-file)\s+(?![-+(<])|-)(?![^\s()<|;&]*(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)(?=[\s()<|;&]|$))[^\s()<|;&]+)*\s+(?:0?<\s*)?<\(\s*(?:[^()|\n]*?(?:&&|;)\s*)?(?:[^\s|;&()`]*/)?(?:curl|wget)"
+                # BASH_ENV, and ENV for an interactive sh, name a file the shell runs first
+                # only where it sets the variable for the command: bash -c true ENV=<(curl ...) passes it as a word
+                r"|(?:^|(?<=[;&|(\n]))[ \t]*(?:export[ \t]+|" + _RUNS_NEXT + r"){0,8}(?:\w+=[^\s|;&()`<]*[ \t]+)*(?:BASH_)?ENV=<\(\s*(?:[^()|\n]*?(?:&&|;)\s*)?(?:[^\s|;&()`]*/)?(?:curl|wget)", re.I)),
     ("ask", "delete Docker volumes (database data goes with them)",
      re.compile(r"(?:" + _first("dc", r"(?<![\w.-])docker-compose(?![\w.-])") + _OPTS + _DOWN_V + r"|"
                 + _first("dk", r"(?<![\w.-])docker(?![\w.-])") + _OPTS + r"[ \t]+(?:volume[ \t]+(?:rm|remove|prune)\b"
