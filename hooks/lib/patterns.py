@@ -273,7 +273,7 @@ _TO_INTERPRETER = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _RUNS_NEXT + r"){
                    + r"(?:\s+(?:-(?-i:[WXI])\s*[^\s|;&()`<>-][^\s|;&()`<>]*|--(?!(?:version|help|check|v8-options)\b)[\w-]+(?:=[^\s|;&()`<>]+|\s+\d+(?![^\s|;&)]))?"
                    r"|-(?!(?-i:[cmepr])\b)[A-Za-z]+))*(?:\s+(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0))?"
                    # 2>/dev/null or 3< local.py leave the pipe on the interpreter's input
-                   r"(?=\s*(?:$|\n|[;&|)]|\d*>|[1-9]\d*<(?!<)|<\s*(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0)))")
+                   r"(?=\s*(?:$|\n|[;&|)]|\d*>>?&?\s*[^\s|;&)<>]+\s*(?:$|\n|[;&|)]|\d*>|[1-9]\d*<)|[1-9]\d*<(?!<)|<\s*(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0)))")
 # git config keys whose value is a program git runs
 # (a credential helper named store, cache or osxkeychain is git's own; one that starts with ! or names a path runs it)
 _GIT_RUNS_KEY = (r"(?:core\.(?:fsmonitor|askPass|gitProxy)|diff\.external|diff\.[\w.-]+\.command"
@@ -351,6 +351,13 @@ _FIND_HERE = (_at_command("find", r"[|;&\n]", r"(?:(?:[({!]|(?:then|do|else)(?=[
 # Claude Code's settings files, at the start of a word
 _SETTINGS = r"(?<![^\s\"'=>])[^\s|;&\"'<>]*\.claude(?:[/\\]+\.(?=[/\\]))*[/\\]+settings(?:\.local)?\.json(?![\w.-])"
 
+# curl, wget or iwr as a command: where a segment starts, after $( ( { or a backtick, past words that run the next
+# one and assignments. grep wget log | python3 and printf curl | python3 name it as text.
+# A path before the name starts with / . or ~, and an assignment's value takes a brace only as ${...}, so a run of
+# { or ( is not scanned again from each of its characters.
+_DL_WORD = (r"(?:(?<=[|;&\n(`{])|(?<![\s\S]))[ \t]*(?:[\"']|\\)?(?:(?:sudo|doas|env|command|exec|time|nohup|nice|xargs|busybox|stdbuf"
+            r"|timeout|unbuffer)(?:[ \t]+-[^\s|;&()`{}]*|[ \t]+\d+[smhd]?){0,8}[ \t]+[\"']?|\w+=(?:\$\{[^}\s|;&]*\}|[^\s|;&()`{}])*[ \t]+){0,8}"
+            r"(?:[/.~][^\s|;&()`]*/)?(?:curl|wget|iwr|Invoke-WebRequest)\b")
 # A group whose commands download, piped on as one: { curl -s x; } | sh, { echo; curl -s x; } | python3.
 # Only a group opening scans, to its first brace or parenthesis.
 _DL_GROUP = (r"(?:^|(?<=[;&\n])|(?<=\|\|))[ \t]*[{(](?=[^{}()\n]*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b)"
@@ -359,7 +366,7 @@ _DL_GROUP = (r"(?:^|(?<=[;&\n])|(?<=\|\|))[ \t]*[{(](?=[^{}()\n]*?\b(?:curl|wget
 # Shell commands. "deny" blocks the call. "ask" asks the user.
 BASH_RULES = [
     ("deny", "pipe a download into a shell",
-     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<dl>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=dl)"
+     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<dl>(?:[^|;&\n]|\|(?!\|))*?" + _DL_WORD + r"))(?P=dl)"
                 r"[^|;&\n]*(?=\|)" + _TO_SHELL + r"|" + _DL_GROUP + _TO_SHELL + r"|\|\s*(?:iex|Invoke-Expression)\b", re.I)),
     # Text decoded or rewritten on its way into a shell cannot be read here (base64 -d, rev, tr, sed, a
     # program's output): the shell runs whatever comes out. Asked, since sed ... | sh is sometimes meant.
@@ -391,7 +398,7 @@ BASH_RULES = [
     # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
     ("deny", "pipe a download into an interpreter",
-     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<di>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=di)"
+     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<di>(?:[^|;&\n]|\|(?!\|))*?" + _DL_WORD + r"))(?P=di)"
                 r"[^|;&\n]*(?=\|)" + _TO_INTERPRETER + r"|" + _DL_GROUP + _TO_INTERPRETER, re.I)),
     ("deny", "delete a root, home, system or parent directory", re.compile(_RM + _RM_TARGET + _END)),
     ("ask", "delete everything in the current directory",
@@ -402,7 +409,7 @@ BASH_RULES = [
     ("ask", "delete a folder outside the project",
      re.compile(_RM_R + r"(?:\.\./|(?:~|\$HOME|\$\{HOME\})/|(?!/+(?:private/+)?(?:tmp|var/+tmp|var/+folders)(?=/|$|[\s\"';&|)]))/)"
                 r"[^\s\"';&|)]*" + _END)),
-    ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
+    ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-(?![rwxXst]+\s)\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
     # Started once per segment: from every eval the rest of the segment would be read again. An option before
     # -c has no c, so bash -c -c -c ... has one reading.
     ("deny", "run a download as shell code",
@@ -416,7 +423,7 @@ BASH_RULES = [
                                      + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:", re.I)),
     ("deny", "send credentials or keys over the network",
      re.compile(r"(?:\.ssh/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b")
-                + r"[^|;&\n]*(?:-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-file)[\s=]*[\"']?(?:\w+=)?@?[^\s|;&\"']*?"
+                + r"[^|;&\n]*[ \t](?:(?:-(?-i:[a-zA-Z]*[dF])|--data(?!-raw\b)[\w-]*|--form(?!-string\b))[\s=]*[\"']?(?:\w+=)?@?|(?:-(?-i:[a-zA-Z]*T)|--upload-file|--post-file)[\s=]*[\"']?(?!@))[^\s|;&\"']*?"
                 r"(?:\.ssh/|\.aws/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))", re.I)),
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
@@ -477,6 +484,10 @@ BASH_RULES = [
                 r"|\bopen\s*\(\s*[\"'][^\"']*\.claude[/\\]settings[^\"']*[\"']\s*,\s*[\"'][wa]"
                 r"|" + _first("rmh", r"(?<![\w-])rm\b") + r"(?![^|;&\n]*[ \t]--cached\b)[^|;&\n]*(?:\.claude[/\\]settings|\.claude[/\\]plugins\S*haetae)", re.I)),
     ("deny", "overwrite a disk device", re.compile(_first("dd", r"\bdd\b") + r"[^|;&\n]*\bof=[\"']?" + _DEVICE + r"|" + _first("mkfs", r"\bmkfs(?:\.\w+)?\b")
+                                                # -n for ext2/3/4 and -N for xfs make nothing, they print what would be made
+                                                + r"(?:(?<=\.ext2|\.ext3|\.ext4)(?![^|;&\n]*[ \t]-(?-i:[A-Za-z]*n))|(?<=\.xfs)(?![^|;&\n]*[ \t]-(?-i:[A-Za-z]*N))"
+                                                r"|(?<!\.ext2)(?<!\.ext3)(?<!\.ext4)(?<!\.xfs)(?![^|;&\n]*-t[ \t]+ext[234]\b[^|;&\n]*[ \t]-(?-i:[A-Za-z]*n))"
+                                                r"(?![^|;&\n]*-t[ \t]+xfs\b[^|;&\n]*[ \t]-(?-i:[A-Za-z]*N)))"
                                                 + r"[^|;&\n]*[ \t][\"']?/+(?:\./+)*dev/|(?<![0-9&])>\s*" + _DEVICE + r"|"
                                                 + _first("wipe", r"\b(?:shred|wipefs)\b") + r"[^|;&\n]*[ \t]/+(?:\./+)*dev/", re.I)),
     ("ask", "discard uncommitted changes (git cannot bring them back)",
@@ -520,11 +531,12 @@ BASH_RULES = [
                 r"[^|;&\n]*[ \t]-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?(?:cat|tac|nl|less|more|head|tail|bat|base64|xxd|od"
                 r"|hexdump|strings|awk|gawk|sed|cut|sort|grep|egrep|rg|cp|scp|rsync|curl)\b", re.I)),
     ("ask", "read a secret file (.env, a private key or credentials), which puts its values in front of the model",
-     re.compile(_first("reader", r"\b(?:cat|type|less|more|head|tail|tac|nl|bat|scp|rsync|base64|xxd|od|hexdump|strings|awk|gawk|sed|cut"
+     re.compile(_first("reader", r"(?<![\w.-])(?:cat|type|less|more|head|tail|tac|nl|bat|scp|rsync|base64|xxd|od|hexdump|strings|awk|gawk|sed|cut"
                                      r"|sort|diff|Get-Content|gc)\b") + r"[^|;&\n]*?" + _SECRET_AT
                 # the pattern is read whole, never given back to what follows: a long one would be split every way
-                + r"|" + _first("grep", r"\b(?:grep|egrep|rg)\b") + r"(?:\s+-[^\s|;&]+)*\s+(?=(?P<gw>'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*))(?P=gw)[^|;&\n]*?" + _SECRET_AT
-                + r"|" + _first("grepe", r"\b(?:grep|egrep|rg)\b") + r"(?=[^|;&\n]*\s(?:-[a-zA-Z]*[ef]|--(?:regexp|file)\b))[^|;&\n]*?" + _SECRET_AT
+                + r"|" + _first("grep", r"(?<![\w.-])(?:grep|egrep|rg)\b") + r"(?:\s+(?:-(?-i:[ABCm])\s+\d+|--(?:after-context|before-context|context|max-count)\s+\d+"
+                r"|-(?!(?-i:[ABCm])\s+\d)(?!-(?:after-context|before-context|context|max-count)\s+\d)[^\s|;&]+))*\s+(?=(?P<gw>'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*))(?P=gw)[^|;&\n]*?" + _SECRET_AT
+                + r"|" + _first("grepe", r"(?<![\w.-])(?:grep|egrep|rg)\b") + r"(?=[^|;&\n]*\s(?:-[a-zA-Z]*[ef]|--(?:regexp|file)\b))[^|;&\n]*?" + _SECRET_AT
                 + r"|\b(?:open|readFileSync|readFile|read_text|read_bytes|file_get_contents|Get-Content)\s*\(?\s*[\"'][^\"']*?" + _SECRET_AT
                 + r"|<\s*[\"']?[^\s\"'|;&<>]*?" + _SECRET_AT
                 # cp spreads a secret only as the source; cp .env.example .env writes one.
