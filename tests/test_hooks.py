@@ -212,6 +212,8 @@ class LongInputs(unittest.TestCase):
                           ("rcfile options before a process substitution", "bash" + " --rcfile x" * (n // 10) + " <(curl"),
                           ("assignments before BASH_ENV", "A=1 " * (n // 4) + "BASH_ENV=<(curl"),
                           ("wrappers before BASH_ENV", "sudo " * (n // 5) + "BASH_ENV=<(curl"),
+                          ("grep context options", "grep" + " -A 1" * (n // 5) + " .env"),
+                          ("assignments before curl", "a=1 " * (n // 4) + "curl"),
                           ("grep options to the end, both outputs", "grep -rn|&" * (n // 10)),
                           ("a long certificate name", "cat /" + "cert.pemx" * (n // 9)),
                           ("a doubling value in each substitution", "d=$d$d;$(\\esac;sudo &\n" * (n // 22) + "$"),
