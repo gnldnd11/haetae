@@ -142,6 +142,31 @@ ONE_FLAW_TITLES = [
 ]
 
 
+# (title, CWE): the title names one kind of flaw and the CWE another, or they agree
+MISMATCHED = [("Search keyword goes straight into SQL", "CWE-639"), ("Any user can read another user's order", "CWE-89"),
+              ("Product description is rendered as trusted HTML (XSS)", "CWE-94"), ("Passwords are hashed with MD5", "CWE-521"),
+              ("검색어가 SQL에 그대로 들어감", "CWE-862")]
+MATCHED = [("Search keyword goes straight into SQL", "CWE-89"), ("Login accepts any password length", "CWE-521"),
+           ("JWT key hard-coded in the source", "CWE-321"), ("Passkey login ignores the verification result", "CWE-347"),
+           ("Role taken from the request at registration", "CWE-915"),
+           # a CWE no kind lists, and a title with two kinds in one part, say nothing
+           ("Logout redirects to any URL (open redirect)", "CWE-20"),
+           ("Search keyword goes straight into SQL, letting any user read every order", "CWE-89")]
+
+
+class TitleCwe(unittest.TestCase):
+    def test_mismatched(self):
+        for t, c in MISMATCHED:
+            self.assertTrue(haetae.cwe_mismatch({"title": t, "cwe": c}), (t, c))
+
+    def test_matched(self):
+        cases = MATCHED[:]
+        for name in ("findings.review.json", "findings.review.en.json"):
+            cases += [(f["title"], f["cwe"]) for f in json.loads(read(os.path.join(APP, name)))["findings"]]
+        for t, c in cases:
+            self.assertIsNone(haetae.cwe_mismatch({"title": t, "cwe": c}), (t, c))
+
+
 class JoinedTitles(unittest.TestCase):
     def test_joined(self):
         for t in JOINED_TITLES:
@@ -415,6 +440,11 @@ class ReportAndRepro(InTempDir):
         self.assertIn('r.json: F-01 "Review update has no ownership check', out)
         self.assertIn("(access control; injection)", out)
         self.assertNotIn("F-02 \"", out)
+        data["findings"][1]["cwe"] = "CWE-639"
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertIn('r.json: F-02 "Search keyword goes straight into SQL" reads as injection, but CWE-639 is access control', out)
 
     def test_merge_moves_line_to_evidence(self):
         with open("server.ts", "w", encoding="utf-8") as fh:
