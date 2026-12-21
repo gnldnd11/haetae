@@ -192,8 +192,12 @@ def _secret_kind(name, rx, line):
 # Templates (.env.example, .env.sample, ...), public keys (id_rsa.pub) and certificates (cacert.pem,
 # fullchain.pem) are not secrets.
 SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b)[\w.-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)"
-               r"|(?![\w.-]{0,200}?(?:cert|chain|bundle|pub)[\w.-]{0,200}?\.pem\b)[\w.-]+\.(?:pem|p12|pfx)"
-               r"|\.netrc|\.pypirc|\.git-credentials|\.npmrc|\.aws/credentials|\.kube/config|\.docker/config\.json|credentials\.json)")
+               r"|(?![\w.-]{0,200}?(?:cert|chain|bundle|pub)[\w.-]{0,200}?\.(?:pem|key)\b)[\w.-]+\.(?:pem|p12|pfx|key)"
+               r"|\.netrc|\.pypirc|\.git-credentials|\.npmrc|\.aws/credentials|\.kube/config|\.docker/config\.json|credentials\.json"
+               # tokens that coding agents, CLIs and package managers keep in the home folder
+               r"|\.codex/auth\.json|\.claude/\.credentials\.json|gh/hosts\.yml|application_default_credentials\.json"
+               r"|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.cargo/credentials(?:\.toml)?|\.gem/credentials"
+               r"|\.m2/settings-security\.xml)")
 _SECRET_AT = r"(?<=[\s/'\"=<:~])(?<!> )(?<!>)" + SECRET_FILE + r"(?=$|[\s'\")|;&<>])"
 SECRET_PATH = re.compile(r"(?:^|[/\\])" + SECRET_FILE.replace("/", "[/\\\\]") + r"$", re.I)
 _DEVICE = r"/+(?:\./+)*dev/(?:disk/|r?disk\d|sd[a-z]|nvme\d|hd[a-z]|vd[a-z]|xvd[a-z]|mmcblk\d)"
@@ -373,7 +377,10 @@ BASH_RULES = [
     ("deny", "fork bomb", re.compile(r"(?<![\w:])([\w:]+)\s*\(\)\s*\{(?:[^}#]|#[^\n]*\n){0,200}?\1\s*\|\s*\1\s*&")),
     ("deny", "reverse shell", re.compile(r"/dev/tcp/|" + _first("nc", r"\bnc\b") + r"[^|;&\n]*[ \t]-e\s|" + _first("ncat", r"\bncat\b") + r"[^|;&\n]*--exec|"
                                      + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:", re.I)),
-    ("deny", "send credentials or keys over the network", re.compile(r"(?:\.ssh/|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.docker/config\.json|\.kube/config|\.env\b(?!\.(?:example|sample|template|dist|defaults?)\b))[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b") + r"[^|;&\n]*(?:-d|--data[\w-]*|-F|--form|-T|--upload-file)[\s=]*[\"']?(?:\w+=)?@?\S*(?:\.ssh/|\.aws/|\.env\b(?!\.(?:example|sample|template|dist|defaults?)\b)|\.netrc)", re.I)),
+    ("deny", "send credentials or keys over the network",
+     re.compile(r"(?:\.ssh/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b")
+                + r"[^|;&\n]*(?:-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-file)[\s=]*[\"']?(?:\w+=)?@?[^\s|;&\"']*?"
+                r"(?:\.ssh/|\.aws/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))", re.I)),
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
