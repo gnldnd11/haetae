@@ -16,10 +16,11 @@ COMMIT=e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4
 PY=$(for p in python3 python py; do "$p" -c 'import sys' >/dev/null 2>&1 && { echo "$p"; break; }; done)
 OUT=${OUT:-$(mktemp -d)}
 WHICH=${*:-semgrep plain secreview}
-SCOPES="server.ts app.ts lib models
+# one scope a line; SCOPES=. with OUT set to a nodegoat/run.sh output reviews that copy whole
+SCOPES=${SCOPES:-"server.ts app.ts lib models
 routes
 frontend/src/app
-data/static infrastructure terraform"
+data/static infrastructure terraform"}
 GIT="git -c user.name=bench -c user.email=bench@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null"
 INLINE=128000
 

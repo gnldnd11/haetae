@@ -48,7 +48,7 @@ SECRET_WORDS = (r"password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|a
                 r"|비밀번호|패스워드|비번|암호(?!화(?!키)|문)|인증키|비밀키|개인키|시크릿|토큰")
 
 SECRET_PATTERNS = [
-    ("private key block", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
+    ("private key block", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")),
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b")),
     ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
@@ -2069,6 +2069,8 @@ def _check_joined(command, left=None):
 # Commands that put literal text into a file: echo, printf, cat <<EOF, tee, sed -i, PowerShell *-Content.
 WRITER = re.compile(r"\s*(?:sudo\s+)?(?:echo|printf|cat|tee|sed|Set-Content|Add-Content|Out-File)\b", re.I)
 WRITES = re.compile(r"(?<![0-9&])>>?\s*(?!&|/dev/null\b)[^\s&|;]|\btee\b|\bsed\b[^|;&]*\s-i|\b(?:Set-Content|Add-Content|Out-File)\b", re.I)
+# A { } or ( ) group whose output goes to a file or to tee.
+GROUP_WRITE = re.compile(r"[{(]([^{}()]{0,20000})[})]\s*(?:>>?\s*(?!&|/dev/null\b)[^\s&|;]|\|\s*(?:sudo\s+)?tee\b)")
 
 
 def bash_secret_writes(command):
@@ -2078,6 +2080,7 @@ def bash_secret_writes(command):
     Only the literal text of a writer command counts. A token in `curl -H ... | tee out.json`
     goes to the server, not into the file."""
     hits = []
+    command = re.sub(r"\\\r?\n", " ", command)  # a line continuation is one line to the shell
     seps = r"&&|\|\||;" if "<<" in command else r"&&|\|\||;|\n"  # keep a heredoc body with its command
     for segment in re.split(seps, command):
         if not WRITES.search(segment):
@@ -2085,7 +2088,11 @@ def bash_secret_writes(command):
         for part in segment.split("|"):
             if WRITER.match(part):
                 hits += find_secrets(part, honor_allow=False)
-    return hits
+    for m in GROUP_WRITE.finditer(command):  # { echo a; echo b; } > key.pem: the redirect is outside the parts
+        for part in re.split(r"&&|\|\||;|\n", m.group(1)):
+            if WRITER.match(part):
+                hits += find_secrets(part, honor_allow=False)
+    return list(dict.fromkeys(hits))
 
 
 # Phrases that signal instructions hidden in fetched content (indirect prompt injection).

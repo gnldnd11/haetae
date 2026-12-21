@@ -6,6 +6,7 @@ itself: they go to the user for confirmation (ask) instead of being denied.
 The deny message does not mention the marker, so the agent is not taught how to get past it.
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
@@ -14,6 +15,9 @@ from patterns import ALLOW_MARK, ASK_ONLY, find_secrets  # noqa: E402
 
 # Files where example secrets are expected and harmless.
 SKIP_SUFFIXES = (".env.example", ".env.sample", ".env.template")
+# A /haetae:review result. It quotes code as evidence, and code under review can hold a key: the fix is to quote less,
+# not to ask the user, so a review run without anyone watching does not stop there.
+REVIEW_FILE = re.compile(r"(?:^|[/\\])\.haetae[/\\]review(?:-\d+)?\.json$")
 
 
 def new_text(tool_name, tool_input):
@@ -38,6 +42,14 @@ def main():
     if not hits:
         return
     name = os.path.basename(path) or "file"
+    if REVIEW_FILE.search(path):
+        lines = "; ".join(f"line {no}: {kind}" for kind, no, _ in hits[:5])
+        pre_tool_decision(
+            "deny",
+            f"haetae: {name} quotes a secret value ({lines}). In `evidence`, quote that line only up to where the value"
+            " starts (for example `const privateKey = '`), never the value itself, and write the file again.",
+        )
+        return
     unmarked = [h for h in hits if ALLOW_MARK not in h[2]]
     if any(h[0] not in ASK_ONLY for h in unmarked):
         lines = "; ".join(f"line {no}: {kind}" for kind, no, _ in unmarked[:5])

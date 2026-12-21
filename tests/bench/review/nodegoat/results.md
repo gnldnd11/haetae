@@ -38,9 +38,32 @@ JavaScript file passes `node --check`, and a made-up review with one finding on 
 
 ## Runs
 
-None yet. A run is one session, so it should cost less than the four Juice Shop sessions ($2.22 for 0.6.11); the
-real figure goes in this table with the score. Semgrep can be run on the copy the same way `../juice/baselines.sh`
-does for Juice Shop, at no model cost.
+One session each on the whole copy, 2026-12-21, sonnet. The plain model and Semgrep ran on the same copy with
+`../juice/baselines.sh` (`OUT=<this run's folder> SCOPES=. bash ../juice/baselines.sh semgrep plain`), the plain model
+with the same neutral prompt as for Juice Shop. Each match was read by hand, and a match is dropped when the finding
+names another defect.
 
-| Date | Plugin | Model | score.py | After reading each match | Cost |
-|---|---|---|---|---|---|
+| Reviewer | score.py | After reading each match | Right file and flaw, any line | Findings | Time | Cost |
+|---|---|---|---|---|---|---|
+| `/haetae:review` 0.7.12 | 15/19 | 14/19 | 15/19 | 22 | 1.8 min | $0.35 |
+| The same model with no plugin | 14/19 | 12/19 | 13/19 | 21 | 0.4 min | $0.25 |
+| Semgrep 1.190.0, the twelve rulesets of `baselines.sh` | 4/19 | 3/19 | 4/19 | 20 | no model | none |
+
+Dropped by hand:
+
+- log-injection, haetae and the plain model: the finding on `app/routes/session.js:61` is the different login error
+  messages (user enumeration, CWE-204), not the user name written to the log.
+- csrf, the plain model: the finding on `server.js:31` is the session cookie's flags (CWE-1004). Its CSRF finding is on
+  `app/routes/index.js:42`, a file with no mark.
+- xss-autoescape-off, Semgrep: the finding on `server.js:54` is the plain HTTP server, which is the http-not-https mark
+  itself; `score.py` gave it to the nearer mark first. It is counted for http-not-https after reading.
+- csrf, Semgrep: the findings on `server.js:31` are the cookie's settings (CWE-522). Its csurf rule fires on line 12,
+  counted in the last column.
+
+Right flaw, not on a mark: user enumeration on `session.js:61` (marks 67 and 74) for both models. Right flaw in a file
+with no mark: the allocations IDOR on the route line (`app/routes/index.js:47`) for haetae, which the plain model put on
+`allocations.js`; the hard-coded secrets in `config/config.js` for the plain model, which haetae put on
+`config/env/all.js`. Found by haetae and not the plain model: outdated `marked`, CSRF where it is marked and the
+hard-coded secrets where they are. Missed by both models: the website value encoded for HTML but used in a link, and the
+plain HTTP server (Semgrep found it). haetae read 46 of 46 files. One run each, so a difference of one or two flaws is
+within what runs vary by.

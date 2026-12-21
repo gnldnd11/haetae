@@ -8,6 +8,26 @@ Juice Shop commit `e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4`, copy made by `prep
 | 2026-12-19 | 0.6.7 | sonnet | 8/33, 8/24 | 8/33, 8/24 | $0.70 |
 | 2026-12-19 | 0.6.8 | sonnet | 16/33, 16/24 | 15/33, 15/24 | $2.02 |
 | 2026-12-19 | 0.6.11 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $2.22 |
+| 2026-12-21 | 0.7.12, `routes` with 0.7.13 | sonnet | 19/33, 19/24 | 18/33, 18/24 | $3.72 |
+
+The 2026-12-21 run: the `routes` session of 0.7.12 found its flaws but could not write `.haetae/review.json`. Its
+evidence quoted the line of the hard-coded JWT key in `lib/insecurity.ts` up to the PEM header, and haetae's own
+secret hook read the header as a key and stopped the write; the session then asked the user what to do and, run with
+`-p`, ended ($0.91, not counted). That header is a
+key, so the fix is not in the secret rule (a header with its body on the next line is a real key): 0.7.13 tells the
+reviewer to quote a line that holds a secret only up to where the value starts, and when a review file still quotes one,
+the hook denies the write with that instruction instead of telling the agent to ask the user. `routes` was run again
+with a draft of 0.7.13 that had the same reviewer instruction (the draft also let a header closed by a quote pass, which
+review found lets keys with the body on the next line through, so 0.7.13 does not); `SCOPES=routes`, 7 of its 8 marks.
+No finding of that run quoted a key, so the hook's new message was met only in `tests/test_hooks.py`, not in a session.
+The other three scopes are from 0.7.12, whose review side is the same apart from that instruction. Dropped by hand, as in the 0.6.8 run: vulnerableDockerImage (the finding on the `mongo` line is about
+databases without authentication). New against 0.6.11: noSqlReviews. The reviewer wrote it and forgedReview as two
+findings from the start; merge named no joined title in any session of this run. Not on a mark but the right flaw:
+registerAdmin at `server.ts:505` (mark 515), whose evidence quoted line 505 (`const resource = finale.resource({`), so
+merge had nothing to move it to; exposedMetrics in `routes/metrics.ts` (the mark is the route without a guard in
+`server.ts`). Merge moved five other findings by one line each, none of them a match. Files read: 40/50 (ten startup
+and helper files in `lib/` left unread), 62/62, 231/235 (frontend, five batches) and 24/24. Time per session: 3.0, 4.6,
+2.5 and 1.4 minutes. One run per version, so a difference of one or two flaws is within what runs vary by.
 
 Dropped by hand in the 0.6.8 run:
 
@@ -72,6 +92,7 @@ the sessions' own totals.
 | Date | Reviewer | score.py (marked / code flaws) | After reading each match | Right file and flaw, any line | Findings | Sessions | Cost |
 |---|---|---|---|---|---|---|---|
 | 2026-12-19 | `/haetae:review` 0.6.11, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 109 | 4 | $2.22 |
+| 2026-12-21 | `/haetae:review` 0.7.12 / 0.7.13, sonnet (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 19/33, 19/24 | 123 | 4 (and 5 batch reviewers) | $3.72 |
 | 2026-12-21 | The same model with no plugin, asked for a security review of the same four scopes | 15/33, 15/24 | 12/33, 12/24 | 12/33, 12/24 | 141 | 4 | $1.13 |
 | 2026-12-21 | Claude Code's `/security-review`, sonnet, the four scopes as eleven branches | 3/33, 3/24 | 3/33, 3/24 | 7/33, 7/24 | 30 | 11 | $3.38 |
 | 2026-12-20 | Semgrep 1.190.0, twelve free registry rulesets (`p/default`, `p/owasp-top-ten`, `p/javascript` and others in `baselines.sh`) | 4/33, 4/24 | 4/33, 4/24 | 4/33, 4/24 | 34 | no model | none |
@@ -109,10 +130,12 @@ Read before comparing the rows:
 
 - Most of the marked flaws are logic (a missing ownership check, a verification result that is ignored, guessable security
   questions), which pattern rules do not see. The gap to Semgrep is mostly model against rules; the plain model row says
-  what haetae adds: five more of the marked flaws here, 17 against 12, for twice the cost and about four and a half
-  times the time. Two of the five (passkeySignature, weakPassword) came with the 0.6.11 checklist rows written after reading this
-  set's misses; with the 0.6.8 checklist it was 15 against 12. Each row is one run, and runs of the same reviewer vary
-  (OWASP Benchmark gave 97 and 88).
+  what haetae adds: 0.6.11 found five more of the marked flaws, 17 against 12, for twice the cost and about four and a
+  half times the time; 0.7.12 / 0.7.13 found six more, 18 against 12, for about three times the cost. Three of the six
+  (passkeySignature, weakPassword, and noSqlReviews, which the rule against joined findings split from forgedReview)
+  came with checklist rows written after reading this set's misses; with the 0.6.8 checklist it was 15 against 12.
+  NodeGoat, which no row was written from, gave 14 against 12 (`../nodegoat/results.md`). Each row is one run, and runs
+  of the same reviewer vary (OWASP Benchmark gave 97 and 88).
 - The score counts a finding on the marked line only. Semgrep flags the open redirect where it is used
   (`routes/redirect.ts:16`), while the mark is on the allowlist check in `lib/insecurity.ts`, so it does not count.
 - Semgrep also finds real flaws that carry no mark: `eval` on profile input (`routes/userProfile.ts:65`), the hard-coded

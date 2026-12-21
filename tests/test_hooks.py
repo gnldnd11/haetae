@@ -334,6 +334,16 @@ class HookScripts(unittest.TestCase):
         out = run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": "app/config.py", "content": f"KEY = '{AWS}'\n"}})
         self.assertEqual(out["permissionDecision"], "deny")
 
+    def test_guard_secrets_review_file_says_how_to_quote(self):
+        review = json.dumps({"findings": [{"evidence": f"const privateKey = '{PRIV}"}]})
+        for path in (".haetae/review.json", "/w/app/.haetae/review-3.json"):
+            out = run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": path, "content": review}})
+            self.assertEqual(out["permissionDecision"], "deny")
+            self.assertIn("only up to where the value starts", out["permissionDecisionReason"])
+            self.assertNotIn("ask the user", out["permissionDecisionReason"])
+        out = run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": "docs/review.json", "content": review}})
+        self.assertIn("ask the user", out["permissionDecisionReason"])  # any other file is as before
+
     def test_guard_secrets_deny_does_not_teach_bypass(self):
         out = run_hook("guard_secrets.py", {"tool_name": "Write", "tool_input": {"file_path": "a.py", "content": f"KEY = '{AWS}'\n"}})
         self.assertNotIn("secret-scan:allow", out["permissionDecisionReason"])

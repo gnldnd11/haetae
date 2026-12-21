@@ -44,6 +44,17 @@ SECRET_POSITIVE = [
     j("-----BEGIN ", "OPENSSH PRIVATE KEY-----"),
     j("-----BEGIN ", "EC PRIVATE KEY-----"),
     j("-----BEGIN ", "PRIVATE KEY-----"),
+    # a body after the header, also in a JSON string or through concatenation
+    j("const privateKey = '-----BEGIN ", "RSA PRIVATE KEY-----\\r\\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpX'"),
+    j('{"key": "-----BEGIN ', 'PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"}'),
+    j("key = '-----BEGIN ", "EC PRIVATE KEY-----\\n' + 'MHcCAQEEIBkg4LVWM9nuwNSk3yByxZpYRTBnVJk5oDu7rGzHr7nV'"),
+    j("key = '-----BEGIN ", "EC PRIVATE KEY-----' + '\\n' + 'MHcCAQEEIBkg4LVWM9nuwNSk3yByxZpYRTBnVJk5oDu7rGzHr7nV'"),
+    j("  -----BEGIN ", "OPENSSH PRIVATE KEY-----   "),
+    # the body on the next line: an array, a concatenation, a YAML list, and a PGP key block
+    j("const pem = ['-----BEGIN ", "PRIVATE KEY-----',"),
+    j('String pem = "-----BEGIN ', 'RSA PRIVATE KEY-----" +'),
+    j("  - '-----BEGIN ", "OPENSSH PRIVATE KEY-----'"),
+    j("-----BEGIN ", "PGP PRIVATE KEY BLOCK-----"),
     j("token: ", "ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
     j("GH_TOKEN=", "gho_", "Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp9Oo8"),
     j("export GITHUB_TOKEN=", "github_pat_", "11ABCDEFG0", "a" * 30, "B" * 30),
@@ -1378,10 +1389,16 @@ BASH_SECRET_WRITE = [
     j("sed -i 's/REPLACE_ME/", "sk-ant-", "api03-Zx9Yw8Vu7Ts6Rq5Po4Nm3", "/' .env"),
     j("cd app && echo 'token: ", "glpat-", "Xy7Zq2Lm9Np4Rs8Tv3Wk", "' >> config.yml"),
     j("Set-Content -Path config.env -Value 'KEY=", "sk-ant-", "api03-Zx9Yw8Vu7Ts6Rq5Po4Nm3", "'"),
+    # a key written a line at a time
+    j("printf '%s\\n' '-----BEGIN ", "RSA PRIVATE KEY-----' \\\n  'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun' > k.pem"),
+    j("{ echo '-----BEGIN ", "RSA PRIVATE KEY-----'; echo 'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun'; } > k.pem"),
+    j("(echo 'API_KEY=", "sk-ant-", "api03-Zx9Yw8Vu7Ts6Rq5Po4Nm3'; echo 'DEBUG=1') | tee .env"),
+    j("echo '-----BEGIN ", "RSA PRIVATE KEY-----' > id_rsa; echo 'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun' >> id_rsa"),
 ]
 
 # ---------------------------------------------------------------- shell: secret in the command, not written to a file (allow)
 BASH_SECRET_NO_WRITE = [
+    j("{ echo '", "ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "'; } > /dev/null"),
     j("curl -H 'Authorization: Bearer ", "ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "' https://api.github.com/user > me.json"),
     j("gh secret set API_KEY --body ", "sk-ant-", "api03-Zx9Yw8Vu7Ts6Rq5Po4Nm3"),
     j("echo ", "ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", " | gh auth login --with-token"),
