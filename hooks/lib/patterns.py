@@ -263,10 +263,16 @@ _TO_INTERPRETER = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _RUNS_NEXT + r"){
                    r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"])*\s+)*(?:/[^\s|;&()`]*/)?" + _INTERPRETER
                    + r"(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0))?"
                    r"(?=\s*(?:$|\n|[;&|)]|\d*>|<\s*(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0)))")
+# git config keys whose value is a program git runs
+# (a credential helper named store, cache or osxkeychain is git's own; one that starts with ! or names a path runs it)
+_GIT_RUNS_KEY = (r"(?:core\.(?:fsmonitor|askPass|gitProxy)|diff\.external|diff\.[\w.-]+\.command"
+                 r"|gpg\.(?:[\w-]+\.)?program|uploadpack\.packObjectsHook|filter\.[\w.-]+\.(?:clean|smudge|process))")
+_GIT_HELPER = r"credential\.(?:[^\s=]+\.)?helper"
 # Options before a subcommand: git -C dir -c x=y push, docker --context prod volume rm. Reading the
 # subcommand where it stands keeps these rules linear on long commands.
 _OPT_CH = r"(?:\\.|[^\s|;&\\])"
-_OPTS = r"(?:[ \t]+--?\w" + _OPT_CH + r"*(?:[ \t]+(?![-|;&])" + _OPT_CH + r"+)?)*"
+_OPTS = (r"(?:[ \t]+--?\w" + _OPT_CH + r"*(?:[ \t]+(?![-|;&])(?:\$\([^()|;&\n]*\)|" + _OPT_CH + r")+)?"
+         r"|[ \t]+--(?=[ \t]))*")
 _DOWN_V = r"[ \t]+down\b(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-v|--volumes)(?![=\w-])"
 _GIT = r"(?<![\w.-])git(?:\.exe)?(?![\w.-])"
 
@@ -386,7 +392,7 @@ BASH_RULES = [
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
     ("deny", "skip git hooks", re.compile(_first("gc", _GIT) + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath\b", re.I)),
     # git takes a shortened long option (--forc) and short options together (-uf); +branch is a force push too.
-    ("deny", "force push", re.compile(_first("gp", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+)")),
+    ("deny", "force push", re.compile(_first("gp", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+|[^\s:;&|]+:\+\S*)")),
     ("ask", "delete branches or tags on the remote",
      re.compile(_first("gx", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:" + _long("delete", 2) + r"|-[46nquv]*d[46nquv]*\b|" + _long("mirror", 2)
                 + r"|" + _long("prune", 3) + r"|:[^\s:;&|]+)")),
@@ -397,6 +403,21 @@ BASH_RULES = [
      re.compile(_first("ga", _GIT) + r"[^;&|\n]*?[ \t](?:-c[ \t]*|--config-env[ \t=]+)(?:[\"']?alias\.[^\s=|;&]+=|''(?=[ \t]))"
                 r"|\bGIT_CONFIG_KEY_\d+=(?:[\"']?alias\.|''(?=[ \t]))"
                 r"|" + _first("gp", r"\bGIT_CONFIG_PARAMETERS=[^\s|;&]"), re.I)),
+    # Settings that make git run a program: the ssh it connects with, a filesystem monitor, an external diff,
+    # a credential helper, the gpg it signs with. GIT_SSH_COMMAND=ssh -i key only changes ssh's options. Quoted
+    # text is blanked before rules read it, and GIT_SSH_COMMAND="ssh -i ~/.ssh/key" is common, so a quoted value
+    # is left alone. The ssh settings count only before a command that connects (fetch, push, clone, ...).
+    ("ask", "set a program for git to run (ssh command, fsmonitor, diff, credential helper or gpg)",
+     re.compile(_first("gk", _GIT) + r"[^;&|\n]*?[ \t](?:-c[ \t]*|--config-env[ \t=]+)[\"']?(?:" + _GIT_RUNS_KEY + r"="
+                + r"|" + _GIT_HELPER + r"=(?:!|[^\s\"'|;&]*/))"
+                + r"|\bGIT_CONFIG_KEY_\d+=[\"']?(?:" + _GIT_RUNS_KEY + r"|" + _GIT_HELPER + r")(?=[\"'\s]|$)"
+                + r"|(?<![\w.-])GIT_(?:ASKPASS|EXTERNAL_DIFF)=(?!$|[ \t;&|])"
+                # the ssh git connects with, read once per line and only when the line connects somewhere
+                + r"|(?:^|(?<=\n))(?=[^\n]*?[ \t](?:fetch|pull|push|clone|ls-remote|submodule|remote(?:[ \t]+-\S+)*[ \t]+(?:update|show|prune|set-head)"
+                r"|archive[^\n]*?[ \t]--remote)\b)"
+                r"(?=(?P<gs>[^\n]*?(?:(?<![\w.-])GIT_SSH=(?!$|[ \t;&|])|(?<![\w.-])GIT_PROXY_COMMAND=(?!$|[ \t;&|])"
+                r"|(?<![\w.-])GIT_SSH_COMMAND=(?!(?:[^\s\"'|;&]*/)?ssh(?:\.exe)?(?:[ \t]|$)|[\"'])(?!$|[ \t;&|])"
+                r"|[ \t]-c[ \t]*[\"']?core\.sshCommand=|\bGIT_CONFIG_KEY_\d+=[\"']?core\.sshCommand(?=[\"'\s]|$))))(?P=gs)", re.I)),
     ("ask", "stage a secret file (.env, a private key or credentials) for commit",
      re.compile(_first("gs", _GIT) + _OPTS + r"[ \t]+(?:add|stage|commit)\b[^;&|\n]*?[ \t][\"']?(?:[^\s\"'|;&]*/)?" + SECRET_FILE
                 + r"[\"']?(?=$|[\s;&|)])", re.I)),
