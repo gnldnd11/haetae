@@ -320,7 +320,13 @@ _FIND_NARROW = (r"(?<!-not)(?<!!)(?<![ \t])[ \t]+-(?:i?name|i?path|i?wholename|i
 # Words that run the word after them, as after a pipe: find . -exec sudo -u root rm -rf {} ;, -exec env A=1 rm,
 # -exec busybox rm, -exec command rm. env also takes NAME=value words.
 _EXEC_VIA = r"(?:(?:[^\s|;&()`]*/)?" + _RUNS_NEXT + r"(?:\w+=[^\s|;&()`]*[ \t]+)*){0,8}"
-_FIND_DELETE = r"[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?rm\b)"
+# find's list piped to xargs rm deletes what find reaches, as -delete does: find . -print0 | xargs -0 rm -rf.
+# xargs options that take a value take it whole (-n 50, -P4, -I {}), so the word after them is not read as the command.
+_XARGS_RM = (r"\|(?!\|)[ \t]*" + _EXEC_VIA + r"(?:\S*/)?xargs\b"
+             r"(?:[ \t]+(?:-[nPLIsdEJ][ \t]*[^\s|;&-][^\s|;&]*|--[\w-]+(?:=[^\s|;&]*)?|-[^\s|;&]+))*[ \t]+"
+             + _EXEC_VIA + r"(?:\S*/)?rm\b")
+_FIND_DELETE = (r"(?:[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?rm\b)"
+                r"|[^|;&\n]*" + _XARGS_RM + r")")
 _BEFORE_ACTION = r"(?:(?![ \t]-(?:delete|exec(?:dir)?)\b)[^|;&\n])*?"
 _FIND_WIDE = (r"(?:(?!" + _BEFORE_ACTION + _FIND_NARROW + r")"
               r"|(?=(?:\\?\((?:[^()\\|;&\n]|\\[^()|;&\n])*\\?\)|(?![ \t]-(?:delete|exec(?:dir)?)\b|\\?\()[^|;&\n])*?[ \t]-or?"

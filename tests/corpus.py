@@ -594,6 +594,10 @@ BASH_DENY = [
     'find / -exec env rm -rf {} +',
     'find ~ -exec nice -n 5 rm -rf {} +',
     'find ~ -exec sudo rm -rf {} +',
+    # find's list piped to xargs rm
+    'find / | xargs rm -rf',
+    'find ~ -type f | xargs rm',
+    'find .. | xargs rm -rf',
 ]
 
 # ---------------------------------------------------------------- shell: ask
@@ -905,6 +909,13 @@ BASH_ASK = [
     'find ~/.ssh -type f -exec cat {} +',
     'find ~/.aws -type f -exec grep key {} +',
     'find . -name .npmrc -exec sudo cat {} +',
+    # find's list piped to xargs rm, with nothing that narrows it
+    'find . -print0 | xargs -0 rm -rf',
+    'find . | xargs rm -rf',
+    'find . -type f -print0 | xargs -0 -n 50 rm -f',
+    'find . -print0 | xargs -0 sudo rm -rf',
+    'find . -print | xargs -I {} rm -rf {}',
+    'find . -print0|xargs -0 rm -rf',
 ]
 
 # ---------------------------------------------------------------- shell: allow
@@ -1277,6 +1288,12 @@ BASH_ALLOW = [
     'find . -name .env -print',
     'find . -name "*.py" -exec cat {} +',
     'find ~/.ssh -name known_hosts -print',
+    # find narrowed by a test, or under a folder, before xargs rm; xargs running something else
+    'find . -name "*.pyc" | xargs rm -f',
+    'find . -mtime +7 | xargs rm',
+    'find build -print0 | xargs -0 rm -rf',
+    'find . -type f | xargs grep TODO',
+    'find /tmp/x -type f | xargs rm -f',
 ]
 
 # ---------------------------------------------------------------- shell: writes a secret into a file (deny)

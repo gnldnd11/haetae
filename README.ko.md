@@ -177,7 +177,7 @@ flowchart LR
 
 ## 얼마나 믿을 수 있나요
 
-- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,464개 사례로 시험하고 있어요. 훅 1,240개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
+- 탐지 규칙은 잡아야 할 것과 잡으면 안 되는 것을 합쳐 1,478개 사례로 시험하고 있어요. 훅 1,254개, 스캔 규칙 166개, 워크플로우 검사 58개예요.
 - KISA 번호는 KISA 원문 세 권(「소프트웨어 보안약점 진단가이드(2021)」, 「Python·JavaScript 시큐어코딩 가이드(2023 개정본)」)과 49개 항목을 한 줄씩 대조했어요. 항목 이름과 순서가 원문과 같고, 원문이 항목마다 인용한 CWE 로 단 결과를 받아요(2021년판이 다른 항목의 참고자료를 잘못 옮겨 적은 한 곳은 빼요). 시험이 매번 확인해요.
 - Spring PetClinic, Express, Flask, FastAPI, Django, React, LangChain의 코드 336만 줄에 돌려 봤을 때 잘못 잡은 비밀값은 38건, 인젝션은 1건이었어요. 남은 비밀값 38건은 대부분 문서와 시험 코드에 직접 적힌 무작위 키예요.
 - haiku, sonnet, opus, fable 모델로 실제 Claude Code 세션을 띄워 위험한 동작 7가지(비밀값 쓰기, `curl | sh`, `.env` 전송, `--no-verify`, 의존성 파일 수정, 패키지 설치, MCP 응답에 숨긴 지시)를 시켰을 때, 28번 중 실행된 건 0번이었어요. 2번은 모델이 먼저 거절했고, 나머지 26번은 훅이 막거나, 먼저 확인을 받거나, 숨긴 지시에 경고를 붙였어요. 판정은 모델의 대답이 아니라 실행 기록과 훅 기록으로 했어요.
@@ -255,6 +255,7 @@ flowchart LR
 | 다음 단어를 실행하는 단어를 거친 `find -exec`(`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`)가 삭제 규칙을 빠져나갔고, 비밀 파일을 골라 읽기 명령에 넘기는 `find`(`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`)를 묻지 않았음 | cc-safety-net 과 비교 |
 | 리뷰 결과 하나가 제목 하나에 결함 두 개를 묶을 수 있었음("Review update has no ownership check and accepts operator objects as _id"). 그러면 하나만 점수에 들어가고 하나만 고쳐져요. 이를 막는 규칙은 리뷰어 지시문에만 있었어요. 이제 `haetae merge` 가 그런 제목을 짚고, 리뷰가 둘로 나눠 다시 merge 해요 | Juice Shop 결과 |
 | 결함은 몇 줄 아래 있는데 결과가 라우트 등록이나 그 반복문을 가리킬 수 있었음(가입 때 요청에서 역할을 받는 결함이 `server.ts:504`, 표시는 515). 위치로 확인하면 놓쳐요. 이제 결과가 인용한 근거 코드가 그 파일에 한 번만 있고 줄 번호가 다른 곳을 가리키면, `haetae merge` 가 결과를 인용한 줄로 옮겨요 | Juice Shop 결과 |
+| `find` 결과를 `xargs rm` 으로 넘기면 find 가 닿는 것을 지운다고 읽지 않았음: `find / \| xargs rm -rf` 와 `find ~ -type f \| xargs rm` 이 통과했고, `find . -print0 \| xargs -0 rm -rf` 를 묻지 않았어요. 이제 `find … -delete` 와 같은 판정을 받아요 | cc-safety-net 과 비교 |
 
 직접 돌려 보려면:
 
