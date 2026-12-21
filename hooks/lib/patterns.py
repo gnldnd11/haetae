@@ -214,6 +214,9 @@ def _first(name, word):
 # rm with -r, -f, --recursive or --force anywhere, then a target anywhere in its arguments. git rm only
 # untracks files.
 _RM = _first("rm", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)(?=\s|$))[^|;&\n]*?[ \t][\"']?"
+# The same with -r, -R or --recursive alone, for deletions that only matter when they take a whole folder.
+_RM_R = (_first("rr", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?=\s|$))"
+         r"[^|;&\n]*?(?<![<>])[ \t][\"']?")
 # A glob after the closing quote still expands: rm -rf "/"* empties the root.
 _END = r"[\"']?[.?*]*(?=\s|$|[;&|)>`])"
 # Root, home and parent; system folders and one level below them (/usr/local, /Users/alice); a path that ends in /.. or /.
@@ -371,6 +374,12 @@ BASH_RULES = [
     ("deny", "delete a root, home, system or parent directory", re.compile(_RM + _RM_TARGET + _END)),
     ("ask", "delete everything in the current directory",
      re.compile(_RM + r"(?:(?:\./+)*" + _GLOB + r"*[*?]" + _GLOB + r"*/*|\.|\./+)" + _END)),
+    # A folder outside the project: one that climbs out (../old), one under the home folder (~/.cache/pip) or any
+    # absolute path but the temp folders. Recursive only: rm -f ~/x.lock removes one file. A word after > or < is
+    # where output goes, not what rm removes.
+    ("ask", "delete a folder outside the project",
+     re.compile(_RM_R + r"(?:\.\./|(?:~|\$HOME|\$\{HOME\})/|(?!/+(?:private/+)?(?:tmp|var/+tmp|var/+folders)(?=/|$|[\s\"';&|)]))/)"
+                r"[^\s\"';&|)]*" + _END)),
     ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
     # Started once per segment: from every eval the rest of the segment would be read again. An option before
     # -c has no c, so bash -c -c -c ... has one reading.
