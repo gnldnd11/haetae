@@ -218,6 +218,36 @@ def joined_notes(findings, where):
     return notes
 
 
+def _squash(line):
+    return " ".join(line.split())
+
+
+def anchor_to_evidence(f):
+    """Move a finding to the line its evidence quotes, when that line is not where the finding points and the quote
+    is found once in the file. Returns (old, new) when it moved, else None. A reviewer often points at the route
+    registration or the method header while quoting the line that holds the flaw (Juice Shop: server.ts:504 for the
+    role taken from the request at 515); the quote is the better place. Quotes of a few characters prove nothing."""
+    ev = [_squash(x) for x in str(f.get("evidence") or "").splitlines()]
+    ev = [x for x in ev if x and x != "..." and x != "…"]
+    loc = f.get("location") or {}
+    m = re.match(r"\s*(\d+)", str(loc.get("line") or ""))
+    path = loc.get("file") or ""
+    if not ev or len(ev[0]) < 12 or not m or not os.path.isfile(path) or os.path.getsize(path) > 2_000_000:
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = [_squash(x) for x in fh.read().splitlines()]
+    except OSError:
+        return None
+    starts = [i for i in range(len(lines))
+              if all(i + k < len(lines) and q in lines[i + k] for k, q in enumerate(ev))]
+    line = int(m.group(1))
+    if len(starts) != 1 or starts[0] + 1 <= line <= starts[0] + len(ev):
+        return None
+    loc["line"] = starts[0] + 1
+    return line, starts[0] + 1
+
+
 def validate(data, check_kisa=True):
     """Return a list of problems. Empty means valid.
 
@@ -1366,6 +1396,9 @@ def main(argv=None):
             f.setdefault("source", "review")
             f.setdefault("status", "open")
             f.setdefault("confidence", "suspected")
+            moved = anchor_to_evidence(f)
+            if moved:
+                print(f"{f['id']}: line {moved[0]} -> {moved[1]} in {loc['file']}, where its evidence is")
         if new.get("coverage"):
             new["coverage"]["unread"] = [from_here(u) for u in new["coverage"].get("unread", [])]
         data = replace_source(load(), "review", [f for f in new["findings"] if f["source"] == "review"])

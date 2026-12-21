@@ -168,7 +168,7 @@ Rules:
 - `coverage`: `files` is how many files were on your list, `read` how many you read whole, `unread` the paths of the rest. Leave `coverage` out when the scope is a diff.
 - `id`: F-01, F-02, ... in order of severity. `severity`: high, medium or low. `confidence`: confirmed or suspected.
 - `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each.
-- `location.line`: the line where the flaw is, not the method header.
+- `location.line`: the line where the flaw is, not the method header or the route registration. Quote that line first in `evidence`, as it is in the file: when the quote is found once in the file and the line points elsewhere, merge moves the finding to the quote.
 - `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is the K-code whose CWE column in `standards-map` lists your `cwe`, or "-" when no item lists it. Pick the CWE first, then look the code up; merge rejects a K-code that does not list the CWE.
 - Add `repro` only when one HTTP request shows the flaw. `path` is a path, not a URL. `as` is a role name such as `user-a`, `admin` or `anonymous`; never a real token.
 - When the status code does not change after the fix (data exposure, missing masking), add `"vulnerable_if_body": "<regex>"`.

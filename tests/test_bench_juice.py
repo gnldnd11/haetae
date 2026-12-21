@@ -43,6 +43,11 @@ class JuiceScore(unittest.TestCase):
         self.assertNotIn("near two flaws", text)
         self.assertEqual(rec["near_two"], [])
 
+    def test_scan_leads_in_findings_json_do_not_count(self):
+        lead = dict(OPERATOR, source="scan")
+        text, _ = self.score([dict(OWNER, source="review"), lead])
+        self.assertIn("marked: found 1/3, findings 1", text)
+
     def test_scope_keeps_its_flaws(self):
         text, rec = self.score([OWNER, OPERATOR], "--scope", "routes")
         self.assertIn("scope routes: 2 marked flaws", text)

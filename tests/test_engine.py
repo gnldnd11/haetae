@@ -416,6 +416,26 @@ class ReportAndRepro(InTempDir):
         self.assertIn("(access control; injection)", out)
         self.assertNotIn("F-02 \"", out)
 
+    def test_merge_moves_line_to_evidence(self):
+        with open("server.ts", "w", encoding="utf-8") as fh:
+            fh.write("for (const m of models) {\n  const r = finale.resource({ model: m })\n"
+                     + "\n" * 8 + "  r.create.send.before((req, res, ctx) => {\n    return ctx.continue\n  })\n}\n")
+        base = {"severity": "high", "cwe": "CWE-915"}
+        data = {"findings": [
+            dict(base, id="F-01", title="Role taken from the request at registration", location={"file": "server.ts", "line": 1},
+                 evidence="r.create.send.before((req, res, ctx) => {\n  return ctx.continue"),
+            dict(base, id="F-02", title="t", location={"file": "server.ts", "line": 12}, evidence="return ctx.continue"),
+            dict(base, id="F-03", title="u", location={"file": "server.ts", "line": 1}, evidence="})"),
+            dict(base, id="F-04", title="v", location={"file": "server.ts", "line": 2}, evidence="not in the file at all")]}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("F-01: line 1 -> 11 in server.ts, where its evidence is", out)
+        lines = {f["id"]: f["location"]["line"] for f in haetae.load()["findings"] if f["source"] == "review"}
+        # F-02 already points inside its quote, F-03 quotes too little to place, F-04 quotes nothing in the file
+        self.assertEqual(lines, {"F-01": 11, "F-02": 12, "F-03": 1, "F-04": 2})
+
     def test_coverage_shown_then_dropped(self):
         data = json.loads(read(REVIEW))
         data["coverage"] = {"files": 7, "read": 6, "unread": ["src/legacy.py"]}

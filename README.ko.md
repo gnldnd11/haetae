@@ -254,6 +254,7 @@ flowchart LR
 | 프로젝트 밖 폴더의 `rm -r`(`rm -rf ../old`, `rm -rf ~/.npm/_cacache`, `rm -rf /srv/data/old`)을 묻지 않았음. 루트, 홈 폴더 자체, 시스템 폴더만 봤어요. 이제 `/tmp`, `/var/tmp`, `/var/folders` 아래가 아니면 물어요. `rm -rf ~/.cache/pip` 같은 일상 정리도 물어요 | cc-safety-net 과 비교 |
 | 다음 단어를 실행하는 단어를 거친 `find -exec`(`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`)가 삭제 규칙을 빠져나갔고, 비밀 파일을 골라 읽기 명령에 넘기는 `find`(`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`)를 묻지 않았음 | cc-safety-net 과 비교 |
 | 리뷰 결과 하나가 제목 하나에 결함 두 개를 묶을 수 있었음("Review update has no ownership check and accepts operator objects as _id"). 그러면 하나만 점수에 들어가고 하나만 고쳐져요. 이를 막는 규칙은 리뷰어 지시문에만 있었어요. 이제 `haetae merge` 가 그런 제목을 짚고, 리뷰가 둘로 나눠 다시 merge 해요 | Juice Shop 결과 |
+| 결함은 몇 줄 아래 있는데 결과가 라우트 등록이나 그 반복문을 가리킬 수 있었음(가입 때 요청에서 역할을 받는 결함이 `server.ts:504`, 표시는 515). 위치로 확인하면 놓쳐요. 이제 결과가 인용한 근거 코드가 그 파일에 한 번만 있고 줄 번호가 다른 곳을 가리키면, `haetae merge` 가 결과를 인용한 줄로 옮겨요 | Juice Shop 결과 |
 
 직접 돌려 보려면:
 
