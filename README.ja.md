@@ -254,6 +254,7 @@ flowchart LR
 | プロジェクト外のフォルダの `rm -r`(`rm -rf ../old`、`rm -rf ~/.npm/_cacache`、`rm -rf /srv/data/old`)を確認していなかった。ルート、ホームフォルダそのもの、システムフォルダだけを見ていた。今は `/tmp`、`/var/tmp`、`/var/folders` の下でなければ確認します。`rm -rf ~/.cache/pip` のような日常の掃除も確認します | cc-safety-net との比較 |
 | 次の語を実行する語を挟んだ `find -exec`(`find . -exec sudo rm -rf {} ;`、`-exec env rm`、`-exec busybox rm`、`find / -exec env rm -rf {} +`)が削除の規則をすり抜け、秘密ファイルを選んで読み取りコマンドに渡す `find`(`find . -name .env -exec cat {} \;`、`find ~/.ssh -type f -exec cat {} +`)を確認していなかった | cc-safety-net との比較 |
 | レビューの指摘 1 件が 1 つのタイトルに欠陥を 2 つまとめることがあった("Review update has no ownership check and accepts operator objects as _id")。その場合、点数に入るのも修正されるのも片方だけになる。これを防ぐ規則はレビュアーの指示にしかなかった。今は `haetae merge` がそのようなタイトルを指摘し、レビューが 2 件に分けて merge し直します | Juice Shop の結果 |
+| 欠陥は数行下にあるのに、指摘がルート登録やそのループを指すことがあった(登録時にリクエストからロールを受け取る欠陥が `server.ts:504`、印は 515)。位置で確認すると見落とす。今は指摘が引用した根拠コードがそのファイルに 1 回だけあり、行番号が別の場所を指すとき、`haetae merge` が指摘を引用した行へ移します | Juice Shop の結果 |
 
 自分で実行するには:
 

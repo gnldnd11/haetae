@@ -39,6 +39,13 @@ finding that sits on two marks and matched one ("near two flaws"), so a saved `r
 without a new session, and `SCOPES=routes bash run.sh` reviews only `routes/` (8 of the 33 marks, both joined flaws
 among them) for about a quarter of a full run.
 
+## Lines moved to the evidence (0.7.8)
+
+When a finding's `evidence` quotes code found once in its file and `location.line` points elsewhere, `haetae merge` moves
+the finding to the quote, and `run.sh` scores what merge saved (`.haetae/findings.json`, review findings only) when it
+holds the review. registerAdmin (`server.ts:504`, mark at 515) is the case that prompted it; whether that finding's
+evidence quoted line 515 is not recorded, so this is not yet shown to change the score.
+
 ## What the 16 misses of the 0.6.11 run are
 
 The 0.6.11 run kept only its totals, so the flaw-by-flaw list below was rebuilt on 2026-12-21 by running `prep.py` on

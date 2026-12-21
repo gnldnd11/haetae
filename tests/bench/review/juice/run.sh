@@ -40,7 +40,13 @@ ${SCOPES:-$ALL}
 SCOPES
   wait
   echo "== $MODEL"
-  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/$MODEL"-*/.haetae/review.json --out "$OUT/$MODEL-score.json" \
+  # what merge saved (lines moved to the quoted evidence), or the review file when merge did not take it
+  set --
+  for RUN in "$OUT/$MODEL"-*/; do
+    if grep -q '"source": "review"' "$RUN.haetae/findings.json" 2>/dev/null; then set -- "$@" "$RUN.haetae/findings.json"
+    else set -- "$@" "$RUN.haetae/review.json"; fi
+  done
+  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$@" --out "$OUT/$MODEL-score.json" \
     ${SCOPES:+--scope $SCOPES}
 done
 echo "transcripts: $OUT"

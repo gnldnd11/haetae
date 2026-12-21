@@ -254,6 +254,7 @@ Hooks only catch known patterns. Problems that need context go to the skills and
 | `rm -r` of a folder outside the project (`rm -rf ../old`, `rm -rf ~/.npm/_cacache`, `rm -rf /srv/data/old`) was not asked about, only the root, the home folder itself and system folders were. It is now asked about, except under `/tmp`, `/var/tmp` and `/var/folders`. Everyday cleanups such as `rm -rf ~/.cache/pip` ask too | comparison with cc-safety-net |
 | `find -exec` through a word that runs the next one (`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`) got past the delete rules, and `find` handing secret files to a reader (`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`) was not asked about | comparison with cc-safety-net |
 | A review finding could join two flaws in one title ("Review update has no ownership check and accepts operator objects as _id"), so only one of them counted and only one would be fixed. The rule against it was only in the reviewer's instructions. `haetae merge` now names such a title, and the review splits it and merges again | Juice Shop results |
+| A finding could point at the route registration or the loop around it while the flaw sat lines below (`server.ts:504` against 515 for the role taken from the request at registration), and a check by place missed it. When a finding's quoted evidence is found once in its file and the line points elsewhere, `haetae merge` now moves the finding to the quote | Juice Shop results |
 
 To run them yourself:
 

@@ -14,6 +14,9 @@ A finding within the window of two flaws that matched only one of them is listed
 title that joins two flaws (0.6.11: "Review update has no ownership check and accepts operator objects as _id" held
 forgedReview and noSqlReviews). The list is read from a saved review.json, so a run needs no new session to show it.
 
+A run's .haetae/findings.json is what `haetae merge` saved: the same findings, with a line moved to where the
+finding's own evidence is (0.7.8). run.sh scores it when it holds the review, and review.json otherwise.
+
 --scope keeps only the flaws marked in those paths, for a run that reviewed part of the copy (run.sh with SCOPES=...).
 It goes last, after the review files.
 
@@ -44,7 +47,8 @@ win = truth["window"]
 findings = []
 for path in args[1:]:
     try:
-        findings += json.load(open(path, encoding="utf-8"))["findings"]
+        # .haetae/findings.json also holds the pattern scan's leads; only the review's own findings count
+        findings += [f for f in json.load(open(path, encoding="utf-8"))["findings"] if f.get("source", "review") == "review"]
     except (OSError, ValueError, KeyError):
         print(f"no findings in {path}")
 
