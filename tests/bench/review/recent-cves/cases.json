@@ -1,0 +1,246 @@
+{
+ "window": [
+  "2026-10-01",
+  "2026-12-22"
+ ],
+ "rule": "make_cases.py",
+ "cases": [
+  {
+   "id": "GHSA-r86g-382c-jjp2",
+   "cve": "CVE-2026-34583",
+   "published": "2026-12-18",
+   "ecosystem": "npm",
+   "severity": "high",
+   "cwes": [
+    "CWE-284",
+    "CWE-693",
+    "CWE-918"
+   ],
+   "summary": "TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering",
+   "repo": "TerriaJS/terriajs-server",
+   "fix": "6946025d5e0fde7b7babc4511e76e725a96230a1",
+   "parent": "5d25eee6881ec529a23e28019126aae8a018366d",
+   "fixed": "2026-03-25",
+   "files": [
+    "lib/controllers/proxy/constants.js",
+    "lib/controllers/proxy/proxy-allowed-host.js",
+    "lib/controllers/proxy/secure-agent.js"
+   ]
+  },
+  {
+   "id": "GHSA-2mw9-3rwf-qwcg",
+   "cve": "CVE-2026-150442",
+   "published": "2026-12-14",
+   "ecosystem": "npm",
+   "severity": "high",
+   "cwes": [
+    "CWE-1284"
+   ],
+   "summary": "tedious: Infinite Loop in OutgoingMessageStream via ENVCHANGE PACKET_SIZE",
+   "repo": "tediousjs/tedious",
+   "fix": "4bbdac8934156cc974d7685609b499ef0e5676a5",
+   "parent": "21bd19c85c1f50bacd9e4e8c7a8e0ba439bd26e5",
+   "fixed": "2026-11-21",
+   "files": [
+    "src/token/env-change-token-parser.ts"
+   ]
+  },
+  {
+   "id": "GHSA-27g4-8gfp-mm2j",
+   "cve": "CVE-2026-150447",
+   "published": "2026-12-14",
+   "ecosystem": "npm",
+   "severity": "high",
+   "cwes": [
+    "CWE-400",
+    "CWE-770"
+   ],
+   "summary": "parse-nested-form-data vulnerable to denial of service via large array indices",
+   "repo": "milamer/parse-nested-form-data",
+   "fix": "cd88e9e2f8ff087b6aff85904a581363fcc08834",
+   "parent": "f491c8924a0bc2af3c459faefe482b05489958ee",
+   "fixed": "2026-11-09",
+   "files": [
+    "scripts/smoke-dist.mjs",
+    "src/errors.ts",
+    "src/index.ts"
+   ]
+  },
+  {
+   "id": "GHSA-88pj-cgpg-492r",
+   "cve": "CVE-2026-62980",
+   "published": "2026-12-11",
+   "ecosystem": "pip",
+   "severity": "high",
+   "cwes": [
+    "CWE-400",
+    "CWE-674",
+    "CWE-770"
+   ],
+   "summary": "Bracex: Denial of Service via Uncontrolled Recursion When Gathering Literals",
+   "repo": "facelessuser/bracex",
+   "fix": "71f8f6f7e97f4bd032c7a0a3fced8fa3edf54c89",
+   "parent": "702340c8d25662138722e11e973da54f930002d6",
+   "fixed": "2026-06-28",
+   "files": [
+    "bracex/__init__.py"
+   ]
+  },
+  {
+   "id": "GHSA-8hwc-9vw4-p6q9",
+   "cve": "CVE-2026-144411",
+   "published": "2026-12-10",
+   "ecosystem": "pip",
+   "severity": "high",
+   "cwes": [
+    "CWE-78",
+    "CWE-862"
+   ],
+   "summary": "Hermes Agent Messaging gateway: any allowed chat user could run host shell commands through /goal gate add",
+   "repo": "NousResearch/hermes-agent",
+   "fix": "1cb3ab617363ffab9e55239a7d2ab0d6f9c10473",
+   "parent": "e1d773a6a6ebc478a23132a78a11209cdfae430b",
+   "fixed": "2026-09-02",
+   "files": [
+    "gateway/slash_commands.py"
+   ]
+  },
+  {
+   "id": "GHSA-3pfc-79r8-p8r7",
+   "cve": "CVE-2026-126195",
+   "published": "2026-12-09",
+   "ecosystem": "pip",
+   "severity": "high",
+   "cwes": [
+    "CWE-502"
+   ],
+   "summary": "Ray Data read_numpy deserialization of untrusted data via hardcoded allow_pickle=True",
+   "repo": "ray-project/ray",
+   "fix": "82b9e44af1bb2e104da499ec8866d53540a0d637",
+   "parent": "50736e4a83d0a79de1184e81737f233bf947bc3b",
+   "fixed": "2026-07-15",
+   "files": [
+    "python/ray/data/_internal/datasource/numpy_datasource.py",
+    "python/ray/data/read_api.py"
+   ]
+  },
+  {
+   "id": "GHSA-gxhm-8569-26mq",
+   "cve": "CVE-2026-77566",
+   "published": "2026-12-11",
+   "ecosystem": "go",
+   "severity": "high",
+   "cwes": [
+    "CWE-285",
+    "CWE-862"
+   ],
+   "summary": "DevGuard: Cross-tenant webhook hijacking and deletion: missing organization-ownership check on webhook update/delete",
+   "repo": "l3montree-dev/devguard",
+   "fix": "6c0d03c17dab365e03cc64019bbc1882ca6ff8c6",
+   "parent": "9e515a361a1f225e637df029019dd0a9e7a175c2",
+   "fixed": "2026-07-14",
+   "files": [
+    "database/repositories/gorm_repository.go"
+   ]
+  },
+  {
+   "id": "GHSA-g5mh-6738-qgh9",
+   "cve": "CVE-2026-85998",
+   "published": "2026-12-11",
+   "ecosystem": "go",
+   "severity": "high",
+   "cwes": [
+    "CWE-345"
+   ],
+   "summary": "sdns: CD-bit query poisons shared cache - Bogus records served to validating (CD=0) clients",
+   "repo": "semihalev/sdns",
+   "fix": "4a639ea607340658897f3b40a4fdd37001c34f9d",
+   "parent": "5c33725d7cf8d01a30465fd0db63bf1dbba5f326",
+   "fixed": "2026-07-02",
+   "files": [
+    "middleware/cache/prefetch_queue.go",
+    "middleware/resolver/resolver.go"
+   ]
+  },
+  {
+   "id": "GHSA-r7g8-78wq-m666",
+   "cve": "CVE-2026-63631",
+   "published": "2026-12-11",
+   "ecosystem": "go",
+   "severity": "critical",
+   "cwes": [
+    "CWE-668",
+    "CWE-862",
+    "CWE-923"
+   ],
+   "summary": "Kubeflow Model Registry allows cross-tenant access through an overly broad Istio authorization policy",
+   "repo": "kubeflow/hub",
+   "fix": "4bbb86556300f8708eabe13abdd08e7124aececf",
+   "parent": "64f5176840eeafb4696c84f1928056f1d6dd6519",
+   "fixed": "2026-07-10",
+   "files": [
+    "clients/python/src/model_registry/__init__.py",
+    "clients/ui/bff/internal/api/app.go",
+    "clients/ui/bff/internal/api/model_transfer_job_handler.go"
+   ]
+  },
+  {
+   "id": "GHSA-2c7x-4vwq-c58v",
+   "cve": "CVE-2026-62358",
+   "published": "2026-12-11",
+   "ecosystem": "maven",
+   "severity": "high",
+   "cwes": [
+    "CWE-347"
+   ],
+   "summary": "secon-tool: Signature Verification Bypass via Unsigned CMS Message",
+   "repo": "DieTechniker/secon-tool",
+   "fix": "d969689080ec3fe087b903e02792dddb1522b034",
+   "parent": "07ee5463951f3194f0c0da214176f3e022df1e32",
+   "fixed": "2026-06-09",
+   "files": [
+    "src/main/java/de/tk/opensource/secon/DefaultSubscriber.java"
+   ]
+  },
+  {
+   "id": "GHSA-q4wx-wj4j-4657",
+   "cve": "CVE-2026-62375",
+   "published": "2026-12-07",
+   "ecosystem": "maven",
+   "severity": "high",
+   "cwes": [
+    "CWE-190",
+    "CWE-770",
+    "CWE-789"
+   ],
+   "summary": "OpenDJ Unbounded VLV offset array allocation \u2192 memory-exhaustion DoS",
+   "repo": "OpenIdentityPlatform/OpenDJ",
+   "fix": "5fa8ed760437453c7694ce9e8bd76d21e2f5d683",
+   "parent": "80e9ebd30a966c3d445575b4d20be77f4b7f8dfb",
+   "fixed": "2026-07-17",
+   "files": [
+    "opendj-server-legacy/src/main/java/org/opends/server/backends/pluggable/EntryContainer.java",
+    "opendj-server-legacy/src/main/java/org/opends/server/backends/pluggable/VLVIndex.java",
+    "opendj-server-legacy/src/main/java/org/opends/server/controls/VLVRequestControl.java"
+   ]
+  },
+  {
+   "id": "GHSA-p83c-4wj9-p6w9",
+   "cve": "CVE-2026-69217",
+   "published": "2026-11-30",
+   "ecosystem": "maven",
+   "severity": "high",
+   "cwes": [
+    "CWE-444"
+   ],
+   "summary": "http4s: Ember Server Accepts Duplicate Content-Length Headers",
+   "repo": "http4s/http4s",
+   "fix": "24e8d34e3ea89f8f23e0053ec9944f6467e8086d",
+   "parent": "d578c3c9da6193627d40fa785e612cda7fcd77b3",
+   "fixed": "2026-06-29",
+   "files": [
+    "ember-core/shared/src/main/scala/org/http4s/ember/core/Parser.scala"
+   ]
+  }
+ ]
+}

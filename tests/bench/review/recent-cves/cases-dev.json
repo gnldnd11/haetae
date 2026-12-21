@@ -1,0 +1,232 @@
+{
+ "window": [
+  "2026-07-01",
+  "2026-09-30"
+ ],
+ "rule": "make_cases.py",
+ "cases": [
+  {
+   "id": "GHSA-667r-xxjv-c9mm",
+   "cve": "CVE-2026-84504",
+   "published": "2026-09-30",
+   "ecosystem": "npm",
+   "severity": "high",
+   "cwes": [
+    "CWE-20"
+   ],
+   "summary": "fastify vulnerable to request body replacement via an async validation result collision",
+   "repo": "fastify/fastify",
+   "fix": "f02d8d4ab1ab208f10819c4dc213595b06497833",
+   "parent": "93c239a380f3f2778bb7565fcdf777e91cfe1fbc",
+   "fixed": "2026-09-03",
+   "files": [
+    "lib/validation.js"
+   ]
+  },
+  {
+   "id": "GHSA-qh8j-hqjv-7m4x",
+   "cve": "CVE-2026-102984",
+   "published": "2026-09-30",
+   "ecosystem": "npm",
+   "severity": "high",
+   "cwes": [
+    "CWE-248"
+   ],
+   "summary": "Astro: Malformed port in the Host header can crash the Node adapter",
+   "repo": "withastro/astro",
+   "fix": "2066f39c60707a100531b4ef4bb5dab8feafa7f2",
+   "parent": "089b5ec03cb2fa8aa7693ce98eadb17afa99cfd9",
+   "fixed": "2026-08-13",
+   "files": [
+    "packages/astro/src/core/app/node.ts",
+    "packages/astro/src/core/app/validate-headers.ts"
+   ]
+  },
+  {
+   "id": "GHSA-prgh-xp8r-p3m5",
+   "cve": "CVE-2026-90776",
+   "published": "2026-09-30",
+   "ecosystem": "npm",
+   "severity": "high",
+   "cwes": [
+    "CWE-400",
+    "CWE-407"
+   ],
+   "summary": "Nodemailer addressparser: O(n^2) on comment-joined addresses enables a remote DoS (reachable via mailparser)",
+   "repo": "nodemailer/nodemailer",
+   "fix": "c07f17518d25aca8ab2ad66968dcbca538c24b89",
+   "parent": "ad54add4c71c3e1745189764bdab2218b9f1b91b",
+   "fixed": "2026-09-11",
+   "files": [
+    "src/addressparser/index.ts"
+   ]
+  },
+  {
+   "id": "GHSA-94p9-xgh2-xp45",
+   "cve": "CVE-2026-102930",
+   "published": "2026-09-30",
+   "ecosystem": "pip",
+   "severity": "high",
+   "cwes": [
+    "CWE-494"
+   ],
+   "summary": "virtualenv: Downloaded seed wheels (pip/setuptools) are not integrity-checked before use",
+   "repo": "pypa/virtualenv",
+   "fix": "a01ed3e2f239d6ab1fce62c5c7664ccf268fff6d",
+   "parent": "d721ff140ce4afdc2a9b76751e4584e25d9fbea6",
+   "fixed": "2026-09-17",
+   "files": [
+    "src/virtualenv/seed/wheels/acquire.py",
+    "src/virtualenv/seed/wheels/periodic_update.py"
+   ]
+  },
+  {
+   "id": "GHSA-g5vv-9gxw-82hx",
+   "cve": "CVE-2026-87819",
+   "published": "2026-09-30",
+   "ecosystem": "pip",
+   "severity": "high",
+   "cwes": [
+    "CWE-400",
+    "CWE-1333"
+   ],
+   "summary": "GitPython: Denial of Service via catastrophic backtracking (ReDoS) in Actor.name_email_regex \u2014 commit author/committer field parsing",
+   "repo": "gitpython-developers/GitPython",
+   "fix": "751473a5f3221d6f989291cbebcc404353fd3ba8",
+   "parent": "9a92677171dfcca5e1a9bcecfd07aaceabeddee4",
+   "fixed": "2026-08-11",
+   "files": [
+    "git/util.py"
+   ]
+  },
+  {
+   "id": "GHSA-vxq7-64xx-v4gw",
+   "cve": "CVE-2026-97689",
+   "published": "2026-09-30",
+   "ecosystem": "pip",
+   "severity": "high",
+   "cwes": [
+    "CWE-770"
+   ],
+   "summary": "urllib3: HTTPResponse.stream()/read_chunked() buffers an unbounded chunk-size line into memory",
+   "repo": "urllib3/urllib3",
+   "fix": "cd770b059b543be29298ea5c52afb0b1b090f5ed",
+   "parent": "ea2ad7b21a80da3632f80016526a18864586077f",
+   "fixed": "2026-09-15",
+   "files": [
+    "src/urllib3/response.py"
+   ]
+  },
+  {
+   "id": "GHSA-4hq8-gpf5-8p68",
+   "cve": "CVE-2026-57231",
+   "published": "2026-09-24",
+   "ecosystem": "go",
+   "severity": "high",
+   "cwes": [
+    "CWE-200"
+   ],
+   "summary": "Podman: Malformed Image can trick podman run into leaking host environment variables into the container",
+   "repo": "podman-container-tools/podman",
+   "fix": "6c431b73dbf8e4b20b778644d7a80caebdb75050",
+   "parent": "1fecb62b349e1c531ec2429da9d612ca4492962b",
+   "fixed": "2026-06-22",
+   "files": [
+    "pkg/specgen/generate/container.go",
+    "pkg/specgen/generate/kube/kube.go"
+   ]
+  },
+  {
+   "id": "GHSA-26r5-4mm2-px5c",
+   "cve": "CVE-2026-82406",
+   "published": "2026-09-23",
+   "ecosystem": "go",
+   "severity": "high",
+   "cwes": [
+    "CWE-841"
+   ],
+   "summary": "Klever-Go: Zombie-order theft: `Buy` missing `IsClaimed` guard in native marketplace",
+   "repo": "klever-io/klever-go",
+   "fix": "063bb3ed98f9a84a4b1f7286680613a5fc3c91b2",
+   "parent": "f54ea730cc80a3ba4f906586a7d221b281548190",
+   "fixed": "2026-07-13",
+   "files": [
+    "core/kapp/market/market.go"
+   ]
+  },
+  {
+   "id": "GHSA-34fc-gh42-pj53",
+   "cve": "CVE-2026-63132",
+   "published": "2026-09-22",
+   "ecosystem": "go",
+   "severity": "critical",
+   "cwes": [
+    "CWE-208"
+   ],
+   "summary": "OpenBao's Recovery Mode Vulnerable To Token Leakage via Timing Attack",
+   "repo": "openbao/openbao",
+   "fix": "0f2d90c331f25d1c6cd108638da03f4c7bd949a8",
+   "parent": "e516ce508e1481504cadbfbf62052364339093bc",
+   "fixed": "2026-07-13",
+   "files": [
+    "http/logical.go"
+   ]
+  },
+  {
+   "id": "GHSA-wv8q-qhhj-9h54",
+   "cve": "CVE-2026-91776",
+   "published": "2026-09-30",
+   "ecosystem": "maven",
+   "severity": "high",
+   "cwes": [
+    "CWE-400"
+   ],
+   "summary": "jackson-databind retains every unknown raw type ID ",
+   "repo": "FasterXML/jackson-databind",
+   "fix": "2870d1d6dc1b7e1c07ee11dd5b04ab71cddbb577",
+   "parent": "f3c95dcf728b6b726a2c0375f07b28c6442967ea",
+   "fixed": "2026-09-14",
+   "files": [
+    "src/main/java/com/fasterxml/jackson/databind/jsontype/impl/TypeDeserializerBase.java"
+   ]
+  },
+  {
+   "id": "GHSA-cjx3-73hr-rpw7",
+   "cve": "CVE-2026-61741",
+   "published": "2026-09-24",
+   "ecosystem": "maven",
+   "severity": "critical",
+   "cwes": [
+    "CWE-611"
+   ],
+   "summary": "http4s-scala-xml has an XML External Entity (XXE) processing issue",
+   "repo": "http4s/http4s-scala-xml",
+   "fix": "326f965a2c45fc2ddbc22545dcf551b0f719f4c8",
+   "parent": "ea636413df183cd08c2ffec23171ab7f0414245e",
+   "fixed": "2026-06-23",
+   "files": [
+    "scala-xml/src/main/scala/org/http4s/scalaxml/ElemInstances.scala",
+    "scala-xml/src/main/scala/org/http4s/scalaxml/package.scala"
+   ]
+  },
+  {
+   "id": "GHSA-w4cm-gvhj-cgw6",
+   "cve": "CVE-2026-61814",
+   "published": "2026-09-23",
+   "ecosystem": "maven",
+   "severity": "high",
+   "cwes": [
+    "CWE-400",
+    "CWE-407"
+   ],
+   "summary": "Jawn: Quadratic parsing effort in AsyncParser",
+   "repo": "typelevel/jawn",
+   "fix": "cddcd5e3387c356b05953f7b2af103d309687e4b",
+   "parent": "93ac93e9c992c11b4c03d5455d8551f9fb24da1b",
+   "fixed": "2026-06-21",
+   "files": [
+    "parser/shared/src/main/scala/jawn/AsyncParser.scala"
+   ]
+  }
+ ]
+}

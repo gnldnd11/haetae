@@ -32,7 +32,7 @@ For LLM, RAG, MCP or agent features also use the `ai-app-security` skill.
 - Does the response DTO contain anything the caller should not see (password hash, internal IDs of others, allowed IPs, keys)?
 - Did you add a dependency? Is it maintained, pinned, and free of known CVEs?
 - What gets logged? Would that log be safe to show an auditor?
-- Does a dev server, debugger, admin console or local MCP server listen beyond `127.0.0.1`? `--host`, `0.0.0.0` and remote transports without auth let anyone on the network reach code that was never meant to be public.
+- Does a dev server, debugger, admin console or local MCP server listen beyond `127.0.0.1`? `--host`, `0.0.0.0` and remote transports without auth let anyone on the network reach code that was never meant to be public. On loopback, check the Host header against DNS rebinding; beyond loopback that check is no auth.
 
 ## File upload checklist
 

@@ -41,7 +41,7 @@ Delimiters reduce risk. They do not remove it. The real defense is rules 3 and 4
 - Do not offer a generic `run_sql`, `run_shell` or `http_get(any_url)` tool. Offer `get_order(order_id)` scoped to the user.
 - For fetch-style tools, apply SSRF protection (see `secure-coding`).
 - Return the minimum data. A tool that returns full records leaks fields the model will happily repeat.
-- MCP servers: require auth on remote transports, scope tokens per user, and do not forward the client's token to other services (token passthrough).
+- MCP servers: require auth on remote transports, scope tokens per user, and do not forward the client's token to other services (token passthrough). A Host or Origin check guards against DNS rebinding from a browser and is not auth: any other client sends the Host it likes and no Origin. A mode where the server holds one shared token and callers present none belongs on loopback only.
 
 ## Agents and multi-agent systems
 
