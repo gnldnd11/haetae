@@ -152,6 +152,72 @@ def kisa_errors(f, table):
             "use - when no KISA item fits"]
 
 
+# Kinds of weakness a finding's title can name. A title that names two of them in parts joined by "and", a comma or
+# a semicolon (or 및, 그리고, a verb ending in -고/-며, 、 or および) is two findings written as one: the score, the
+# fix and the check after it can only follow one of them. A part that says what the flaw leads to ("…, letting any
+# user read it") belongs to the part before it.
+JOIN_KINDS = (
+    ("access control", r"\bowner(?:ship)?\b|\bauthori[sz]|\bauthenticat|unauthenticated|\bpermission|\broles?\b|\bidor\b"
+                       r"|access control|another user|other users?'|any user|anyone|\bwithout (?:an? )?(?:login|auth)"
+                       r"|signature|verif|권한|소유|인가|인증|다른 사용자|아무 사용자|누구나|서명|검증"
+                       r"|権限|認証|認可|所有者|他のユーザー|誰でも|署名|検証"),
+    ("injection", r"\binjection\b|\binject|\bsql\b|\bnosql\b|operator objects?|query operators?|\$where|\$ne\b|\beval\b"
+                  r"|command line|shell command|into (?:the |a )?(?:sql |database |db )?query\b|쿼리에 그대로|인젝션|주입|연산자"
+                  r"|インジェクション|演算子"),
+    ("XSS", r"\bxss\b|cross-site scripting|unescaped html|innerhtml|bypasssecuritytrust|스크립트 삽입|크로스 사이트 스크립팅"
+            r"|クロスサイトスクリプティング"),
+    ("SSRF", r"\bssrf\b|server-side request|서버 측 요청"),
+    ("path traversal", r"path traversal|directory traversal|\.\./|경로 조작|경로 탐색|パストラバーサル"),
+    ("open redirect", r"open redirect|redirect|리다이렉트|リダイレクト"),
+    ("CSRF", r"\bcsrf\b|cross-site request forgery"),
+    ("secret in code", r"hard-?coded|private key|secret key|api key|leaked key|하드코딩|개인 키|비밀 키|ハードコード|秘密鍵"),
+    ("weak crypto", r"\bmd5\b|\bsha-?1\b|weak (?:hash|crypto|cipher|encryption)|unsalted|약한 해시|약한 암호|弱いハッシュ"),
+    ("password rules", r"password (?:length|policy|rules?)|weak passwords?|any password|minimum length|비밀번호 (?:길이|정책|규칙)"
+                       r"|약한 비밀번호|길이 제한|최소 길이|パスワードの長さ"),
+    ("rate limit", r"rate.?limit|brute[- ]force|lockout|횟수 제한|무차별|レート制限|総当たり"),
+    ("deserialization", r"deserializ|역직렬화|デシリアライズ"),
+    ("XXE", r"\bxxe\b|external entit|외부 엔티티"),
+    ("file upload", r"file uploads?|uploaded files?|파일 업로드|ファイルアップロード"),
+)
+# ASCII word edges: a Korean particle right after a word (MD5로, SQL에) still ends it.
+_JOIN_KIND_RE = [(name, re.compile(rx, re.I | re.A)) for name, rx in JOIN_KINDS]
+_JOINER = re.compile(r"\s+(?:and|plus|as well as)\s+|\s*;\s*|,\s*(?:and\s+)?|\s+및\s+|\s*그리고\s+|(?<=[가-힣])(?:고|며)\s+"
+                     r"|、|\s*および\s*|\s+かつ\s+", re.I)
+_RESULT = re.compile(r"(?:so|so that|which|letting|allowing|leading to|exposing|giving|thus|then|that|so any|이로|그래서"
+                     r"|따라서)\b", re.I)
+
+
+def joined_kinds(title):
+    """The two kinds a title joins, or None. Each part is matched alone; parts that share a kind are one flaw."""
+    parts = []
+    for part in _JOINER.split(str(title or "")):
+        if parts and _RESULT.match(part.strip()):
+            parts[-1] += " " + part
+        else:
+            parts.append(part)
+    kinds = [{name for name, rx in _JOIN_KIND_RE if rx.search(p)} for p in parts]
+    kinds = [k for k in kinds if k]
+    if len(kinds) < 2 or set.intersection(*kinds):
+        return None
+    for i, a in enumerate(kinds):
+        for b in kinds[i + 1:]:
+            if not a & b:
+                return sorted(a)[0], sorted(b - a)[0]
+    return None
+
+
+def joined_notes(findings, where):
+    """One line for each finding whose title joins two kinds of weakness."""
+    notes = []
+    for f in findings:
+        pair = joined_kinds(f.get("title"))
+        if pair:
+            notes.append(f"{where(f)}: {f.get('id')} \"{one_line(f.get('title'))}\" names two flaws ({pair[0]}; {pair[1]})."
+                         " Write each as its own finding with its own CWE and line; if it is one flaw, name only that one"
+                         " in the title.")
+    return notes
+
+
 def validate(data, check_kisa=True):
     """Return a list of problems. Empty means valid.
 
@@ -661,6 +727,7 @@ def plan_results(plan):
         if errs:
             return None, [f"{path}: {e}" for e in errs]
         read |= mine - unread
+        notes += joined_notes(part["findings"], lambda f, path=path: path)
         for f in part["findings"]:
             f = dict(f, location=dict(f["location"], file=norm_path(f["location"]["file"])), batch=n)
             findings.append(f)
@@ -1290,6 +1357,9 @@ def main(argv=None):
         if errs:
             print("\n".join(errs))
             return 1
+        if not a.plan:
+            for note in joined_notes(new["findings"], lambda f: a.file):
+                print(note)
         for f in new["findings"]:
             loc = f["location"]
             loc["file"] = from_here(loc["file"])

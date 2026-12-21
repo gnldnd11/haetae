@@ -28,6 +28,17 @@ weakPassword, are not evidence that the rows work elsewhere; OWASP Benchmark is 
 Still joined in 0.6.11: "Review update has no ownership check and accepts operator objects as _id" is
 forgedReview and noSqlReviews in one finding, so only one of them counts.
 
+## Joined findings (0.7.7)
+
+`haetae merge` now names a finding whose title joins two kinds of flaw (access control and injection, weak crypto and
+password rules, ...), and `/haetae:review` splits it and merges again. Before, the rule was only in the reviewer's
+instructions, and the 0.6.11 run still joined forgedReview and noSqlReviews. Checked without a session: the joined
+title above and nine others are named, 24 one-flaw titles and the example app's are not (`tests/test_engine.py`).
+Not yet checked with a session: whether the model splits the finding when merge names it. `score.py` now lists every
+finding that sits on two marks and matched one ("near two flaws"), so a saved `review.json` shows what joining cost
+without a new session, and `SCOPES=routes bash run.sh` reviews only `routes/` (8 of the 33 marks, both joined flaws
+among them) for about a quarter of a full run.
+
 ## What the 16 misses of the 0.6.11 run are
 
 The 0.6.11 run kept only its totals, so the flaw-by-flaw list below was rebuilt on 2026-12-21 by running `prep.py` on

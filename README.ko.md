@@ -253,6 +253,7 @@ flowchart LR
 | `GIT_SSH=./x git push`, `GIT_SSH_COMMAND=./x git fetch`, `git -c core.sshCommand=./x fetch`, `core.fsmonitor`, `diff.external`, 경로를 준 `credential.helper` 처럼 git 이 프로그램을 돌리게 하는 설정을 묻지 않았고, `git -- reset --hard`, `git -C $(printf /tmp) reset --hard`, `git push origin main:+main` 이 규칙을 빠져나갔음. `GIT_SSH_COMMAND="ssh -i …"` 는 그대로 둬요 | cc-safety-net 과 비교 |
 | 프로젝트 밖 폴더의 `rm -r`(`rm -rf ../old`, `rm -rf ~/.npm/_cacache`, `rm -rf /srv/data/old`)을 묻지 않았음. 루트, 홈 폴더 자체, 시스템 폴더만 봤어요. 이제 `/tmp`, `/var/tmp`, `/var/folders` 아래가 아니면 물어요. `rm -rf ~/.cache/pip` 같은 일상 정리도 물어요 | cc-safety-net 과 비교 |
 | 다음 단어를 실행하는 단어를 거친 `find -exec`(`find . -exec sudo rm -rf {} ;`, `-exec env rm`, `-exec busybox rm`, `find / -exec env rm -rf {} +`)가 삭제 규칙을 빠져나갔고, 비밀 파일을 골라 읽기 명령에 넘기는 `find`(`find . -name .env -exec cat {} \;`, `find ~/.ssh -type f -exec cat {} +`)를 묻지 않았음 | cc-safety-net 과 비교 |
+| 리뷰 결과 하나가 제목 하나에 결함 두 개를 묶을 수 있었음("Review update has no ownership check and accepts operator objects as _id"). 그러면 하나만 점수에 들어가고 하나만 고쳐져요. 이를 막는 규칙은 리뷰어 지시문에만 있었어요. 이제 `haetae merge` 가 그런 제목을 짚고, 리뷰가 둘로 나눠 다시 merge 해요 | Juice Shop 결과 |
 
 직접 돌려 보려면:
 
