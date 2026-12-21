@@ -183,6 +183,9 @@ class LongInputs(unittest.TestCase):
                           ("xargs options before a shell", "xargs " + "-n 1 " * (n // 6) + "x"),
                           ("xargs before shells without -c", "xargs " + "bash -l " * (n // 8) + "x"),
                           ("echo into xargs with marks", "echo a | xargs " + "-I{} " * (n // 5) + "x {}"),
+                          ("dotted words before a pipe", "cat " + "a.b" * (n // 3) + " | x"),
+                          ("dotted words after curl -d", "curl -d @" + "a.b" * (n // 3)),
+                          ("paths after curl -d", "curl -d @" + "/a" * (n // 2)),
                           ("grep options to the end, both outputs", "grep -rn|&" * (n // 10)),
                           ("a long certificate name", "cat /" + "cert.pemx" * (n // 9)),
                           ("a doubling value in each substitution", "d=$d$d;$(\\esac;sudo &\n" * (n // 22) + "$"),
@@ -536,10 +539,14 @@ class HookScripts(unittest.TestCase):
             out = run_hook("guard_read.py", {"tool_name": tool, "tool_input": tool_input})
             return out and out["permissionDecision"]
         for path in ("/repo/.env", "/repo/config/.env.production", "/home/a/.ssh/id_ed25519", "/home/a/.aws/credentials",
-                     "C:\\Users\\a\\.aws\\credentials", "/repo/certs/server.pem", "/home/a/.netrc", "/repo/.envrc"):
+                     "C:\\Users\\a\\.aws\\credentials", "/repo/certs/server.pem", "/home/a/.netrc", "/repo/.envrc",
+                     "/home/a/.npmrc", "/home/a/.codex/auth.json", "/home/a/.claude/.credentials.json",
+                     "/home/a/.config/gh/hosts.yml", "/repo/secrets/prod.key", "/home/a/.vault-token",
+                     "C:\\Users\\a\\.codex\\auth.json"):
             self.assertEqual(decision("Read", file_path=path), "ask", path)
         for path in ("/repo/.env.example", "/repo/.env.sample", "/home/a/.ssh/id_ed25519.pub", "/repo/src/environment.ts",
-                     "/repo/README.md", "/v/node_modules/certifi/cacert.pem", "/etc/letsencrypt/live/x/fullchain.pem"):
+                     "/repo/README.md", "/v/node_modules/certifi/cacert.pem", "/etc/letsencrypt/live/x/fullchain.pem",
+                     "/repo/keys/public.key", "/repo/src/auth.json", "/repo/src/keyboard.key.ts", "/home/a/.config/gh/config.yml"):
             self.assertIsNone(decision("Read", file_path=path), path)
         self.assertEqual(decision("Grep", pattern="KEY", path="/repo/.env"), "ask")
         self.assertEqual(decision("Grep", pattern="KEY", glob=".env*"), "ask")
