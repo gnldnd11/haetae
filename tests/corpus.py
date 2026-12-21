@@ -916,6 +916,10 @@ BASH_ASK = [
     'find . -print0 | xargs -0 sudo rm -rf',
     'find . -print | xargs -I {} rm -rf {}',
     'find . -print0|xargs -0 rm -rf',
+    # a command name the shell fills in, after parallel or busybox
+    'parallel r$(printf m) -rf ::: /',
+    'parallel command -- r$(printf m) -rf ::: /',
+    'busybox r$(printf m) -rf /',
 ]
 
 # ---------------------------------------------------------------- shell: allow
@@ -1294,6 +1298,10 @@ BASH_ALLOW = [
     'find build -print0 | xargs -0 rm -rf',
     'find . -type f | xargs grep TODO',
     'find /tmp/x -type f | xargs rm -f',
+    # a filled-in command name after parallel or busybox that nothing would block
+    'parallel -j4 $CMD ::: a b',
+    'parallel $EDITOR ::: a.txt',
+    'busybox $X ls',
 ]
 
 # ---------------------------------------------------------------- shell: writes a secret into a file (deny)

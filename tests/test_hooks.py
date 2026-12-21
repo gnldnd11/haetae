@@ -203,6 +203,7 @@ class LongInputs(unittest.TestCase):
                           ("find piped to xargs with many options", "find . | xargs" + " -n 1" * (n // 5)),
                           ("find piped to many xargs", "find . " + "| xargs " * (n // 8)),
                           ("find with many pipes", "find ." + " |" * (n // 2) + " xargs rm"),
+                          ("many parallel words before a filled-in name", "parallel " * (n // 9) + "$x -rf /"),
                           ("grep options to the end, both outputs", "grep -rn|&" * (n // 10)),
                           ("a long certificate name", "cat /" + "cert.pemx" * (n // 9)),
                           ("a doubling value in each substitution", "d=$d$d;$(\\esac;sudo &\n" * (n // 22) + "$"),

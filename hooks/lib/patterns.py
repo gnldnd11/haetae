@@ -1718,7 +1718,7 @@ _UNREAD_NAME = re.compile(
     # at most eight wrappers, each with at most eight options: an option that took {env would run every reading
     # from that { on through the rest of the chain
     r"(?:(?:(?:sudo|doas|exec|command|builtin|coproc|nohup|env|nice|ionice|stdbuf|caffeinate|watch|setsid|time|eval"
-    r"|xargs|strace|ltrace|unbuffer)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+"
+    r"|xargs|parallel|busybox|strace|ltrace|unbuffer)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+"
     r"|(?:chroot|flock|taskset)(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?!-)[^\s$`;&|()]+)?){0,8}[ \t]+[^\s$`;&|()-][^\s$`;&|()]*[ \t]+"
     r"|timeout(?:[ \t]+-[^\s;&|()`]+(?:[ \t]+(?![-\d])[^\s$`;&|()]+)?){0,8}[ \t]+\d[^\s;&|()`]*[ \t]+)"
     r"(?:" + _UNREAD_ASSIGN + r")*){0,8}"
