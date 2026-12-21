@@ -214,20 +214,31 @@ _RM = _first("rm", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rRf][a
 _END = r"[\"']?[.?*]*(?=\s|$|[;&|)>`])"
 # Root, home and parent; system folders and one level below them (/usr/local, /Users/alice); a path that ends in /.. or /.
 # Globs count: ~/* and ~/.??* empty the home folder as surely as ~ does. ${HOME:?} only guards against an empty HOME.
-_RM_TARGET = (r"(?:/+(?:[.?*]+/+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\"']?(?:/+[.?*]+)*/*|\.\./?\*?"
+# A bracket glob is one more character of a glob: ~/.[!.]*, .[[:alpha:]]* and .[a-z]* match hidden files as .??* does.
+_GLOB = r"(?:[.?*]|\[(?:\[:\w+:\]|[^\]\s/\[])*\])"
+# An absolute path that climbs with /../ can land anywhere (/tmp/../etc/nginx is /etc/nginx), so it counts as one.
+# A path under ~ or the current folder that climbs (~/proj/../proj-old/build) is left to the rules above.
+_RM_TARGET = (r"(?:/+(?:[.?*]+/+)*[.?*]*|(?:~|\$HOME|\$\{HOME(?::?[?=+-][^}]*)?\})[\"']?(?:/+" + _GLOB + r"+)*/*|\.\./?\*?"
               r"|/+(?:\./+)*(?:etc|usr|bin|sbin|lib|lib64|var|opt|boot|System|Library|Applications|home|Users|private)"
-              r"(?:/[^/\s\"';&|)]+)?/?[.?*]*"
+              r"(?:/[^/\s\"';&|)]+)?/?" + _GLOB + r"*"
+              r"|/[^\s\"';&|)]*?/\.\./[^\s\"';&|)]*"
               r"|[^\s\"';&|)]*/\.\.?/?)")
 # Read after every | and (, so no part of it may cross a | ( ) or `: it would read to the end from each.
 # Words that run the word after them, in any order: | sudo nohup sh, | exec -a x sh, | timeout 60 sh,
 # | busybox ash. pwsh -c -, -File - and a lone - run what comes in as PowerShell commands.
 # A quote is read only as a quoted piece, or a="b" reads two ways and every assignment doubles the time.
-_RUNS_NEXT = (r"(?:(?:sudo|doas|env)(?:\s+-[^\s|;&()`]+)*|exec(?:\s+-a\s+[^\s|;&()`]+|\s+-[cl]+)*|command(?:\s+-p)?"
+# sudo -u root, sudo -p "a;b", env -u NAME and env -C dir take the next word as their value; --user=root and -uroot
+# are one word and read as any other option.
+_OPT_VALUE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|(?![-\"'])[^\s|;&()`]+)"
+_RUNS_NEXT = (r"(?:(?:sudo|doas)(?:\s+(?:-[ugCDhprRTUt]|--(?:user|group|chdir|host|prompt|role|type|other-user|close-from"
+              r"|chroot|command-timeout))\s+" + _OPT_VALUE + r"|\s+-[^\s|;&()`]+)*"
+              r"|env(?:\s+(?:-[uC]|--(?:unset|chdir))\s+" + _OPT_VALUE + r"|\s+-[^\s|;&()`]+)*"
+              r"|exec(?:\s+-a\s+[^\s|;&()`]+|\s+-[cl]+)*|command(?:\s+-p)?(?:\s+--)?|unbuffer|stdbuf(?:\s+-[^\s|;&()`]+)*"
               r"|builtin|nohup|busybox|time(?:\s+-p)?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|setsid(?:\s+-[a-z]+)*"
               r"|timeout(?:\s+-[^\s|;&()`]+)*\s+\d+(?:\.\d+)?[smhd]?)\s+")
 _SHELL = (r"(?:" + _RUNS_NEXT + r"){0,8}"
           r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"]|\$\([^()\s|;&`]*\))*\s+)*"
-          r"(?:(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi|a)?sh\b(?![.\w/-])"
+          r"(?:(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi|a|tc|c|mk)?sh\b(?![.\w/-])"
           r"|(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?!c\b|command\b|f\b|file\b)[A-Za-z]+(?:\s+(?![-|;&()`])[^\s|;&()`]+)?)*\s+(?:-(?:c|command|f|file)\s+)?-(?![\w-]))")
 # The pipeline that carries a download into a shell: | bash, | FOO=1 bash, | tee x | sh, | { bash; },
 # | (cd /tmp; bash), | while read l; do sh; done. A ; or && outside such a group ends the pipeline:
@@ -240,9 +251,18 @@ _TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _SHELL
              + r"|[({](?:[^)}|\n]*?(?:[;({]|&&|\|\||\b(?:then|do|else)\b))?\s*" + _SHELL
              + r"|(?:if|while|until)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _SHELL
              + r"|(?:xargs|parallel)\b(?:[ \t]+-[^\s|;&]+(?:[ \t]+[^\s|;&-][^\s|;&]*)?)*[ \t]+" + _SHELL + r")")
+# An interpreter with no program of its own, at the end of the same pipelines: | python3, | sudo -u app node,
+# | tee log | perl, | env PYTHONPATH=. python3, | python3 /dev/stdin. Options that name a program (-c, -m,
+# -e, -p, -r) or a script file make it read the download as data.
+_INTERPRETER = (r"(?:python[0-9.]*|pypy[0-9.]*|node|perl|ruby|irb|php|lua(?:jit|[0-9.]+)?|tclsh[0-9.]*|osascript)")
+_TO_INTERPRETER = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _RUNS_NEXT + r"){0,8}"
+                   r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s|;&()`'\"])*\s+)*(?:/[^\s|;&()`]*/)?" + _INTERPRETER
+                   + r"(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0))?"
+                   r"(?=\s*(?:$|\n|[;&|)]|\d*>|<\s*(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0)))")
 # Options before a subcommand: git -C dir -c x=y push, docker --context prod volume rm. Reading the
 # subcommand where it stands keeps these rules linear on long commands.
-_OPTS = r"(?:[ \t]+--?\w[\w-]*(?:=[^\s|;&]*|[ \t]+(?![-|;&])[^\s|;&]+)?)*"
+_OPT_CH = r"(?:\\.|[^\s|;&\\])"
+_OPTS = r"(?:[ \t]+--?\w" + _OPT_CH + r"*(?:[ \t]+(?![-|;&])" + _OPT_CH + r"+)?)*"
 _DOWN_V = r"[ \t]+down\b(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-v|--volumes)(?![=\w-])"
 _GIT = r"(?<![\w.-])git(?:\.exe)?(?![\w.-])"
 
@@ -317,9 +337,12 @@ BASH_RULES = [
                 + r"|(?:^|(?<=[;&|\n]))[ \t]*(?:\$\(|`)[^)`(]{0,300}?" + _DECODES, re.I)),
     # An interpreter with no program of its own runs what the pipe sends. `| python3 -m json.tool`,
     # `| python3 -c ...`, `| node -e ...` and `| python3 script.py` only read the download as data.
-    ("deny", "pipe a download into an interpreter", re.compile(_first("dl", r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b") + r"[^|;&\n]*\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|perl|ruby|php)(?:\s+-(?!(?-i:[cmepr])\b)[A-Za-z]+)*(?:\s+-)?(?=\s*(?:$|\n|[;&|)]|\d*>))", re.I)),
+    ("deny", "pipe a download into an interpreter",
+     re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<di>(?:[^|;&\n]|\|(?!\|))*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b))(?P=di)"
+                r"[^|;&\n]*(?=\|)" + _TO_INTERPRETER, re.I)),
     ("deny", "delete a root, home, system or parent directory", re.compile(_RM + _RM_TARGET + _END)),
-    ("ask", "delete everything in the current directory", re.compile(_RM + r"(?:(?:\./+)*[.?*]*[*?][.?*]*|\.|\./+)" + _END)),
+    ("ask", "delete everything in the current directory",
+     re.compile(_RM + r"(?:(?:\./+)*" + _GLOB + r"*[*?]" + _GLOB + r"*/*|\.|\./+)" + _END)),
     ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
     # Started once per segment: from every eval the rest of the segment would be read again. An option before
     # -c has no c, so bash -c -c -c ... has one reading.
