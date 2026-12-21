@@ -19,7 +19,7 @@ Scope: `$ARGUMENTS` (empty means uncommitted changes; if there are none, or this
    - When the scope is a diff (uncommitted changes, a branch or a pull request), review it as your instructions describe, and go on to step 3.
    - When it is a path or the whole repository, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" plan` with the scope's paths (none for the whole repository). It lists the files to read, in reading order, in `.haetae/plan.json`.
      - If it says the scope is too large, do not review. Show the folder table it printed, ask for one of those folders, and stop.
-     - If it prints `one batch`, review the files of that batch yourself as your instructions describe, and go on to step 3. Files it names as left out for size are not read: count them in `coverage.files` and list them in `coverage.unread`.
+     - If it prints `one batch`, read every file of that batch whole yourself (`plan --batch 1` lists them), review them as your instructions describe, and go on to step 3. Files it names as left out for size are not read: count them in `coverage.files` and list them in `coverage.unread`.
      - If it prints more batches, the scope is more than one reviewer can read whole, and steps 3 and 4 are replaced by these:
        1. Read the files it names to read first (if it names none, the first five files of `plan --batch 1`), and write `.haetae/map.md`: every route or page with the middleware or guard in front of it, and the file and line where login, sessions, crypto, file access, queries and outbound calls are handled. At most 150 lines.
        2. Start one `haetae:security-reviewer` subagent for each batch with the Agent tool, several in one message, at most eight at a time, in the foreground. Give each this prompt, with its batch number in place of N and the language of your final answer in place of LANGUAGE:
@@ -27,7 +27,7 @@ Scope: `$ARGUMENTS` (empty means uncommitted changes; if there are none, or this
           If you cannot start subagents, review the batches one after another yourself and write each `review-N.json` the same way.
        3. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" merge --plan`.
           If it names a `review-N.json` with problems, fix only those fields in that file and run it again, at most twice.
-          If it names a finding that names two flaws, split it in the `review-N.json` it names into two findings, each with its own CWE and line (or, if it is one flaw, keep only that flaw in the title), and run it again. If it says a title reads as one kind of flaw but its CWE is another, fix whichever is wrong (a new CWE needs its KISA code) in that file. Do this once.
+          If it names a finding that names two flaws, split it in the `review-N.json` it names into two findings, each with its own CWE and line (or, if it is one flaw, keep only that flaw in the title), and run it again. If it says a title reads as one kind of flaw but its CWE is another, fix whichever is wrong (a new CWE needs its KISA code) in that file. If it says a finding points at a route registration, open the handler, even in a file outside the batch, and move its `location` and the first line of its `evidence` to the line there where the value is used; never drop the finding for this. Do this once.
           If it says files were not read, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" plan --unread`, start a subagent for each new batch it prints in the same way, and run `merge --plan` again. Do this once.
           Then go to step 5.
 3. Write the result to `.haetae/review.json` with the Write tool, in the shape described under "Output for /haetae:review". Use file paths relative to the current directory.
@@ -35,7 +35,8 @@ Scope: `$ARGUMENTS` (empty means uncommitted changes; if there are none, or this
    If it prints validation errors, fix only the fields it names and run merge again.
    If it names a finding that names two flaws, split it into two findings, each with its own CWE and line (or, if it is one flaw, keep only that flaw in the title), and merge again.
    If it says a title reads as one kind of flaw but its CWE is another, fix whichever is wrong (a new CWE needs its KISA code), and merge again.
-   If it prints files that were not read, read them now (not the ones `plan` left out for size), add what they show to `.haetae/review.json`, update `coverage`, and merge again.
+   If it says a finding points at a route registration, open the handler, even in a file outside the scope, move its `location` and the first line of its `evidence` to the line there where the value is used, and merge again. Never drop the finding for this.
+   If it says files were not read, read each of them whole now with Read, one file a call (it does not name the ones `plan` left out for size), add what they show to `.haetae/review.json`, update `coverage`, and merge again. Stopping with files unread is not done.
    Do this at most twice; whatever is still unread stays listed.
 5. Your final answer, in the user's language:
    - the table merge printed, inside a code block, exactly as printed;

@@ -9,6 +9,7 @@ found rate minus the decoy rate, as in the Benchmark's own scorecards.
 |---|---|---|---|---|---|---|---|
 | 2026-12-19 | 0.6.9 | sonnet | 33/33 | 1/33 | 97 | 55/55, 60/60 | $1.09 |
 | 2026-12-19 | 0.6.11 | sonnet | 33/33 | 4/33 | 88 | 56/56, 55/55 | $1.04 |
+| 2026-12-22 | 0.7.14 draft | sonnet | 31/33 | 2/33 | 88 | 55/55, 55/55 | $1.47 |
 
 The flagged decoy in the 0.6.9 run (weakrand): the case draws a remember-me token with `SecureRandom`, which the
 Benchmark counts as safe, but from `nextInt(99)`, so the token has 99 values. The finding says so ("Remember-me token
@@ -21,3 +22,13 @@ The decoys flagged in the 0.6.11 run (sqli, ldapi, xss, trustbound) all pass the
 it goes into a list between two constants, the first is removed, and index 1 is read, which is the constant "moresafe".
 The 0.6.9 run read the same four cases right, and the rows added in 0.6.11 do not touch these kinds, so the difference
 is run-to-run spread.
+
+The 0.7.14 draft run first scored 0: since 0.7.0 a session whose scope is more than one batch merges the batches into
+`.haetae/findings.json` and writes no `review.json`, and `run.sh` read only `review.json`. It now reads
+`findings.json` when it holds review findings (as the Juice Shop runner does), and `score.py` counts only those, not the
+scan's leads. Scored again from the same sessions: 31 of 33 real flaws and 2 decoys. Missed with both files read and no
+finding on them: an insecure cookie made with `setSecure(false)` (Case9b5d60) and a session attribute named by a cookie
+value (Case3d7645, trust boundary). Flagged decoys: the same 99-value remember-me token as in 0.6.9 (weakrand), and an
+LDAP filter (ldapi) built from the list helper's constant. Each session's 55 files (its 33 cases, the helpers and the
+properties) are now read in two batches, each by its own reviewer, and the runs cost more than the two before
+batching (0.7.0).

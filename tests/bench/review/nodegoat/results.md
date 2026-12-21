@@ -4,8 +4,10 @@ OWASP NodeGoat commit `c5cb68a7084e4ae7dcc60e6a98768720a81841e8`, copy made by `
 copy (`run.sh`), scored by `../juice/score.py` by place only (window 5 lines).
 
 This set is here because the Juice Shop numbers were reached partly by adding checklist rows after reading Juice
-Shop's misses. None of haetae's rows were written from NodeGoat, so a run here says how the review does on code it
-was not fitted to. NodeGoat is well known and the model may have seen it; `prep.py` takes out the fix comments, the
+Shop's misses. The 0.7.12 run below came before any of haetae's rows were written from NodeGoat, so it says how the
+review does on code it was not fitted to. 0.7.14 added three rows from that run's misses (encoding that does not fit
+where the value lands, request values written to a log with their line breaks, an app with logins served over plain
+HTTP), so later runs here are no longer a blind test. NodeGoat is well known and the model may have seen it; `prep.py` takes out the fix comments, the
 tutorial and the seed data, but the app's name and its login page text ("vulnerable to the OWASP Top 10") stay.
 
 ## The 19 flaws
@@ -46,6 +48,7 @@ names another defect.
 | Reviewer | score.py | After reading each match | Right file and flaw, any line | Findings | Time | Cost |
 |---|---|---|---|---|---|---|
 | `/haetae:review` 0.7.12 | 15/19 | 14/19 | 15/19 | 22 | 1.8 min | $0.35 |
+| `/haetae:review` 0.7.14 draft (2026-12-22, three rows from this set) | 13/19 | 12/19 | 14/19 | 22 | 1.6 min | $0.32 |
 | The same model with no plugin | 14/19 | 12/19 | 13/19 | 21 | 0.4 min | $0.25 |
 | Semgrep 1.190.0, the twelve rulesets of `baselines.sh` | 4/19 | 3/19 | 4/19 | 20 | no model | none |
 
@@ -67,3 +70,18 @@ with no mark: the allocations IDOR on the route line (`app/routes/index.js:47`) 
 hard-coded secrets where they are. Missed by both models: the website value encoded for HTML but used in a link, and the
 plain HTTP server (Semgrep found it). haetae read 46 of 46 files. One run each, so a difference of one or two flaws is
 within what runs vary by.
+
+The 0.7.14 draft run (the reviewer and merge of 0.7.14 without the unread note and the route note's "keep the finding",
+which came from the Juice Shop run of the same day). Of the three new rows, only the plain HTTP one showed: `server.js:54`, "App serves plain HTTP with no
+HSTS", the mark 0.7.12 missed. The website value encoded for HTML but used in a link and the user name written to the
+log were missed again; log-injection is dropped by hand as before (the finding on `session.js:61` is the different
+login error messages). `score.py` gave the plain HTTP finding to xss-autoescape-off and the autoescape finding
+(`server.js:51`) to http-not-https; both are right, so neither is dropped. Lost against 0.7.12: the benefits
+admin check, now on the handler `app/routes/benefits.js:35` (0.7.12 put it on the route in `index.js:45`, where the
+guard is missing and the mark is; 0.7.14 therefore says a route registration is the line for a guard missing from it);
+plain-text passwords, now on `user-dao.js:21` (marks 35 and 50); and outdated `marked`, which this run did not name (its
+dependency finding is the `node:12` base image in the `Dockerfile`). The allocations IDOR was missed by place both
+times: 0.7.12 put it on the route in `index.js:47`, this run on `app/data/allocations-dao.js:53`, where the query takes
+the URL's user id (the mark is the handler in `allocations.js`). Right flaw, not on a mark: plain-text passwords and
+user enumeration on `session.js:61`, the last column.
+haetae read 46 of 46 files. One run each, so a difference of one or two flaws is within what runs vary by.

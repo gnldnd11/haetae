@@ -9,6 +9,37 @@ Juice Shop commit `e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4`, copy made by `prep
 | 2026-12-19 | 0.6.8 | sonnet | 16/33, 16/24 | 15/33, 15/24 | $2.02 |
 | 2026-12-19 | 0.6.11 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $2.22 |
 | 2026-12-21 | 0.7.12, `routes` with 0.7.13 | sonnet | 19/33, 19/24 | 18/33, 18/24 | $3.72 |
+| 2026-12-22 | 0.7.14 draft | sonnet | 16/33, 16/24 | 15/33, 15/24 | $3.44 |
+| 2026-12-22 | 0.7.14 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $3.90 |
+
+The 0.7.14 runs. In the draft run the first scope (`server.ts app.ts lib models`, 50 files, 147 KB, one batch) was
+read by one reviewer, which opened 14 files, wrote its result, merged twice and ended: "I read 14 of the 50 files in
+scope. The other 36 are listed as unread". `review.md` told it to read the files merge listed as unread, and merge
+listed them only under its table, where they read as a report. 0.7.14 adds a note before the table that names them and
+asks for each to be read with Read, as merge already does for a joined title. That scope was run again with the note:
+the reviewer's first merge was refused for coverage numbers that did not add up, and it then read the 25 files it had
+not opened, but with loops of `sed` and `head` rather than Read (50/50 claimed, some long files cut). 0.7.14 says one
+file a call with Read. In the 0.7.14 run every reviewer reported all its files read (50/50, 62/62, 235/235 in five
+batches, 24/24; 2.4, 4.4, 2.2 and 1.4 minutes), so the unread note did not fire; it is tested in `tests/test_engine.py`
+only. Checked against the transcripts, scopes 2 and 3 were read whole, but scope 1 again printed 30 of its files with two
+loops that skip lines 1 to 5 of each file (code in five of them; of `lib/is-windows.ts` only the closing brace showed)
+and cut two at 120 lines, and scope 4 read `data/static/contractABIs.ts` (569 lines) to line 40. None of those seven
+files holds a mark, so the score is the same. merge sees only what the reviewer writes, so it cannot tell; 0.7.14 also
+tells the reviewer that a file seen only in part is unread. In the
+draft run a route note (an IDOR on `server.ts:606`, a route registration) made the reviewer delete that finding instead
+of moving it; 0.7.14 says to open the handler, even outside the scope, and to keep the finding where it is when the
+handler cannot be found or a framework generates it. In the 0.7.14 run the note fired on the address route that finale
+generates (`server.ts:449`), and the reviewer kept the finding.
+
+Dropped by hand: vulnerableDockerImage in the draft (MongoDB without authentication, as in 0.6.8). Both runs paired
+forgedReview and noSqlReviews the other way round by place; each run had a finding for each, so both count. Against
+0.7.12 / 0.7.13 the 0.7.14 run missed passkeyCredentialOverwrite (a registration that overwrites the passkey found by
+credential id without checking whose it is), which the draft missed as well; the rest is the same. The draft also
+missed weakPassword and resetPasswordJim, and the rerun of its first scope put changeProduct on the generated Product
+resource (`server.ts:489`) rather than the route whose guard is commented out (390); the 0.7.14 run found all three
+where they are marked, and now says a route registration is the line for a guard missing from it. Not on
+a mark but the right flaw in the 0.7.14 run: registerAdmin at `server.ts:505` (mark 515) and exposedMetrics in
+`routes/metrics.ts`.
 
 The 2026-12-21 run: the `routes` session of 0.7.12 found its flaws but could not write `.haetae/review.json`. Its
 evidence quoted the line of the hard-coded JWT key in `lib/insecurity.ts` up to the PEM header, and haetae's own
@@ -93,6 +124,7 @@ the sessions' own totals.
 |---|---|---|---|---|---|---|---|
 | 2026-12-19 | `/haetae:review` 0.6.11, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 109 | 4 | $2.22 |
 | 2026-12-21 | `/haetae:review` 0.7.12 / 0.7.13, sonnet (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 19/33, 19/24 | 123 | 4 (and 5 batch reviewers) | $3.72 |
+| 2026-12-22 | `/haetae:review` 0.7.14, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 127 | 4 (and 5 batch reviewers) | $3.90 |
 | 2026-12-21 | The same model with no plugin, asked for a security review of the same four scopes | 15/33, 15/24 | 12/33, 12/24 | 12/33, 12/24 | 141 | 4 | $1.13 |
 | 2026-12-21 | Claude Code's `/security-review`, sonnet, the four scopes as eleven branches | 3/33, 3/24 | 3/33, 3/24 | 7/33, 7/24 | 30 | 11 | $3.38 |
 | 2026-12-20 | Semgrep 1.190.0, twelve free registry rulesets (`p/default`, `p/owasp-top-ten`, `p/javascript` and others in `baselines.sh`) | 4/33, 4/24 | 4/33, 4/24 | 4/33, 4/24 | 34 | no model | none |
@@ -131,10 +163,10 @@ Read before comparing the rows:
 - Most of the marked flaws are logic (a missing ownership check, a verification result that is ignored, guessable security
   questions), which pattern rules do not see. The gap to Semgrep is mostly model against rules; the plain model row says
   what haetae adds: 0.6.11 found five more of the marked flaws, 17 against 12, for twice the cost and about four and a
-  half times the time; 0.7.12 / 0.7.13 found six more, 18 against 12, for about three times the cost. Three of the six
+  half times the time; 0.7.12 / 0.7.13 found six more, 18 against 12, for about three times the cost; 0.7.14 found five more, 17 against 12. Three of the six
   (passkeySignature, weakPassword, and noSqlReviews, which the rule against joined findings split from forgedReview)
   came with checklist rows written after reading this set's misses; with the 0.6.8 checklist it was 15 against 12.
-  NodeGoat, which no row was written from, gave 14 against 12 (`../nodegoat/results.md`). Each row is one run, and runs
+  NodeGoat, run before any row was written from it, gave 14 against 12 (`../nodegoat/results.md`). Each row is one run, and runs
   of the same reviewer vary (OWASP Benchmark gave 97 and 88).
 - The score counts a finding on the marked line only. Semgrep flags the open redirect where it is used
   (`routes/redirect.ts:16`), while the mark is on the allowlist check in `lib/insecurity.ts`, so it does not count.

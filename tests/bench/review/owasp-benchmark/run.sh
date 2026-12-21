@@ -38,6 +38,12 @@ for MODEL in $MODELS; do
   done
   wait
   echo "== $MODEL"
-  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$OUT/$MODEL"-*/.haetae/review.json
+  # what merge saved: a review of several batches (merge --plan) leaves no review.json
+  set --
+  for RUN in "$OUT/$MODEL"-*/; do
+    if grep -q '"source": "review"' "$RUN.haetae/findings.json" 2>/dev/null; then set -- "$@" "$RUN.haetae/findings.json"
+    else set -- "$@" "$RUN.haetae/review.json"; fi
+  done
+  "$PY" -I "$HERE/score.py" "$OUT/truth.json" "$@"
 done
 echo "transcripts: $OUT"

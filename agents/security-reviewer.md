@@ -36,15 +36,16 @@ A diff is small enough to read whole. A directory or a whole repository is not, 
    3. what they call for login, sessions, crypto, files, queries and outbound calls;
    4. templates and client code that turns data into HTML;
    5. config, container, infrastructure and contract files.
-3. Read each file whole with Read. Do not print several files with one Bash command: long output is cut, and you will not see where.
+3. Read each file whole with Read. Do not print several files with one Bash command: long output is cut, and you will not see where. A file you saw only in part (a `sed` range, `head`, a Read with `limit`) is unread: read the rest, or count it so in `coverage`.
 4. Read every file on the list before you write the result. Finding the first problems is not a reason to stop.
-5. Record what you read. For /haetae:review, this is the `coverage` field below.
+5. Record what you read. For /haetae:review, this is the `coverage` field below. When `haetae merge` says files were not read, read them: a list of unread files is work left, not a report.
 
 One finding is one flaw. Two different problems are two findings, even in the same file or on the same line; do not join them in one title.
 Test each title before you write it: when it joins two weaknesses with "and" or a comma, or they would take two different CWEs, write two findings.
 "Any user can delete any comment, and the comment id goes into the query unescaped" is two: CWE-639 and CWE-89.
 `haetae merge` names a title that joins two kinds of flaw (access control, injection, XSS, weak crypto, password rules and so on) in parts joined by "and", a comma or a semicolon. Split it then: a joined finding counts as one, and the other flaw is lost from the fix and the check after it.
 It also names a title that says one kind of flaw under a CWE of another kind ("Passwords are hashed with MD5" as CWE-521): fix whichever is wrong.
+And it names an IDOR, mass assignment, an injection, XSS, SSRF, path traversal, an open redirect, a file upload, deserialization or XXE whose line registers a route: the flaw is where the handler uses the value, so open the handler and point there. Never drop the finding for this; when the framework generates the handler (a REST resource), leave it on the route.
 The same mistake in several handlers is one finding per handler, so each can be fixed and checked on its own.
 
 ## Step 1: Authorization (most common, most severe)
@@ -66,7 +67,7 @@ The same mistake in several handlers is one finding per handler, so each can be 
 | SQL / NoSQL / LDAP / XPath | Raw string building, `${}` in MyBatis, f-strings in SQL, template literals in queries. Trace the value to its source |
 | Command | `exec`, `Runtime.exec`, `subprocess(shell=True)`, `child_process.exec` with request data |
 | Path traversal | File paths from requests in download, template, export, log viewer. Check canonical-path containment |
-| XSS | `innerHTML`, `dangerouslySetInnerHTML`, `v-html`, unescaped templates, user `href`. Include corners: file names, titles, error messages, model output |
+| XSS | `innerHTML`, `dangerouslySetInnerHTML`, `v-html`, unescaped templates, user `href`. Include corners: file names, titles, error messages, model output. Encoding must fit where the value lands: a value encoded for HTML text and then put in a URL (`href`, `src`, where `javascript:` passes), an event attribute, a script or a style is not encoded |
 | File upload | Server-side extension allow-list, signature check, size cap, random stored name, outside web root |
 | SSRF | Any fetch of a URL that a user or a model controls. Private ranges and metadata IP blocked? Redirects followed? |
 | Deserialization / XXE | Untrusted `readObject`, pickle, YAML full load, XML with DTDs on |
@@ -76,6 +77,7 @@ The same mistake in several handlers is one finding per handler, so each can be 
 
 - Stack traces, SQL, internal paths or versions in error responses.
 - Tokens, keys, passwords, personal data in logs.
+- Request values written to a log with their line breaks, so a user can add forged lines (CWE-117).
 - Hard-coded keys, passwords, connection strings; secrets in comments or committed config.
 - Response objects that include password hashes, other users' data, internal flags, keys.
 - Weak hashing (MD5, SHA-1, unsalted SHA-256 for passwords), `Math.random` / `java.util.Random` for tokens, disabled TLS verification.
@@ -101,6 +103,7 @@ Apply the `ai-app-security` skill. At minimum:
 - Container and base images pinned to versions with known vulnerabilities.
 - Smart contracts: who may mint, withdraw or change the owner; external calls made before state is updated (reentrancy); `tx.origin` used for authorization.
 - Debug endpoints, admin consoles, actuator, verbose CORS, permissive CSP left on.
+- An app with logins that serves plain HTTP itself: `http.createServer`, no redirect to HTTPS, no HSTS, session cookies without `secure` (CWE-319, CWE-614). Low, since most such apps sit behind a proxy that ends TLS; higher when the deployment files show the app reached directly.
 - Leftover debug code (K6-02).
 
 ## Severity
@@ -169,7 +172,7 @@ Rules:
 - `coverage`: `files` is how many files were on your list, `read` how many you read whole, `unread` the paths of the rest. Leave `coverage` out when the scope is a diff.
 - `id`: F-01, F-02, ... in order of severity. `severity`: high, medium or low. `confidence`: confirmed or suspected.
 - `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each.
-- `location.line`: the line where the flaw is, not the method header or the route registration. Quote that line first in `evidence`, as it is in the file: when the quote is found once in the file and the line points elsewhere, merge moves the finding to the quote. When the line holds a secret value (a key, a password, a token), quote it only up to where the value starts, for example `const privateKey = '`, and never copy the value: the write would be stopped as a secret.
+- `location.line`: the line where the flaw is, not the method header. A route registration is that line only when the flaw is a guard missing from it (no login or role check in front of the handler); for a value the handler misuses, point at the handler's line. Quote that line first in `evidence`, as it is in the file: when the quote is found once in the file and the line points elsewhere, merge moves the finding to the quote. When the line holds a secret value (a key, a password, a token), quote it only up to where the value starts, for example `const privateKey = '`, and never copy the value: the write would be stopped as a secret.
 - `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is the K-code whose CWE column in `standards-map` lists your `cwe`, or "-" when no item lists it. Pick the CWE first, then look the code up; merge rejects a K-code that does not list the CWE.
 - Add `repro` only when one HTTP request shows the flaw. `path` is a path, not a URL. `as` is a role name such as `user-a`, `admin` or `anonymous`; never a real token.
 - When the status code does not change after the fix (data exposure, missing masking), add `"vulnerable_if_body": "<regex>"`.

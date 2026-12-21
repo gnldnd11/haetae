@@ -262,6 +262,71 @@ def joined_notes(findings, where):
     return notes
 
 
+# A line that registers a route. An IDOR or an injection is in the code that handles the request, not here; a missing
+# guard or missing login can be right on this line, so those kinds are not named.
+ROUTE_LINE = re.compile(r"^\s*(?:app|router|api|server|routes?)\s*\.\s*(?:get|post|put|patch|delete|all|route)\s*\(\s*['\"`]"
+                        r"|^\s*@(?:\w+\.)?(?:route|get|post|put|patch|delete)\s*\(\s*['\"]"
+                        r"|^\s*@(?:Get|Post|Put|Patch|Delete|Request)Mapping\b"
+                        r"|^\s*(?-i:(?:re_)?path)\s*\(\s*r?['\"]", re.I)  # Django's path(), not pathlib's Path()
+# A request value read on the line itself: the handler is written inline, so there is nowhere else to point.
+READS_REQUEST = re.compile(r"\breq(?:uest)?\s*\.\s*(?:query|params|body|cookies|headers|args|form|values|json|files|data"
+                           r"|GET|POST)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b")
+IN_HANDLER = ("injection", "XSS", "SSRF", "path traversal", "open redirect", "file upload", "deserialization", "XXE")
+IN_HANDLER_CWES = {639, 915}  # a record picked by a value from the request; fields taken whole from it
+
+
+def line_at(path, line):
+    """The text of a line of a file from here, or None."""
+    m = re.match(r"\s*(\d+)", str(line or ""))
+    if not m or not path or not os.path.isfile(path) or os.path.getsize(path) > 2_000_000:
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for no, text in enumerate(fh, 1):
+                if no == int(m.group(1)):
+                    return text
+    except OSError:
+        pass
+    return None
+
+
+def route_line_notes(findings, where):
+    """One line for each finding of a kind that lives in the handler whose line, after merge moves it to its
+    evidence, registers a route (NodeGoat: the allocations IDOR on `app.get("/allocations/:userId", ...)`)."""
+    notes = []
+    for f in findings:
+        m = re.fullmatch(r"CWE-(\d+)", str(f.get("cwe") or ""))
+        if not m:
+            continue
+        cwe = int(m.group(1))
+        if cwe not in IN_HANDLER_CWES and not any(cwe in KIND_CWES[k] for k in IN_HANDLER):
+            continue
+        g = dict(f, location=dict(f.get("location") or {}))  # anchor_to_evidence changes only the location
+        anchor_to_evidence(g)
+        text = line_at(g["location"].get("file"), g["location"].get("line"))
+        if text and ROUTE_LINE.search(text) and not READS_REQUEST.search(text):
+            notes.append(f"{where(f)}: {f.get('id')} points at a route registration ({one_line(text.strip())[:80]})."
+                         " This kind of flaw is in the code that handles the request: open the handler, even when its"
+                         " file is not on your list, point `location` at the line there where the value is used, quote"
+                         " that line first in `evidence`, and merge again. Keep the finding: if you cannot find the"
+                         " handler, or a framework generates it (a REST resource), leave it where it is.")
+    return notes
+
+
+def unread_note(review, where, left_out=(), again="merge again"):
+    """One line when the review left files of its scope unread, other than those `plan` left out for size.
+    A reviewer that stops early reads the coverage footer as a report, not as work left (Juice Shop 0.7.14:
+    14 of 50 files, merged twice, and done)."""
+    cov = review.get("coverage") or {}
+    left = {norm_path(p) for p in left_out}
+    unread = [u for u in cov.get("unread", []) if norm_path(u) not in left]
+    if not unread:
+        return []
+    names = ", ".join(unread[:6]) + (f" and {len(unread) - 6} more" if len(unread) > 6 else "")
+    return [f"{where}: {len(unread)} of {cov.get('files', len(unread))} files were not read ({names})."
+            f" A review that reads part of its scope finds part of it: {again}."]
+
+
 def _squash(line):
     return " ".join(line.split())
 
@@ -802,6 +867,7 @@ def plan_results(plan):
             return None, [f"{path}: {e}" for e in errs]
         read |= mine - unread
         notes += joined_notes(part["findings"], lambda f, path=path: path)
+        notes += route_line_notes(part["findings"], lambda f, path=path: path)
         for f in part["findings"]:
             f = dict(f, location=dict(f["location"], file=norm_path(f["location"]["file"])), batch=n)
             findings.append(f)
@@ -1419,7 +1485,9 @@ def main(argv=None):
             if new is None:
                 print("\n".join(notes))
                 return 1
-            for note in notes:
+            for note in notes + unread_note(new, "merge --plan", plan.get("left_out", []),
+                                            "run `haetae plan --unread`, review the new batches the same way,"
+                                            " and run merge --plan again"):
                 print(note)
         elif not a.file:
             print("merge needs a review file, or --plan")
@@ -1432,7 +1500,12 @@ def main(argv=None):
             print("\n".join(errs))
             return 1
         if not a.plan:
-            for note in joined_notes(new["findings"], lambda f: a.file):
+            plan = load_plan()
+            for note in (joined_notes(new["findings"], lambda f: a.file) + route_line_notes(new["findings"], lambda f: a.file)
+                         + unread_note(new, a.file, (plan or {}).get("left_out", []),
+                                       "read each of them whole now with Read, one file a call (a loop of `cat`"
+                                       " or `head` cuts what it prints), add what they show, update `coverage`,"
+                                       " and merge again")):
                 print(note)
         for f in new["findings"]:
             loc = f["location"]

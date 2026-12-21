@@ -1,4 +1,4 @@
-"""Score /haetae:review on the OWASP Benchmark sample. Usage: python score.py <truth.json> <review.json>...
+"""Score /haetae:review on the OWASP Benchmark sample. Usage: python score.py <truth.json> <review.json or .haetae/findings.json>...
 
 Each case is one servlet that either has a flaw of its kind or is a decoy that looks like one. A case counts as
 flagged when a finding in its file names a CWE of its kind (a finding of another kind in the same file is not
@@ -22,6 +22,8 @@ for path in sys.argv[2:]:
         print(f"no findings in {path}")
         continue
     for f in findings:
+        if f.get("source", "review") != "review":  # .haetae/findings.json also holds the scan's leads
+            continue
         file = re.sub(r"^(?:\./)+", "", str((f.get("location") or {}).get("file", "")).replace("\\", "/"))
         cwe = re.search(r"\d+", str(f.get("cwe") or ""))
         for rel in truth:

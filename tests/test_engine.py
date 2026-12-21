@@ -466,6 +466,39 @@ class ReportAndRepro(InTempDir):
         # F-02 already points inside its quote, F-03 quotes too little to place, F-04 quotes nothing in the file
         self.assertEqual(lines, {"F-01": 11, "F-02": 12, "F-03": 1, "F-04": 2})
 
+    def test_merge_names_route_line(self):
+        with open("index.js", "w", encoding="utf-8") as fh:
+            fh.write('module.exports = (app, h) => {\n  app.get("/allocations/:userId", isLoggedIn, h.displayAllocations);\n'
+                     '  router.post("/benefits", h.updateBenefits);\n  const userId = req.params.userId;\n};\n')
+        base = {"severity": "high", "location": {"file": "index.js", "line": 2}}
+        data = {"findings": [
+            dict(base, id="F-01", cwe="CWE-639", title="Allocations of any user id"),
+            dict(base, id="F-02", cwe="CWE-862", title="Benefits update has no admin check", location={"file": "index.js", "line": 3}),
+            dict(base, id="F-03", cwe="CWE-639", title="Also any user id", evidence="const userId = req.params.userId;"),
+            dict(base, id="F-04", cwe="CWE-89", title="Query built from the id", location={"file": "index.js", "line": 4})]}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = run("merge", "r.json", "--lang", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertIn('r.json: F-01 points at a route registration (app.get("/allocations/:userId"', out)
+        self.assertIn("Keep the finding", out)
+        # a missing guard can be on the route; a quote of the handler line moves the finding there; line 4 is no route
+        for fid in ("F-02", "F-03", "F-04"):
+            self.assertNotIn(f"{fid} points at", out)
+        for line in ('@app.route("/orders/<int:id>")', '@GetMapping("/orders/{id}")', "path('orders/<int:id>/', views.order)",
+                     "  router.delete(`/api/${v}/items/:id`, del)"):
+            self.assertTrue(haetae.ROUTE_LINE.search(line), line)
+        for line in ("const route = express.Router()", "res.redirect(req.query.url)", "app.use(express.json())",
+                     '    Path("uploads", name).write_bytes(data)'):
+            self.assertFalse(haetae.ROUTE_LINE.search(line), line)
+        # a handler written on the route line has nowhere else to point
+        with open("go.js", "w", encoding="utf-8") as fh:
+            fh.write("app.get('/go', (req, res) => res.redirect(req.query.url))\n")
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump({"findings": [dict(base, id="F-01", cwe="CWE-601", title="Open redirect",
+                                         location={"file": "go.js", "line": 1})]}, fh)
+        self.assertNotIn("points at a route registration", run("merge", "r.json", "--lang", "en")[1])
+
     def test_coverage_shown_then_dropped(self):
         data = json.loads(read(REVIEW))
         data["coverage"] = {"files": 7, "read": 6, "unread": ["src/legacy.py"]}
@@ -474,6 +507,17 @@ class ReportAndRepro(InTempDir):
         rc, out = run("merge", "r.json", "--lang", "en")
         self.assertEqual(rc, 0)
         self.assertIn("Files read 6/7 · not read: src/legacy.py", out)
+        # the footer reads as a report; a note asks for the files to be read
+        self.assertIn("r.json: 1 of 7 files were not read (src/legacy.py). A review that reads part of its scope finds"
+                      " part of it: read each of them whole now with Read, one file a call", out)
+        data["coverage"] = {"files": 7, "read": 7, "unread": []}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        self.assertNotIn("were not read", run("merge", "r.json", "--lang", "en")[1])
+        data["coverage"] = {"files": 7, "read": 6, "unread": ["src/legacy.py"]}
+        with open("r.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        run("merge", "r.json", "--lang", "en")
         run("report", "--lang", "en")
         self.assertIn("| Files read | 6/7 · not read: src/legacy.py |", read(".haetae/report/report.md"))
         self.assertIn("6/7 · not read: src/legacy.py", read(".haetae/report/report.html"))
@@ -602,6 +646,8 @@ class ReviewPlan(InTempDir):
         unread = data["coverage"]["unread"]
         self.assertEqual(unread, ["routes/upload.ts", "lib/auth.ts", "frontend/src/app/cart.component.html",
                                   "infrastructure/docker-compose.yml"])
+        self.assertIn("merge --plan: 4 of 6 files were not read (routes/upload.ts, lib/auth.ts,", out)
+        self.assertIn("run `haetae plan --unread`", out)
         self.assertEqual((data["coverage"]["files"], data["coverage"]["read"]), (6, 2))
         # the files left unread become new batches; when one reads them, nothing stays unread
         rc, out = run("plan", "--unread", "--lang", "en")
@@ -613,6 +659,7 @@ class ReviewPlan(InTempDir):
         rc, out = run("merge", "--plan", "--lang", "en")
         self.assertEqual(rc, 0, out)
         self.assertEqual(haetae.load()["coverage"]["unread"], [])
+        self.assertNotIn("were not read", out)
         self.assertIn("every file was read", run("plan", "--unread", "--lang", "en")[1])
 
     def test_merge_plan_names_joined_findings(self):
@@ -624,6 +671,11 @@ class ReviewPlan(InTempDir):
         self.assertEqual(rc, 0, out)
         self.assertIn(haetae.batch_path(2) + ": F-01", out)
         self.assertEqual(len([f for f in haetae.load()["findings"] if f["source"] == "review"]), 1)
+        with open("routes/order.ts", "w", encoding="utf-8") as fh:  # the batch results are read for routes too
+            fh.write("router.get('/orders/:id', h.order)\n")
+        self.write(2, [self.finding("routes/order.ts", 1)])
+        rc, out = run("merge", "--plan", "--lang", "en")
+        self.assertIn(haetae.batch_path(2) + ": F-01 points at a route registration", out)
 
     def test_merge_plan_reports_bad_batch(self):
         run("plan", "--max-bytes", "100")
@@ -711,6 +763,10 @@ class ReviewPlan(InTempDir):
         cov = haetae.load()["coverage"]
         self.assertEqual((cov["files"], cov["read"]), (8, 6))  # what was left out for size counts as not read
         self.assertEqual(cov["unread"], ["lib/bundle.js", "lib/huge.ts"])
+        self.assertNotIn("were not read", out)  # left out for size: not work left for the reviewer
+        with open("r.json", "w", encoding="utf-8") as fh:  # one reviewer, the same files left out
+            json.dump({"findings": [], "coverage": cov}, fh)
+        self.assertNotIn("were not read", run("merge", "r.json", "--lang", "en")[1])
         rc, out = run("plan", "--unread", "--lang", "en")
         self.assertEqual((rc, len(haetae.load_plan()["batches"])), (0, len(plan["batches"])))  # and gets no batch
         self.assertIn("but the 2 left out", out)
