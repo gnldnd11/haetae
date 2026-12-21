@@ -911,7 +911,7 @@ class ReviewPlan(InTempDir):
         os.chdir("anc/web/app")
         rc, out = run("plan", "../../i18n/tool", "--lang", "en")  # i18n/ above the scope is not a translation folder
         self.assertEqual(rc, 0, out)
-        top = os.path.realpath(os.path.join(self.dir, "anc")).replace(os.sep, "/")
+        top = os.path.abspath("../..").replace(os.sep, "/")  # as plan writes it (Windows keeps a short RUNNER~1)
         self.assertEqual(haetae.load_plan()["batches"][0]["files"], [top + "/i18n/tool/build.py"])  # Read opens it
         run("plan", "../shared")  # web/ above the scope does not make the code client code
         plan = haetae.load_plan()
