@@ -11,6 +11,8 @@ found rate minus the decoy rate, as in the Benchmark's own scorecards.
 | 2026-12-19 | 0.6.11 | sonnet | 33/33 | 4/33 | 88 | 56/56, 55/55 | $1.04 |
 | 2026-12-22 | 0.7.14 draft | sonnet | 31/33 | 2/33 | 88 | 55/55, 55/55 | $1.47 |
 | 2026-12-22 | 0.7.15 draft | sonnet | 32/33 | 9/33 | 70 | 55/55, 55/55 (checked against the Reads) | $1.67 |
+| 2026-12-22 | 0.7.17 | sonnet | 33/33 | 2/33 | 94 | 55/55, 55/55 | $1.56 |
+| 2026-12-22 | 0.7.17, again | sonnet | 32/33 | 2/33 | 91 | 55/55, 55/55 | $1.53 |
 
 The flagged decoy in the 0.6.9 run (weakrand): the case draws a remember-me token with `SecureRandom`, which the
 Benchmark counts as safe, but from `nextInt(99)`, so the token has 99 values. The finding says so ("Remember-me token
@@ -44,5 +46,25 @@ batch reviewer of the first session flagged eight decoys, cases the run before r
 request value and a constant with a condition on constants, such as `(7 * 18) + num > 200 ? "constant" : param` with
 `num = 106`, which always picks the constant; three take the value from the list helper that leaves only constants; one
 is a decoy for another reason. The second session flagged the 99-value remember-me token again. No rule was written
-from this, so the set stays one it was
-not tuned on; the score moves more from run to run than the earlier rows showed.
+from this, so the set stays one it was not tuned on; the score moves more from run to run than the earlier rows
+showed.
+
+The 0.7.17 runs, twice with nothing changed between them, scored 94 and 91: two decoys each (sqli and trustbound, then
+sqli and weakrand) and one real flaw missed in the second (securecookie). 0.7.17 adds checklist rows for parsers and
+libraries (`agents/security-reviewer.md` Step 2b); on this set they did not add flagged decoys. From these runs on,
+`run.sh` gives each session an empty temporary folder of its own, away from `truth.json` and the full checkout, and a
+copy of the plugin taken when the run starts, without its tests and READMEs. Before, sessions ran one folder below
+`truth.json`, with the working plugin; no transcript had opened it. These runs had the first wording of the rule on the
+language of findings, without the line against opening files outside the scope to find it; no session read outside its
+folder and every title was in English, so the scores stand.
+
+## Development sample
+
+Rules against flagged decoys are written from a second sample, never from the one above: `SEED=2 LEAVE_OUT=1` draws
+66 other cases the same way, none of them in the seed 1 sample (`prep.py`, checked in
+`tests/test_bench_owasp_benchmark.py`).
+
+| Date | Plugin | Model | Real flaws found | Decoys flagged | Score | Files read | Cost |
+|---|---|---|---|---|---|---|---|
+| 2026-12-22 | 0.7.17 | sonnet | 31/33 | 9/33 | 67 | 55/55, 55/55 | $1.48 |
+

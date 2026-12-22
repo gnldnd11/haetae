@@ -145,13 +145,15 @@ ONE_FLAW_TITLES = [
 # (title, CWE): the title names one kind of flaw and the CWE another, or they agree
 MISMATCHED = [("Search keyword goes straight into SQL", "CWE-639"), ("Any user can read another user's order", "CWE-89"),
               ("Product description is rendered as trusted HTML (XSS)", "CWE-94"), ("Passwords are hashed with MD5", "CWE-521"),
-              ("검색어가 SQL에 그대로 들어감", "CWE-862")]
+              ("검색어가 SQL에 그대로 들어감", "CWE-862"), ("비밀번호 최소 길이 검사가 없음", "CWE-770")]
 MATCHED = [("Search keyword goes straight into SQL", "CWE-89"), ("Login accepts any password length", "CWE-521"),
            ("JWT key hard-coded in the source", "CWE-321"), ("Passkey login ignores the verification result", "CWE-347"),
            ("Role taken from the request at registration", "CWE-915"),
            # a CWE no kind lists, and a title with two kinds in one part, say nothing
            ("Logout redirects to any URL (open redirect)", "CWE-20"),
-           ("Search keyword goes straight into SQL, letting any user read every order", "CWE-89")]
+           ("Search keyword goes straight into SQL, letting any user read every order", "CWE-89"),
+           # a length limit with no password near it is a denial of service, not the password rules
+           ("청크 크기 줄을 길이 제한 없이 읽음", "CWE-770"), ("헤더 수에 최소 길이 검사가 없어 메모리를 다 씀", "CWE-789")]
 
 
 class TitleCwe(unittest.TestCase):

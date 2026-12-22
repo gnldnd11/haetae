@@ -47,7 +47,9 @@ def where(f):
 
 
 def same_file(file, mark):
-    return file == mark or file.endswith("/" + mark)
+    """A finding names a fixed file when one path ends with the other at a folder edge: a session that worked from a
+    subfolder writes its paths from there (`ui/h.go` for `clients/ui/h.go`). A bare file name matches only itself."""
+    return file == mark or file.endswith("/" + mark) or ("/" in file and mark.endswith("/" + file))
 
 
 # For a person to read, since run.sh turns off the web tools and MCP, not Bash: a command that could reach the network

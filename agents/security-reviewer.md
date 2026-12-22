@@ -73,6 +73,20 @@ The same mistake in several handlers is one finding per handler, so each can be 
 | Deserialization / XXE | Untrusted `readObject`, pickle, YAML full load, XML with DTDs on |
 | Server validation | Fields validated only in the frontend. Negative, zero, huge and non-numeric values |
 
+## Step 2b: Code that parses what others send
+
+Libraries, parsers, protocol code and servers: a peer, a file or a caller controls the input, and the flaw is often
+in how much work or memory that input can demand. When the scope has no routes, this step matters more than Step 1.
+
+| Check | How |
+|---|---|
+| Bounds on what arrives | A line, header, chunk size, length field or count read from the network, a file or a caller and buffered or used to size something before any cap: `readline()` with no limit, reading until a delimiter, a length field trusted for an allocation. A cache or map keyed by values the caller picks, with no bound (CWE-770, CWE-789) |
+| Work that outgrows the input | A loop that rescans from the start on each piece, reads back the string it is building on each piece, or builds a growing string or list once per item. A regex run on input the caller controls where two repeats can take the same characters: nested repeats (`(a+)+`, `(\w+\s?)*` before a fixed tail), or `.*` on both sides of a separator before a tail the input may lack, as in `(.*)=(.*);`, under `search()` or `findall()`, which try again from every position. Quadratic or worse work is a denial of service (CWE-407, CWE-1333) |
+| Input that throws | A parse of a value from a request or a peer that can throw (a URL or port, a number, JSON, a date, a header) where no catch covers it, or where the catch falls back to parsing the same value again, so an uncaught error stops the process or the server for every user (CWE-248) |
+| Data that looks like a result | Input the code later tells apart from its own values by shape: a body or field with a key such as `value`, `error` or `then`, or a flag name, that the code checks to decide what a validator, hook or callback returned, so the caller's data is taken as the result (CWE-843) |
+| Requests that share state | A result that one request's asynchronous work writes and another request's reads: module or route level variables, a shared object or a cache entry written across an `await`, so two requests at once swap or overwrite each other's data (CWE-362) |
+| Code fetched to run | Packages, wheels, binaries, scripts or models downloaded and then installed, loaded or run without checking a hash or signature from a trusted source (CWE-494) |
+
 ## Step 3: Secrets, errors and data exposure
 
 - Stack traces, SQL, internal paths or versions in error responses.
@@ -111,6 +125,8 @@ Apply the `ai-app-security` skill. At minimum:
 - **High**: account takeover, privilege escalation, cross-tenant access, bulk data leak, remote code execution.
 - **Medium**: limited data leak, bypass that needs an unusual precondition, missing rate limit on a sensitive flow.
 - **Low**: defense in depth, hardening, exposure only under misconfiguration.
+- A denial of service is high when one request stops or stalls a server shared by every user, medium when it needs
+  a lot of input or a slow connection held open, and low when only the caller's own process or a client suffers.
 
 ## Report format
 
@@ -171,7 +187,11 @@ Rules:
 
 - `coverage`: `files` is how many files were on your list, `read` how many you read whole, `unread` the paths of the rest. Leave `coverage` out when the scope is a diff.
 - `id`: F-01, F-02, ... in order of severity. `severity`: high, medium or low. `confidence`: confirmed or suspected.
-- `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each.
+- `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each. The user's language is
+  the one their messages are written in; when the command is all they wrote, the one of the instructions (CLAUDE.md)
+  already in this conversation, and failing that English. Decide it from what you have been given: do not open files
+  or folders outside the scope to find it. The code, its comments and haetae's own files do not decide it, and every
+  finding of one review is in the same language.
 - `location.line`: the line where the flaw is, not the method header. A route registration is that line only when the flaw is a guard missing from it (no login or role check in front of the handler); for a value the handler misuses, point at the handler's line. Quote that line first in `evidence`, as it is in the file: when the quote is found once in the file and the line points elsewhere, merge moves the finding to the quote. When the line holds a secret value (a key, a password, a token), quote it only up to where the value starts, for example `const privateKey = '`, and never copy the value: the write would be stopped as a secret.
 - `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is the K-code whose CWE column in `standards-map` lists your `cwe`, or "-" when no item lists it. Pick the CWE first, then look the code up; merge rejects a K-code that does not list the CWE.
 - Add `repro` only when one HTTP request shows the flaw. `path` is a path, not a URL. `as` is a role name such as `user-a`, `admin` or `anonymous`; never a real token.

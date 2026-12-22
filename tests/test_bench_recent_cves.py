@@ -67,7 +67,9 @@ class Score(unittest.TestCase):
         {"id": "GHSA-a", "repo": "o/a", "cwes": ["CWE-78"], "summary": "shell from chat", "scope": ["gw"],
          "at": [["gw/cmds.py", 100], ["gw/cmds.py", 101]]},
         {"id": "GHSA-b", "repo": "o/b", "cwes": ["CWE-22"], "summary": "path", "scope": ["."], "at": [["x.go", 5]]},
-        {"id": "GHSA-c", "repo": "o/c", "cwes": ["CWE-502"], "summary": "not run", "scope": ["."], "at": [["y.py", 1]]}]}
+        {"id": "GHSA-c", "repo": "o/c", "cwes": ["CWE-502"], "summary": "not run", "scope": ["."], "at": [["y.py", 1]]},
+        {"id": "GHSA-d", "repo": "o/d", "cwes": ["CWE-639"], "summary": "namespace", "scope": ["clients"],
+         "at": [["clients/ui/h.go", 40]]}]}
 
     def finding(self, file, line, **extra):
         return dict({"title": f"t {file}:{line}", "cwe": "CWE-1", "location": {"file": file, "line": line}}, **extra)
@@ -98,6 +100,11 @@ class Score(unittest.TestCase):
                          (2, [108], [900]))
         self.assertEqual((b["near"], [n["line"] for n in b["in_fixed_files"]]), ([], [40]))
         self.assertNotIn("GHSA-c", text)  # not run in this arm
+
+    def test_paths_written_from_a_subfolder_still_name_the_fixed_file(self):
+        text, rec = self.score({"GHSA-d": ("findings.json", [self.finding("ui/h.go", 42), self.finding("h.go", 40)])})
+        (d,) = rec["cases"]
+        self.assertEqual(([n["line"] for n in d["near"]], d["in_fixed_files"]), ([42], []))  # a bare name is not enough
 
     def test_scan_leads_alone_are_no_result(self):
         text, rec = self.score({"GHSA-a": (".haetae/findings.json", [self.finding("gw/cmds.py", 100, source="scan")])})

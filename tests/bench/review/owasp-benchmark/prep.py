@@ -1,6 +1,9 @@
 """Make a review copy of a sample of OWASP Benchmark (Java) cases, with nothing in it that names the answer.
 
-Usage: python prep.py <BenchmarkJava checkout> <out dir> <truth.json> [per group] [seed]
+Usage: python prep.py <BenchmarkJava checkout> <out dir> <truth.json> [per group] [seed] [seed to leave out]
+
+A sample drawn with a third argument holds none of the cases that seed draws: rules are written from such a sample
+(seed 2 without seed 1's cases), so the seed 1 sample stays one haetae was not tuned on.
 
 OWASP Benchmark (GPL-2.0, https://github.com/OWASP-Benchmark/BenchmarkJava) is 2,740 small servlets, each one a real
 flaw of one kind or a decoy that looks like one. The answers are in expectedresults-1.2.csv. The same number of real
@@ -55,19 +58,29 @@ def strip_comments(src):
     return re.sub(r"\n\s*\n(\s*\n)+", "\n\n", "".join(out)).lstrip()
 
 
+def draw(groups, per, seed, leave_out=None):
+    """{(kind, real): names}, per names of each group, none of them one the leave_out seed draws."""
+    taken = set()
+    if leave_out is not None:
+        for names in draw(groups, per, leave_out).values():
+            taken.update(names)
+    rng = random.Random(seed)
+    return {key: rng.sample(sorted(n for n in names if n not in taken), per) for key, names in sorted(groups.items())}
+
+
 def main():
     bench, out, truth_path = sys.argv[1:4]
     per = int(sys.argv[4]) if len(sys.argv) > 4 else 3
     seed = int(sys.argv[5]) if len(sys.argv) > 5 else 1
+    leave_out = int(sys.argv[6]) if len(sys.argv) > 6 else None
     with open(os.path.join(bench, "expectedresults-1.2.csv"), encoding="utf-8") as f:
         rows = [r for r in csv.reader(f) if r and not r[0].startswith("#")]
     groups = {}
     for name, kind, real, _cwe in rows:
         groups.setdefault((kind, real == "true"), []).append(name)
-    rng = random.Random(seed)
     cases = {}
-    for (kind, real), names in sorted(groups.items()):
-        for name in rng.sample(sorted(names), per):
+    for (kind, real), names in draw(groups, per, seed, leave_out).items():
+        for name in names:
             new = "Case" + hashlib.sha1(f"{seed}:{name}".encode()).hexdigest()[:6]
             with open(os.path.join(bench, PKG, "testcode", name + ".java"), encoding="utf-8") as f:
                 src = strip_comments(f.read())
@@ -93,7 +106,8 @@ def main():
             open(os.path.join(out, "src/main/resources/app.properties"), "w", encoding="utf-8") as g:
         g.write("".join(line for line in f if line.strip() and not line.startswith(("#", "test"))))  # testsuite-version
     with open(truth_path, "w", encoding="utf-8") as f:
-        json.dump({"source": "OWASP Benchmark 1.2 (GPL-2.0), expectedresults-1.2.csv", "seed": seed, "cases": cases},
+        json.dump({"source": "OWASP Benchmark 1.2 (GPL-2.0), expectedresults-1.2.csv", "seed": seed,
+                   "left_out": leave_out, "cases": cases},
                   f, indent=1)
     real = sum(c["real"] for c in cases.values())
     print(f"{len(cases)} cases ({real} real, {len(cases) - real} decoys) in {out}")

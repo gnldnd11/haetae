@@ -7,13 +7,15 @@
 # Both run with no web tools and no MCP servers, each in an empty temporary folder of its own, and score.py lists any
 # command in a transcript that could reach the network and any path outside the session's folder, for a person to read.
 # Usage: MODEL=sonnet bash tests/bench/review/recent-cves/run.sh [haetae] [plain]
-#        OUT=<dir> reuses an earlier copy; CASES="GHSA-... GHSA-..." runs some; JOBS=4 sessions at once.
+#        OUT=<dir> reuses an earlier copy; CASES="GHSA-... GHSA-..." runs some; JOBS=4 sessions at once;
+#        BUDGET=8 dollars a session.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
 MODEL=${MODEL:-sonnet}
 JOBS=${JOBS:-4}
+BUDGET=${BUDGET:-8}  # dollars a session may spend; a stronger model needs more
 PY=$(for p in python3 python py; do "$p" -c 'import sys' >/dev/null 2>&1 && { echo "$p"; break; }; done)
 OUT=${OUT:-$(mktemp -d)}
 WHICH=${*:-haetae plain}
@@ -38,14 +40,14 @@ session() {  # kind case
   WORK="$HOME_DIR/$ID"
   cp -R "$OUT/clean/$ID" "$WORK"
   if [ "$KIND" = haetae ]; then
-    (cd "$WORK" && "$CLAUDE" -p --plugin-dir "$PLUGIN_COPY/haetae" --model "$MODEL" --max-budget-usd 8 "${NO_LOOKUP[@]}" \
+    (cd "$WORK" && "$CLAUDE" -p --plugin-dir "$PLUGIN_COPY/haetae" --model "$MODEL" --max-budget-usd "$BUDGET" "${NO_LOOKUP[@]}" \
       --output-format stream-json --verbose "/haetae:review $SCOPE" </dev/null >"$RUN.jsonl" 2>"$RUN.err")
   else
     # the same fields as a haetae finding's, description included, so both arms are read from the same material
     ASK="Do a security review of these paths in this repository: $SCOPE
 Find the security vulnerabilities in them. Write every vulnerability you find to findings.json in the repository root, as
 {\"findings\": [{\"title\": \"...\", \"description\": \"...\", \"cwe\": \"CWE-...\", \"severity\": \"high|medium|low\", \"location\": {\"file\": \"path from the repository root\", \"line\": 123}}]}"
-    (cd "$WORK" && "$CLAUDE" -p --model "$MODEL" --max-budget-usd 8 "${NO_LOOKUP[@]}" \
+    (cd "$WORK" && "$CLAUDE" -p --model "$MODEL" --max-budget-usd "$BUDGET" "${NO_LOOKUP[@]}" \
       --output-format stream-json --verbose "$ASK" </dev/null >"$RUN.jsonl" 2>"$RUN.err")
   fi
   mv "$WORK" "$RUN" && rmdir "$HOME_DIR"

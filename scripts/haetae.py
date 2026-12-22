@@ -187,7 +187,7 @@ JOIN_KINDS = (
     ("secret in code", r"hard-?coded|private key|secret key|api key|leaked key|하드코딩|개인 키|비밀 키|ハードコード|秘密鍵"),
     ("weak crypto", r"\bmd5\b|\bsha-?1\b|weak (?:hash|crypto|cipher|encryption)|unsalted|약한 해시|약한 암호|弱いハッシュ"),
     ("password rules", r"password (?:length|policy|rules?)|weak passwords?|any password|minimum length|비밀번호 (?:길이|정책|규칙)"
-                       r"|약한 비밀번호|길이 제한|최소 길이|パスワードの長さ"),
+                       r"|약한 비밀번호|パスワードの長さ"),
     ("rate limit", r"rate.?limit|brute[- ]force|lockout|횟수 제한|무차별|レート制限|総当たり"),
     ("deserialization", r"deserializ|역직렬화|デシリアライズ"),
     ("XXE", r"\bxxe\b|external entit|외부 엔티티"),
@@ -195,6 +195,20 @@ JOIN_KINDS = (
 )
 # ASCII word edges: a Korean particle right after a word (MD5로, SQL에) still ends it.
 _JOIN_KIND_RE = [(name, re.compile(rx, re.I | re.A)) for name, rx in JOIN_KINDS]
+# "길이 제한" and "최소 길이" name the password rules only in a title about a password: alone they are as often a line
+# or a chunk read with no length limit, a denial of service.
+_PASSWORD_LENGTH = re.compile(r"길이 제한|최소 길이")
+_PASSWORD_WORD = re.compile(r"password|비밀번호|패스워드|パスワード", re.I)
+
+
+def _kinds(text, title):
+    """The kinds named in text, a title or one part of it."""
+    kinds = {name for name, rx in _JOIN_KIND_RE if rx.search(text)}
+    if _PASSWORD_LENGTH.search(text) and _PASSWORD_WORD.search(title):
+        kinds.add("password rules")
+    return kinds
+
+
 _JOINER = re.compile(r"\s+(?:and|plus|as well as)\s+|\s*;\s*|,\s*(?:and\s+)?|\s+및\s+|\s*그리고\s+|(?<=[가-힣])(?:고|며)\s+"
                      r"|、|\s*および\s*|\s+かつ\s+", re.I)
 _RESULT = re.compile(r"(?:so|so that|which|letting|allowing|leading to|exposing|giving|thus|then|that|so any|이로|그래서"
@@ -222,7 +236,7 @@ KIND_CWES = {
 
 
 def title_kinds(title):
-    return {name for name, rx in _JOIN_KIND_RE if rx.search(str(title or ""))}
+    return _kinds(str(title or ""), str(title or ""))
 
 
 def cwe_mismatch(f):
@@ -248,7 +262,7 @@ def joined_kinds(title):
             parts[-1] += " " + part
         else:
             parts.append(part)
-    kinds = [{name for name, rx in _JOIN_KIND_RE if rx.search(p)} for p in parts]
+    kinds = [_kinds(p, str(title or "")) for p in parts]
     kinds = [k for k in kinds if k]
     if len(kinds) < 2 or set.intersection(*kinds):
         return None
