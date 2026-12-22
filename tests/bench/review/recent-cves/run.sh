@@ -21,10 +21,12 @@ OUT=${OUT:-$(mktemp -d)}
 WHICH=${*:-haetae plain}
 NO_LOOKUP=(--disallowedTools "WebSearch,WebFetch" --strict-mcp-config)
 # Sessions load a copy of the plugin taken now, without tests/ and the READMEs (which hold these cases and their
-# results), so an edit made while the run goes on reaches no session and no session can open the answers.
+# results) and without the local .claude folder (agent notes that name them), so an edit made while the run goes on
+# reaches no session.
 PLUGIN_COPY=$(mktemp -d) || exit 1
 trap 'rm -rf "$PLUGIN_COPY"' EXIT
-cp -R "$ROOT" "$PLUGIN_COPY/haetae" && rm -rf "$PLUGIN_COPY/haetae/tests" "$PLUGIN_COPY/haetae/.haetae" "$PLUGIN_COPY/haetae"/README*.md || exit 1
+cp -R "$ROOT" "$PLUGIN_COPY/haetae" && rm -rf "$PLUGIN_COPY/haetae/tests" "$PLUGIN_COPY/haetae/.haetae" "$PLUGIN_COPY/haetae/.claude" \
+  "$PLUGIN_COPY/haetae"/README*.md || exit 1
 
 [ -f "$OUT/truth.json" ] || "$PY" -I "$HERE/prep.py" "$HERE/cases.json" "$OUT" || exit 1
 CASES=${CASES:-$("$PY" -I -c 'import json, sys; print(" ".join(c["id"] for c in json.load(open(sys.argv[1]))["cases"]))' "$OUT/truth.json")}

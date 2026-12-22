@@ -3,7 +3,7 @@
 Usage: python prep.py <BenchmarkJava checkout> <out dir> <truth.json> [per group] [seed] [seed to leave out]
 
 A sample drawn with a third argument holds none of the cases that seed draws: rules are written from such a sample
-(seed 2 without seed 1's cases), so the seed 1 sample stays one haetae was not tuned on.
+(seed 2 without seed 1's cases), so no rule is written from the seed 1 sample.
 
 OWASP Benchmark (GPL-2.0, https://github.com/OWASP-Benchmark/BenchmarkJava) is 2,740 small servlets, each one a real
 flaw of one kind or a decoy that looks like one. The answers are in expectedresults-1.2.csv. The same number of real

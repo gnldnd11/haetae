@@ -320,7 +320,7 @@ def line_at(path, line):
 
 def route_line_notes(findings, where):
     """One line for each finding of a kind that lives in the handler whose line, after merge moves it to its
-    evidence, registers a route (NodeGoat: the allocations IDOR on `app.get("/allocations/:userId", ...)`)."""
+    evidence, registers a route (an IDOR quoted as `app.get("/orders/:userId", ...)`)."""
     notes = []
     for f in findings:
         m = re.fullmatch(r"CWE-(\d+)", str(f.get("cwe") or ""))
@@ -362,8 +362,8 @@ def _squash(line):
 def anchor_to_evidence(f):
     """Move a finding to the line its evidence quotes, when that line is not where the finding points and the quote
     is found once in the file. Returns (old, new) when it moved, else None. A reviewer often points at the route
-    registration or the method header while quoting the line that holds the flaw (Juice Shop: server.ts:504 for the
-    role taken from the request at 515); the quote is the better place. Quotes of a few characters prove nothing."""
+    registration or the method header while quoting the line that holds the flaw, a dozen lines further down; the
+    quote is the better place. Quotes of a few characters prove nothing."""
     ev = [_squash(x) for x in str(f.get("evidence") or "").splitlines()]
     ev = [x for x in ev if x and x != "..." and x != "…"]
     loc = f.get("location") or {}

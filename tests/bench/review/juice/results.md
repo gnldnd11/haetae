@@ -11,6 +11,9 @@ Juice Shop commit `e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4`, copy made by `prep
 | 2026-12-21 | 0.7.12, `routes` with 0.7.13 | sonnet | 19/33, 19/24 | 18/33, 18/24 | $3.72 |
 | 2026-12-22 | 0.7.14 draft | sonnet | 16/33, 16/24 | 15/33, 15/24 | $3.44 |
 | 2026-12-22 | 0.7.14 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $3.90 |
+| 2026-12-22 | 0.7.18 fourth draft | sonnet | 16/33, 16/24 | 15/33, 15/24 | $3.70 |
+| 2026-12-22 | 0.7.18 fourth draft | opus | 20/33, 20/24 | 19/33, 19/24 | $25.23 |
+| 2026-12-22 | 0.7.18 | opus | 19/33, 19/24 | 18/33, 18/24 | $22.66 |
 
 The 0.7.14 runs. In the draft run the first scope (`server.ts app.ts lib models`, 50 files, 147 KB, one batch) was
 read by one reviewer, which opened 14 files, wrote its result, merged twice and ended: "I read 14 of the 50 files in
@@ -130,7 +133,11 @@ the sessions' own totals.
 | 2026-12-19 | `/haetae:review` 0.6.11, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 109 | 4 | $2.22 |
 | 2026-12-21 | `/haetae:review` 0.7.12 / 0.7.13, sonnet (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 19/33, 19/24 | 123 | 4 (and 5 batch reviewers) | $3.72 |
 | 2026-12-22 | `/haetae:review` 0.7.14, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 127 | 4 (and 5 batch reviewers) | $3.90 |
+| 2026-12-22 | `/haetae:review` 0.7.18 fourth draft, sonnet (from the table above) | 16/33, 16/24 | 15/33, 15/24 | 17/33, 17/24 | 118 | 4 (and 5 batch reviewers) | $3.70 |
+| 2026-12-22 | `/haetae:review` 0.7.18 fourth draft, opus (from the table above) | 20/33, 20/24 | 19/33, 19/24 | 21/33, 21/24 | 238 | 4 (and 5 batch reviewers) | $25.23 |
+| 2026-12-22 | `/haetae:review` 0.7.18, opus (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 19/33, 19/24 | 209 | 4 (and 5 batch reviewers) | $22.66 |
 | 2026-12-21 | The same model with no plugin, asked for a security review of the same four scopes | 15/33, 15/24 | 12/33, 12/24 | 12/33, 12/24 | 141 | 4 | $1.13 |
+| 2026-12-22 | opus with no plugin, the same prompt and four scopes | 21/33, 21/24 | 20/33, 20/24 | 22/33, 22/24 | 170 | 4 | $7.61 |
 | 2026-12-21 | Claude Code's `/security-review`, sonnet, the four scopes as eleven branches | 3/33, 3/24 | 3/33, 3/24 | 7/33, 7/24 | 30 | 11 | $3.38 |
 | 2026-12-20 | Semgrep 1.190.0, twelve free registry rulesets (`p/default`, `p/owasp-top-ten`, `p/javascript` and others in `baselines.sh`) | 4/33, 4/24 | 4/33, 4/24 | 4/33, 4/24 | 34 | no model | none |
 
@@ -185,3 +192,38 @@ Read before comparing the rows:
   for every reviewer.
 - The haetae row ran on 12-19 with more plugins and MCP servers turned on in this machine's settings than the 12-21 rows.
   Its transcripts use Bash, Read and Write only. Claude Code (2.1.337) and the model are the same.
+
+## Opus
+
+The 2026-12-22 runs, with `MODELS=opus BUDGET=25` for opus. From these runs on `run.sh` and the plain arm of
+`baselines.sh` give each session an empty temporary folder of its own and run it with web tools and MCP servers off, and
+`run.sh` loads a copy of the plugin taken when the run starts, without its tests and READMEs (the `/security-review` arm
+is as before). Until 0.7.18 the copy also held the plugin folder's local `.claude` folder, where a code-review agent
+keeps notes that name flaws of these sets; no session of any run opened it (checked in every transcript), and the copy
+now leaves it out. The 0.7.18 fourth draft carried a rule on steps that constants decide, later left out of 0.7.18
+(`../owasp-benchmark/results.md`). With it sonnet found 17 of the 33 marked flaws by file and flaw, opus 21, and opus
+with no plugin 22: on this set, which has had checklist rows written from it since 0.6.8, haetae lifts sonnet (12
+without it) and not opus, and opus with haetae took two to three times as long (8.9 to 14.5 minutes a session against
+3.3 to 6.4) at about three times the cost. 0.7.18, run once with opus, found 19 (8.4 to 15.9 minutes a session, $22.66):
+against the fourth draft it did not find registerAdmin, nor weakPassword on its mark, and the prompt injection was
+missed again. These opus runs of 0.7.18 began before its last sentence on the language of findings was added
+(instructions already in the conversation, a CLAUDE.md, count wherever the file sits); the wording they ran differs from
+the released one in that sentence only, and every finding was in English.
+
+Read by hand: for sonnet with haetae, vulnerableDockerImage is dropped (the finding on the marked line is MongoDB and
+Redis without authentication, not the outdated image), and registerAdmin (`server.ts:505`) and exposedMetrics (line 680)
+are found off the mark. For opus with haetae, two findings on the coupon tool's missing discount limit were given to the
+two chatbot marks and count for the greedy one only; forgedReview and noSqlReviews each have a finding of their own,
+given to the other's mark by place, and both count; registerAdmin (line 488) and exposedMetrics are found off the mark.
+For opus with no plugin, weakPassword is dropped (the finding is MD5 in the setter, not the length rule), and the prompt
+injection (`routes/chat.ts:188`) and exposedMetrics are found off the mark. accessLogDisclosure stands for sonnet with
+haetae and opus with no plugin: score.py gave the mark the key folder's listing on line 298, and each also has the
+access log listing on line 302. The plain arm was asked for a title and a CWE only, in this run and on 12-21, so its
+matches were read by title; `baselines.sh` now asks it for a description too, as `/haetae:review` and the recent-flaw
+set's plain arm do.
+
+Read by hand for 0.7.18 with opus: weakPassword is dropped (the finding on the marked line is unsalted MD5; its length
+findings are on the registration form and the password change, files with no mark), and exposedMetrics is found off the
+mark (`server.ts:680`). changeProduct stands: score.py gave the mark a finding on reading other users' accounts (line
+385), and the run also has "Anyone can modify products without logging in" on the marked line 390. forgedReview and
+noSqlReviews are given to each other's finding by place, as in the fourth draft's run, and both count.

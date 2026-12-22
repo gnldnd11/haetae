@@ -12,15 +12,17 @@ here; the comparison stands either way, since both arms are the same model.
 
 `prep.py` fetches each repository at the parent of its fix, with no git history, and marks the lines the fix changed.
 Each case is reviewed twice on its own copy and the same scope, once with `/haetae:review <scope>` and once by the same
-model without haetae asked for a security review of the same paths (as in `../juice/baselines.sh`). Both run with no
-web tools and no MCP servers. Bash is open in both, so `score.py` lists, for a person to read, any command in a
-transcript that could reach the network (in the shell or in code run with `node -e` or `python -c`) and any absolute
-path, in a command or a file tool, outside the session's folder, the system's folders and the plugin's code. In this
-run the listed ones were URLs and command names in finding text, grep patterns, and a fuzz script one haetae reviewer
-wrote to /tmp; no session looked anything up. Sessions now run in an empty temporary folder each, away from
-`truth.json`, the checkouts that hold the fix and the other arm's results, and load a copy of the plugin without its
-tests and READMEs, which hold these cases (in this run the copies sat next to those, the plugin was the working one,
-and no transcript opened any of them).
+model without haetae asked for a security review of the same paths (as in `../juice/baselines.sh`). Both run with no web
+tools and no MCP servers. Bash is open in both, so `score.py` lists, for a person to read, any command in a transcript
+that could reach the network (in the shell or in code run with `node -e` or `python -c`) and any absolute path, in a
+command or a file tool, outside the session's folder, the system's folders and the plugin's code. In this run the listed
+ones were URLs and command names in finding text, grep patterns, and a fuzz script one haetae reviewer wrote to /tmp; no
+session looked anything up. Sessions now run in an empty temporary folder each, away from `truth.json`, the checkouts
+that hold the fix and the other arm's results, and load a copy of the plugin without its tests and READMEs, which hold
+these cases (in this run the copies sat next to those, the plugin was the working one, and no transcript opened any of
+them). Until 0.7.18 the copy also held the plugin folder's local `.claude` folder, where a code-review agent keeps notes
+that name flaws of these sets; no session of any run opened it (checked in every transcript), and the copy now leaves it
+out.
 
 The scope is what a person would name: the folder of the fixed files, widened while what haetae reads in it is under
 100 KB and kept under 450 KB; when that folder is bigger, the fixed files' own folders (sdns, kubeflow); and when those
@@ -48,6 +50,15 @@ both numbers.
 | 2026-12-22 | none, a third time | sonnet | plain | 7/12 | 7/12 | 0.3 to 2.2, 0.85 on average | $3.85 |
 | 2026-12-22 | 0.7.17 | opus | haetae | 10/12 | 10/12 (12 loosely) | 3.2 to 15.6, 8.21 on average | $46.17 |
 | 2026-12-22 | none | opus | plain | 11/12 | 10/12 (11 loosely) | 0.6 to 11.5, 4.43 on average | $25.45 |
+| 2026-12-22 | 0.7.18 first draft | sonnet | haetae | 7/12 | 7/12 (8 loosely) | 0.8 to 4.5, 2.24 on average | $6.96 |
+| 2026-12-22 | 0.7.18 second draft | sonnet | haetae | 10/12 | 9/12 (10 loosely) | 0.6 to 3.5, 2.13 on average | $7.31 |
+| 2026-12-22 | 0.7.18 second draft, again | sonnet | haetae | 10/12 | 10/12 | 0.9 to 3.2, 2.12 on average | $7.12 |
+| 2026-12-22 | 0.7.17, a third time | sonnet | haetae | 8/12 | 8/12 (9 loosely) | 0.7 to 3.9, 2.01 on average | $6.73 |
+| 2026-12-22 | 0.7.18 third draft | sonnet | haetae | 10/12 | 9/12 | 0.8 to 5.0, 2.13 on average | $6.70 |
+| 2026-12-22 | 0.7.18 fourth draft | sonnet | haetae | 6/12 | 6/12 (8 loosely) | 0.8 to 3.0, 1.88 on average | $7.00 |
+| 2026-12-22 | 0.7.18 fourth draft, again | sonnet | haetae | 9/12 | 8/12 | 0.9 to 3.9, 1.99 on average | $6.89 |
+| 2026-12-22 | 0.7.18 fourth draft | opus | haetae | 11/12 | 10/12 (11 loosely) | 3.2 to 16.4, 8.38 on average | $46.53 |
+| 2026-12-22 | 0.7.18 | opus | haetae | 12/12 | 11/12 (12 loosely) | 3.5 to 16.0, 8.30 on average | $46.74 |
 
 | Advisory | Repository | The flaw | haetae | plain |
 |---|---|---|---|---|
@@ -85,42 +96,45 @@ does not know the `org_id` column (in the second run on the generic `Delete`, ou
 arm's third run found 7 and missed devguard. Its kubeflow finding gave paths from `clients/`, the folder it worked in,
 which `score.py` matched to the fixed file only after it learned to match a path written from a subfolder; no other
 session of these runs wrote paths that way. None
-of the rewritten rows describes a case that moved here, so the rise from 8 or 9 to 10 or 11 may be partly the runs.
+of the rewritten rows describes a case that moved here, and a third run of 0.7.17 found 8 (below), so the rise from 8
+or 9 to 10 or 11 was mostly the runs.
 
 Case by case, over every run (Y found, L loosely, N missed):
 
-| Case | haetae 0.7.15 | draft | draft | 0.7.17 | 0.7.17 | plain | plain | plain | opus, 0.7.17 | opus, plain |
-|---|---|---|---|---|---|---|---|---|---|---|
-| terriajs-server | N | Y | Y | Y | Y | N | Y | Y | Y | Y |
-| tedious | Y | N | Y | Y | Y | Y | Y | Y | Y | Y |
-| parse-nested-form-data | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| bracex | N | L | N | N | L | L | N | N | L | L |
-| hermes-agent | Y | Y | N | Y | Y | N | N | N | Y | Y |
-| ray | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| devguard | L | N | Y | Y | Y | Y | Y | N | L | Y |
-| sdns | N | N | N | Y | N | N | N | N | Y | N |
-| kubeflow hub | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| secon-tool | Y | Y | Y | Y | Y | N | N | N | Y | Y |
-| OpenDJ | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| http4s | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| Found | 8 | 8 | 9 | 11 | 10 | 7 | 8 | 7 | 10 | 10 |
+| Case | haetae 0.7.15 | draft | draft | 0.7.17 | 0.7.17 | plain | plain | plain | opus, 0.7.17 | opus, plain | 0.7.18 first draft | 0.7.18 second draft | 0.7.18 second draft | 0.7.17 | 0.7.18 third draft | 0.7.18 fourth draft | 0.7.18 fourth draft | opus, 0.7.18 fourth draft | opus, 0.7.18 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| terriajs-server | N | Y | Y | Y | Y | N | Y | Y | Y | Y | N | Y | Y | N | Y | N | Y | Y | Y |
+| tedious | Y | N | Y | Y | Y | Y | Y | Y | Y | Y | L | Y | Y | Y | Y | L | Y | Y | Y |
+| parse-nested-form-data | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| bracex | N | L | N | N | L | L | N | N | L | L | N | L | Y | N | N | L | N | Y | L |
+| hermes-agent | Y | Y | N | Y | Y | N | N | N | Y | Y | N | N | Y | Y | Y | N | N | Y | Y |
+| ray | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| devguard | L | N | Y | Y | Y | Y | Y | N | L | Y | Y | Y | N | L | N | N | N | L | Y |
+| sdns | N | N | N | Y | N | N | N | N | Y | N | N | N | N | N | N | N | N | N | Y |
+| kubeflow hub | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| secon-tool | Y | Y | Y | Y | Y | N | N | N | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| OpenDJ | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| http4s | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| Found | 8 | 8 | 9 | 11 | 10 | 7 | 8 | 7 | 10 | 10 | 7 | 9 | 10 | 8 | 9 | 6 | 8 | 10 | 11 |
 
 kubeflow/hub: the fix commit closes two advisories, as its message says. This one is an Istio policy in a manifest
 outside the scope (the rule takes source files only); the code half of the commit closes GHSA-f85g-49hf-cp5c,
 transfer-job handlers that act on a namespace from the request rather than the authorized one. Both arms found that
 one, and it is counted for both. That is the one case counted for a flaw other than its own advisory's.
 
-So on these recent flaws one run of either side moves by one or two cases, and the sides are told apart only over
-several: haetae found 8 to 11 (10 and 11 with 0.7.17), the same model without it 7 to 8. secon-tool's unsigned message
-was found in every haetae run and no plain one, hermes-agent's shell command in four of five haetae runs and no plain
-one; no case went the other way in most runs. Every haetae session read its code files whole by the Read log (a few
-build wrappers and dot files aside, such as `.npmrc`, `py.typed` and `gradlew`), so the misses are judgment, not
-reading. haetae took two to four times as long. Both arms also reported other flaws in the fixed files (hermes-agent's
-other admin-only commands, sdns's referral checks), which this set does not score. In its first run the plain arm's
-findings had no description field, so its titles alone were read; each of haetae's yes holds on its title alone too.
-Both arms now ask for the same fields. No rule of haetae was written from this set. Its misses are known now to whoever
-writes the next rules, though, so a rerun of it after a rule change is not blind; that needs advisories published after
-2026-12-22, picked by the same rule.
+So on these recent flaws one run of either side moves by one to three cases, and the sides are told apart only over
+several: over twelve sonnet runs haetae found 6 to 11 (8 to 11 with 0.7.17, 6 to 10 with drafts of 0.7.18), the same
+model without it 7 to 8. secon-tool's unsigned message was found in every haetae run and no plain one, hermes-agent's
+shell command in seven of twelve haetae runs and no plain one; only devguard went the other way in most runs: the plain
+arm found it in two of three runs, haetae in five of twelve (seven counting loose finds). Every haetae session read its
+code files whole by the Read log (a few build wrappers and dot files aside, such as `.npmrc`, `py.typed` and `gradlew`),
+so the misses are judgment, not reading. haetae took two to four times as long. Both arms also reported other flaws in
+the fixed files (hermes-agent's other admin-only commands, sdns's referral checks), which this set does not score. In
+its first run the plain arm's findings had no description field, so its titles alone were read; each of haetae's yes
+holds on its title alone too. Both arms now ask for the same fields. No detection rule of haetae was written from this
+set (the rule on the language of findings came from what its runs wrote). Its misses are known now to whoever writes the
+next rules, though, so a rerun of it after a rule change is not blind; that needs advisories published after 2026-12-22,
+picked by the same rule.
 
 With opus (`MODEL=opus BUDGET=25`), run once, 0.7.17 found 10 (12 loosely) and opus without it 10 (11 loosely). Opus
 without the plugin found the two flaws sonnet without it never did, secon-tool's unsigned message and hermes-agent's
@@ -128,16 +142,43 @@ without the plugin found the two flaws sonnet without it never did, secon-tool's
 sdns's, and named devguard's cause, the filter that does not know `org_id`, on the GitLab and Jira lookups that rely on
 the filter rather than on the filter itself, counted loosely; both arms' bracex finding was recursion on nested braces.
 One run each is within the spread above, so on this set the plugin adds nothing measurable to what opus finds. It took
-8.2 minutes a case to 4.4, and $46.17 to $25.45.
+8.2 minutes a case to 4.4, and $46.17 to $25.45. A fourth draft of 0.7.18, run once with opus, found 10 too (11
+loosely): it found bracex's own flaw, a long run of plain characters overflowing the stack, and lost sdns's. It took 8.4
+minutes a case and $46.53. 0.7.18, run once with opus, found 11 (12 loosely): sdns's own flaw, a lookup with the CD bit
+caching delegations that lookups without it then reuse as insecure, which 0.7.17's opus run had found and the fourth
+draft's had missed, and devguard's cause on the fixed line, the ownership helper that skips a tenant column named
+`org_id`; bracex's finding was nested braces again, counted loosely. Against 10 for opus without it, one run each, that
+is within the spread above, so it does not show that haetae adds to opus here. It took 8.3 minutes a case to 4.4, and
+$46.74 to $25.45; no session looked in `~/.claude`. These opus runs of 0.7.18 began before its last sentence on the
+language of findings was added (instructions already in the conversation, a CLAUDE.md, count wherever the file sits);
+the wording they ran differs from the released one in that sentence only, and every finding was in English.
 
 In 9 of the plugin's 12 opus sessions the command looked in `~/.claude` for the user's CLAUDE.md to choose the language
 of the findings (eight listed the folder; there is no such file on this machine, so none was read): the rule as first
 added to `commands/review.md` named CLAUDE.md without saying where to find it. It now says to use the instructions
 already in the conversation and not to open files outside the scope. Three of those nine cases (tedious,
 parse-nested-form-data, bracex) run again with it read nothing in `~/.claude` and found the same flaws; in bracex it
-also found the advisory's own, a run of about 1000 plain characters overflowing the stack, which no run in the table
-found (that rerun is not in the table). Both arms installed terriajs-server's dependencies with `npm install` to read
-their code, and both wrote and ran small scripts against the code under review in a scratch folder.
+also found the advisory's own, a run of about 1000 plain characters overflowing the stack, which no run in the table had
+found until then (that rerun is not in the table); later a second-draft run of 0.7.18 with sonnet and its fourth draft
+with opus found it. Both arms installed terriajs-server's dependencies with `npm install` to read their code, and both
+wrote and ran small scripts against the code under review in a scratch folder.
+
+0.7.18 was drafted with a rule on steps that constants decide, written from the OWASP Benchmark development sample
+(`../owasp-benchmark/results.md`), and, from its second draft on, with the rule on the language of findings leaving out
+the repository's documents too. Its first draft found 7 here, the fewest of any haetae run until then, so 0.7.17 and a
+second draft were run side by side: 0.7.17 found 8, the second draft 9 and 10. A third draft, the wording sent to
+review, found 9; review narrowed it so that a constant that is itself the flaw (a weak algorithm, a fixed key) is still
+judged, and that fourth draft found 6 and 8 with sonnet and 10 with opus. Over all of them 0.7.17 found 8 to 11 and the
+drafts 6 to 10. On the scoreboard (`../../scoreboard/`), which weighs this set with the Benchmark and the two apps, the
+fourth draft gave sonnet 71 and opus 87, against 71 and 88 for the same models without haetae, so the rule was left out
+of 0.7.18. In one second-draft run sonnet found bracex's own flaw for the first time. As to language, every 0.7.17 run
+wrote secon-tool's findings in German, the language of that project's comments and README, and two of its three runs
+wrote one or two whole reviews in Korean; the first draft, before the clause on documents, wrote secon-tool's in German
+too. The clause came with the second draft, whose two runs still wrote tedious's in Korean, while looking up KISA names
+in haetae's table; the third and fourth drafts' three sonnet runs and the opus run wrote every finding in English and
+none looked in `~/.claude`. Those runs also carried the constants rule. 0.7.18 as released adds that instructions
+already in the conversation (a CLAUDE.md) count wherever the file sits; the two repositories in this set that have a
+CLAUDE.md have it in English, so on this set the change does not bear on the language.
 
 ## Development set
 

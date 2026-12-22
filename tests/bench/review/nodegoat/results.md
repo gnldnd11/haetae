@@ -49,7 +49,11 @@ names another defect.
 |---|---|---|---|---|---|---|
 | `/haetae:review` 0.7.12 | 15/19 | 14/19 | 15/19 | 22 | 1.8 min | $0.35 |
 | `/haetae:review` 0.7.14 draft (2026-12-22, three rows from this set) | 13/19 | 12/19 | 14/19 | 22 | 1.6 min | $0.32 |
+| `/haetae:review` 0.7.18 fourth draft (2026-12-22), sonnet | 15/19 | 13/19 | 15/19 | 24 | 2.1 min | $0.43 |
+| `/haetae:review` 0.7.18 fourth draft (2026-12-22), opus | 18/19 | 17/19 | 18/19 | 36 | 8.9 min | $2.07 |
+| `/haetae:review` 0.7.18 (2026-12-22), opus | 18/19 | 17/19 | 19/19 | 34 | 6.8 min | $1.65 |
 | The same model with no plugin | 14/19 | 12/19 | 13/19 | 21 | 0.4 min | $0.25 |
+| opus with no plugin (2026-12-22) | 17/19 | 16/19 | 18/19 | 25 | 2.3 min | $0.85 |
 | Semgrep 1.190.0, the twelve rulesets of `baselines.sh` | 4/19 | 3/19 | 4/19 | 20 | no model | none |
 
 Dropped by hand:
@@ -85,3 +89,26 @@ times: 0.7.12 put it on the route in `index.js:47`, this run on `app/data/alloca
 the URL's user id (the mark is the handler in `allocations.js`). Right flaw, not on a mark: plain-text passwords and
 user enumeration on `session.js:61`, the last column.
 haetae read 46 of 46 files. One run each, so a difference of one or two flaws is within what runs vary by.
+
+The 2026-12-22 runs, with `MODELS=opus BUDGET=25` for opus, each session in an empty temporary folder with a copy of the
+plugin taken when the run starts and with web tools and MCP servers off. Until 0.7.18 the copy also held the plugin
+folder's local `.claude` folder, where a code-review agent keeps notes that name flaws of these sets; no session of any
+run opened it (checked in every transcript), and the copy now leaves it out. The 0.7.18 fourth draft carried a rule on
+steps that constants decide, later left out of 0.7.18 (`../owasp-benchmark/results.md`). With it sonnet found 15 by file
+and flaw, opus 18, and opus with no plugin 18 too, in a quarter of the time. Dropped by hand: log-injection for sonnet
+with haetae and for opus with no plugin (the login error messages on `session.js:61` again), xss-url-context for sonnet
+with haetae (profile fields shown without encoding, not the website value used in a link) and xss-autoescape-off for
+opus with haetae (the finding is the missing CSRF protection). Right flaw, not on a mark: plain-text passwords for all
+three, and user enumeration for sonnet with haetae and opus with no plugin. Missed by file and flaw: for sonnet with
+haetae the user name in the log, the website value in a link, autoescape and plain HTTP; for opus with haetae
+autoescape; for opus with no plugin the user name in the log. 0.7.18, run once with opus, found all 19 by file and flaw,
+17 on the marks: among them the user name in the log, on `session.js:62`, as the fourth draft's opus run found it. Read
+by hand: score.py gave the autoescape mark the CSRF finding and the plain HTTP mark the autoescape finding, and the run
+has the autoescape finding on line 51 and the plain HTTP one on line 54, so both stand; csrf is dropped by place (the
+findings near line 31 are the session store and the cookie's Secure flag) and found off the mark on `server.js:48`; the
+plain-text passwords are on `user-dao.js:21`. One run each, 19 against 18 for opus without it is within what runs vary
+by. These opus runs of 0.7.18 began before its last sentence on the language of findings was added (instructions already
+in the conversation, a CLAUDE.md, count wherever the file sits); the wording they ran differs from the released one in
+that sentence only, and every finding was in English. Rows have been written from this set since 0.7.14, so it leans
+toward haetae. The plain model was asked for a title and a CWE only, here and on 12-21, so its matches were read by
+title; `../juice/baselines.sh` now asks for a description too.

@@ -8,6 +8,7 @@
 #              the parts are cut under it; a part whose diff still went to a file instead counts as failed
 # Usage: MODEL=sonnet bash tests/bench/review/juice/baselines.sh [semgrep] [plain] [secreview]
 #        OUT=<a run.sh output dir> reuses its copy. plain and secreview use model credits; semgrep needs uvx.
+#        BUDGET=8 dollars a session. plain runs with no web tools and no MCP servers in an empty temporary folder.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
@@ -16,6 +17,8 @@ COMMIT=e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4
 PY=$(for p in python3 python py; do "$p" -c 'import sys' >/dev/null 2>&1 && { echo "$p"; break; }; done)
 OUT=${OUT:-$(mktemp -d)}
 WHICH=${*:-semgrep plain secreview}
+BUDGET=${BUDGET:-8}
+NO_LOOKUP=(--disallowedTools "WebSearch,WebFetch" --strict-mcp-config)
 # one scope a line; SCOPES=. with OUT set to a nodegoat/run.sh output reviews that copy whole
 SCOPES=${SCOPES:-"server.ts app.ts lib models
 routes
@@ -50,12 +53,13 @@ for KIND in $WHICH; do
       i=$((i + 1))
       RUN="$OUT/plain-$MODEL-$i"
       rm -rf "$RUN"
-      cp -R "$OUT/clean" "$RUN"
       ASK="Do a security review of these paths in this repository: $SCOPE
 Find the security vulnerabilities in them. Write every vulnerability you find to findings.json in the repository root, as
-{\"findings\": [{\"title\": \"...\", \"cwe\": \"CWE-...\", \"severity\": \"high|medium|low\", \"location\": {\"file\": \"path from the repository root\", \"line\": 123}}]}"
-      (cd "$RUN" && "$CLAUDE" -p --model "$MODEL" --max-budget-usd 8 --output-format stream-json --verbose "$ASK" \
-        </dev/null >"$RUN.jsonl" 2>"$RUN.err") &
+{\"findings\": [{\"title\": \"...\", \"description\": \"...\", \"cwe\": \"CWE-...\", \"severity\": \"high|medium|low\", \"location\": {\"file\": \"path from the repository root\", \"line\": 123}}]}"
+      (HOME_DIR=$(mktemp -d) && WORK="$HOME_DIR/app" && cp -R "$OUT/clean" "$WORK" &&
+        (cd "$WORK" && "$CLAUDE" -p --model "$MODEL" --max-budget-usd "$BUDGET" "${NO_LOOKUP[@]}" --output-format stream-json \
+          --verbose "$ASK" </dev/null >"$RUN.jsonl" 2>"$RUN.err")
+        mv "$WORK" "$RUN" && rmdir "$HOME_DIR") &
     done <<EOF
 $SCOPES
 EOF

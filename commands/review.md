@@ -12,7 +12,7 @@ This review was started by `/haetae:review`.
 
 Scope: `$ARGUMENTS` (empty means uncommitted changes; if there are none, or this is not a git repository, the whole repository).
 
-The user's language, for the findings and your answer, is the one their messages are written in; when this command is all they wrote, the one of the instructions (CLAUDE.md) already in this conversation, and failing that English. Decide it from what you have been given: do not open files or folders outside the scope to find it. The code, its comments and haetae's own files do not decide it.
+The user's language, for the findings and your answer, is the one their messages are written in; when this command is all they wrote, the one of the instructions (CLAUDE.md) already in this conversation, and failing that English. Decide it from what you have been given: do not open files or folders outside the scope to find it. Instructions already in this conversation (a CLAUDE.md) count wherever the file sits; nothing else in the repository under review decides it, neither its code and comments nor its README and other documents, and neither do haetae's own files.
 
 1. If the scope is a path or the whole repository and `.haetae/findings.json` does not exist, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" scan` (a few seconds).
    Otherwise, if `.haetae/findings.json` exists, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" show --source scan`.

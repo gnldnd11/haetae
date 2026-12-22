@@ -190,8 +190,9 @@ Rules:
 - `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each. The user's language is
   the one their messages are written in; when the command is all they wrote, the one of the instructions (CLAUDE.md)
   already in this conversation, and failing that English. Decide it from what you have been given: do not open files
-  or folders outside the scope to find it. The code, its comments and haetae's own files do not decide it, and every
-  finding of one review is in the same language.
+  or folders outside the scope to find it. Instructions already in this conversation (a CLAUDE.md) count wherever the
+  file sits; nothing else in the repository under review decides it, neither its code and comments nor its README and
+  other documents, and neither do haetae's own files. Every finding of one review is in the same language.
 - `location.line`: the line where the flaw is, not the method header. A route registration is that line only when the flaw is a guard missing from it (no login or role check in front of the handler); for a value the handler misuses, point at the handler's line. Quote that line first in `evidence`, as it is in the file: when the quote is found once in the file and the line points elsewhere, merge moves the finding to the quote. When the line holds a secret value (a key, a password, a token), quote it only up to where the value starts, for example `const privateKey = '`, and never copy the value: the write would be stopped as a secret.
 - `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is the K-code whose CWE column in `standards-map` lists your `cwe`, or "-" when no item lists it. Pick the CWE first, then look the code up; merge rejects a K-code that does not list the CWE.
 - Add `repro` only when one HTTP request shows the flaw. `path` is a path, not a URL. `as` is a role name such as `user-a`, `admin` or `anonymous`; never a real token.

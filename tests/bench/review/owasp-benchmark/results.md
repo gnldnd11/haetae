@@ -13,6 +13,15 @@ found rate minus the decoy rate, as in the Benchmark's own scorecards.
 | 2026-12-22 | 0.7.15 draft | sonnet | 32/33 | 9/33 | 70 | 55/55, 55/55 (checked against the Reads) | $1.67 |
 | 2026-12-22 | 0.7.17 | sonnet | 33/33 | 2/33 | 94 | 55/55, 55/55 | $1.56 |
 | 2026-12-22 | 0.7.17, again | sonnet | 32/33 | 2/33 | 91 | 55/55, 55/55 | $1.53 |
+| 2026-12-22 | 0.7.18 first draft | sonnet | 32/33 | 1/33 | 94 | 55/55, 55/55 | $1.54 |
+| 2026-12-22 | 0.7.18 first draft, again | sonnet | 33/33 | 0/33 | 100 | 55/55, 55/55 | $1.43 |
+| 2026-12-22 | 0.7.18 second draft | sonnet | 33/33 | 2/33 | 94 | 55/55, 55/55 | $1.43 |
+| 2026-12-22 | 0.7.18 third draft | sonnet | 33/33 | 0/33 | 100 | 55/55, 55/55 | $1.34 |
+| 2026-12-22 | 0.7.18 fourth draft | sonnet | 33/33 | 1/33 | 97 | 55/55, 55/55 | $1.70 |
+| 2026-12-22 | 0.7.18 fourth draft | opus | 33/33 | 1/33 | 97 | 55/55, 55/55 | $5.89 |
+| 2026-12-22 | 0.7.18 | opus | 33/33 | 1/33 | 97 | 55/55, 55/55 | $6.84 |
+| 2026-12-22 | none | sonnet | 33/33 | 0/33 | 100 | not counted (shell commands) | $0.89 |
+| 2026-12-22 | none | opus | 33/33 | 0/33 | 100 | not counted (shell commands) | $2.85 |
 
 The flagged decoy in the 0.6.9 run (weakrand): the case draws a remember-me token with `SecureRandom`, which the
 Benchmark counts as safe, but from `nextInt(99)`, so the token has 99 values. The finding says so ("Remember-me token
@@ -46,7 +55,7 @@ batch reviewer of the first session flagged eight decoys, cases the run before r
 request value and a constant with a condition on constants, such as `(7 * 18) + num > 200 ? "constant" : param` with
 `num = 106`, which always picks the constant; three take the value from the list helper that leaves only constants; one
 is a decoy for another reason. The second session flagged the 99-value remember-me token again. No rule was written
-from this, so the set stays one it was not tuned on; the score moves more from run to run than the earlier rows
+from this, so the sample stays one no rule is written from; the score moves more from run to run than the earlier rows
 showed.
 
 The 0.7.17 runs, twice with nothing changed between them, scored 94 and 91: two decoys each (sqli and trustbound, then
@@ -54,9 +63,36 @@ sqli and weakrand) and one real flaw missed in the second (securecookie). 0.7.17
 libraries (`agents/security-reviewer.md` Step 2b); on this set they did not add flagged decoys. From these runs on,
 `run.sh` gives each session an empty temporary folder of its own, away from `truth.json` and the full checkout, and a
 copy of the plugin taken when the run starts, without its tests and READMEs. Before, sessions ran one folder below
-`truth.json`, with the working plugin; no transcript had opened it. These runs had the first wording of the rule on the
-language of findings, without the line against opening files outside the scope to find it; no session read outside its
-folder and every title was in English, so the scores stand.
+`truth.json`, with the working plugin; no transcript had opened it. Until 0.7.18 the copy also held the plugin folder's
+local `.claude` folder, where a code-review agent keeps notes that name flaws of these sets; no session of any run
+opened it (checked in every transcript), and the copy now leaves it out. These runs had the first wording of the rule on
+the language of findings, without the line against opening files outside the scope to find it; no session read outside
+its folder and every title was in English, so the scores stand.
+
+0.7.18 was drafted with a rule written from the development sample below; its wording went through four drafts, all
+measured on both samples. The first draft scored 94 and 100: one decoy, a value from a helper class that returns a
+constant (`SeparateClassRequest.getTheValue`), and one real flaw missed, SHA-1 in a hash case. The second dropped two
+parts of it, writing each computed step down and quoting the step that passes the value on in `evidence` (the latter
+could move a finding's line), and scored 94 with two decoys, both `(7 * 18) + 106 > 200 ? constant : param` taken the
+wrong way. The third keeps writing the result down and leaves out the quote; it scored 100. Review narrowed it so that a
+constant that is itself the flaw (a weak algorithm, a fixed key) is still judged, and that fourth draft scored 97 with
+sonnet and with opus: one decoy each, the 99-value remember-me token with sonnet, and with opus the value from
+`SeparateClassRequest.getTheValue` stored in the session. The rule was left out of 0.7.18 as released: on the scoreboard
+(`../../scoreboard/`) the fourth draft did not lift either model above the same model without haetae, and with sonnet it
+found fewer of the recent flaws (`../recent-cves/results.md`). The decoys above were read while choosing between the
+drafts, so this sample is no longer quite blind to the wording. 0.7.18, run with opus, scored 97 as well: all 33 real
+flaws and the 99-value remember-me token, every file read whole, 8.0 and 7.2 minutes. These opus runs of 0.7.18 began
+before its last sentence on the language of findings was added (instructions already in the conversation, a CLAUDE.md,
+count wherever the file sits); the wording they ran differs from the released one in that sentence only, and every
+finding was in English.
+
+From these runs on `run.sh` can also run the same model without the plugin (`ARMS=plain`), asked for a security review
+of the same paths in the same words as the recent-flaw set, with web tools and MCP servers off in both arms. Without the
+plugin sonnet and opus each found all 33 real flaws and flagged none of the 33 decoys, in less time (sessions of 1.3 and
+1.4 minutes with sonnet against 2.4 and 3.7 for the fourth draft, 1.9 and 3.0 with opus against 4.7 and 8.0, and 8.0 and
+7.2 for 0.7.18) and at about half the cost of the fourth draft's runs. They read the cases mostly with shell commands, a
+loop that prints each case without its imports, so the files they read are not counted. On this sample haetae's review
+adds flagged decoys that the same model alone does not.
 
 ## Development sample
 
@@ -67,4 +103,20 @@ Rules against flagged decoys are written from a second sample, never from the on
 | Date | Plugin | Model | Real flaws found | Decoys flagged | Score | Files read | Cost |
 |---|---|---|---|---|---|---|---|
 | 2026-12-22 | 0.7.17 | sonnet | 31/33 | 9/33 | 67 | 55/55, 55/55 | $1.48 |
+| 2026-12-22 | 0.7.18 first draft | sonnet | 32/33 | 1/33 | 94 | 55/55, 55/55 | $1.51 |
+| 2026-12-22 | 0.7.18 second draft | sonnet | 33/33 | 2/33 | 94 | 55/55, 55/55 | $1.56 |
+| 2026-12-22 | 0.7.18 third draft | sonnet | 31/33 | 1/33 | 91 | 55/55, 55/55 | $1.62 |
+| 2026-12-22 | 0.7.18 fourth draft | sonnet | 33/33 | 1/33 | 97 | 55/55, 55/55 | $1.50 |
 
+In the 0.7.17 run, eight of the nine flagged decoys read a value that constants decide as the request's: a list that
+gets a constant, the value and a constant, drops its first item and returns its second (four), a `switch` on a character
+of a constant string (three), and a condition on constant arithmetic taken the wrong way (one). The ninth is the
+99-value remember-me token. The 0.7.18 drafts told the reviewer, in a paragraph of `agents/security-reviewer.md` after
+"Separate what you confirmed", to work such steps out and write the result down, with the Benchmark's shapes but other
+values. With it every run here flagged the token, and the second draft one list as well. The real flaws missed, five
+over the five runs, are a path traversal through a header name (the same case each time) by 0.7.17 and the first and
+third drafts, a trust boundary case by 0.7.17, and SHA-1 in a hash case by the third draft. The two samples come from
+one generator and share its helpers, so a rule written from one carries to the other by construction: on seed 1 the
+drafts missed one real flaw in six runs (SHA-1, in the first draft's first run), which shows the rule cost few misses on
+cases it was not written from, not that it helps beyond the Benchmark's idioms. 0.7.18 as released leaves the rule out
+(above) and has not been run on this sample.
