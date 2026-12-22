@@ -13,7 +13,9 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
+. "$HERE/../../provider.sh"  # PROVIDER=<name> runs another provider's models (see provider.sh)
 MODEL=${MODEL:-sonnet}
+use_model "$MODEL"
 JOBS=${JOBS:-4}
 BUDGET=${BUDGET:-8}  # dollars a session may spend; a stronger model needs more
 PY=$(for p in python3 python py; do "$p" -c 'import sys' >/dev/null 2>&1 && { echo "$p"; break; }; done)

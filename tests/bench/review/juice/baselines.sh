@@ -12,7 +12,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
+. "$HERE/../../provider.sh"  # PROVIDER=<name> runs another provider's models (see provider.sh)
 MODEL=${MODEL:-sonnet}
+use_model "$MODEL"
 COMMIT=e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4
 PY=$(for p in python3 python py; do "$p" -c 'import sys' >/dev/null 2>&1 && { echo "$p"; break; }; done)
 OUT=${OUT:-$(mktemp -d)}

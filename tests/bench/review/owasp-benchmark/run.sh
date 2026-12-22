@@ -11,6 +11,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
+. "$HERE/../../provider.sh"  # PROVIDER=<name> runs another provider's models (see provider.sh)
 MODELS=${MODELS:-sonnet}
 ARMS=${ARMS:-haetae}
 for ARM in $ARMS; do
@@ -45,6 +46,7 @@ SCOPE1="$(echo "$CASES" | head -n "$HALF" | tr '\n' ' ')src/main/java/com/exampl
 SCOPE2="$(echo "$CASES" | tail -n +"$((HALF + 1))" | tr '\n' ' ')src/main/java/com/example/app/helpers src/main/resources"
 
 for MODEL in $MODELS; do
+  use_model "$MODEL"
 for ARM in $ARMS; do
   NAME=$MODEL
   [ "$ARM" = haetae ] || NAME="$ARM-$MODEL"

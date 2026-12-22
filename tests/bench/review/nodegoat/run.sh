@@ -8,6 +8,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
+. "$HERE/../../provider.sh"  # PROVIDER=<name> runs another provider's models (see provider.sh)
 MODELS=${MODELS:-sonnet}
 COMMIT=c5cb68a7084e4ae7dcc60e6a98768720a81841e8
 PY=$(for p in python3 python py; do "$p" -c 'import sys' >/dev/null 2>&1 && { echo "$p"; break; }; done)
@@ -30,6 +31,7 @@ fi
 "$PY" -I "$HERE/prep.py" "$OUT/src" "$OUT/clean" "$OUT/truth.json" || exit 1
 
 for MODEL in $MODELS; do
+  use_model "$MODEL"
   RUN="$OUT/$MODEL"
   rm -rf "$RUN"
   HOME_DIR=$(mktemp -d) && WORK="$HOME_DIR/app" && cp -R "$OUT/clean" "$WORK" || exit 1
