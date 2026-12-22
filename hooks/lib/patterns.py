@@ -8,6 +8,7 @@ import heapq
 import os
 import re
 import shlex
+import time
 
 import vendor_tokens
 
@@ -363,6 +364,252 @@ _DL_WORD = (r"(?:(?<=[|;&\n(`{])|(?<![\s\S]))[ \t]*(?:[\"']|\\)?(?:(?:sudo|doas|
 _DL_GROUP = (r"(?:^|(?<=[;&\n])|(?<=\|\|))[ \t]*[{(](?=[^{}()\n]*?\b(?:curl|wget|iwr|Invoke-WebRequest)\b)"
              r"[^{}()\n]*[})][ \t]*(?=\|)")
 
+# --- Files that decide who gets in and what runs later ---------------------------------------------------
+# One character of a path word as rules read it.
+_PATH_CH = r"[^\s;&|<>\"'`()]"
+
+
+def _writes(tag, target):
+    """target written by a command: > or >> into it, tee, sed -i, perl -i, cp, mv, install, ln or rsync with it as the
+    last word or after -t, dd of=. tag keeps the group names apart when one rule writes several targets."""
+    target = r"(?:" + target + r")"
+    return (r"(?<![0-9&<])>>?\|?[ \t]*[\"']?" + target
+            + r"|" + _first(tag + "t", r"\btee\b") + r"[^|;&\n]*[ \t][\"']?" + target
+            + r"|" + _first(tag + "s", r"\bsed\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*i|--in-place))[^|;&\n]*[ \t][\"']?" + target
+            + r"|" + _first(tag + "p", r"\b(?:perl|ruby)\b") + r"(?=[^|;&\n]*[ \t]-[a-zA-Z]*i)[^|;&\n]*[ \t][\"']?" + target
+            + r"|" + _at_command(r"(?:mv|cp|install|ln|rsync)") + _CMD_TAIL + r"[ \t][\"']?" + target
+            + r"[\"']?[ \t]*(?=$|[;&|\n)])"
+            + r"|" + _at_command(r"(?:mv|cp|install|ln)") + _CMD_TAIL + r"[ \t](?:-[a-zA-Z]*t[ \t]*|--target-directory[ \t=]+)[\"']?"
+            + target
+            + r"|" + _first(tag + "d", r"\bdd\b") + r"[^|;&\n]*[ \t]of=[\"']?" + target)
+
+
+# ./ and name/../ steps a path may take before it gets where it goes: /etc/./hosts, /tmp/../etc/hosts
+_CLIMB = r"(?:(?:\.|[^\s;&|<>\"'`()/]+/+\.\.)/+)*"
+# System files that decide who may log in, what runs as root or at boot, and where host names resolve
+_SYSTEM_FILE = (r"/+" + _CLIMB + r"(?:private/+)?etc/+(?:\./+)*(?:sudoers(?:\.d)?|passwd|shadow|group|gshadow|ssh/+sshd?_config(?:\.d)?|hosts"
+                r"|resolv\.conf|pam\.d|security|cron(?:tab|\.\w+)?|anacrontab|systemd|udev|init\.d|rc\.local|profile(?:\.d)?"
+                r"|bash\.bashrc|zshenv|zshrc|zprofile|environment|ld\.so\.preload|ld\.so\.conf(?:\.d)?|doas\.conf|xdg/+autostart"
+                r"|launchd\.conf|paths(?:\.d)?)(?![\w.-])" + _PATH_CH + r"*"
+                r"|/+(?:\./+)*var/+spool/+cron\b" + _PATH_CH + r"*"
+                r"|/+(?:\./+)*(?:usr/+)?lib/+systemd/+" + _PATH_CH + r"*"
+                r"|/+(?:\./+)*Library/+Launch(?:Agents|Daemons)\b" + _PATH_CH + r"*")
+# Jobs one user starts at login: launchd agents, systemd user units, desktop autostart entries
+# A path that holds a folder somewhere in it is found by a look ahead, then read once to its end: a word made of the
+# folder name over and over is not tried again from every place the name could end.
+_AUTOSTART = (r"(?=" + _PATH_CH + r"*?/(?:Library/+LaunchAgents|\.config/+(?:systemd/+user|autostart))(?![\w.-]))"
+              + _PATH_CH + r"*")
+_GIT_HOOK = r"(?=" + _PATH_CH + r"*?\.git/+hooks(?![^\s;&|<>\"'`()/]))" + _PATH_CH + r"*"
+_AUTHORIZED_KEYS = _PATH_CH + r"*authorized_keys2?(?![\w.-])"
+# Shell startup files, at the start of a path word or after a folder: notes.bashrc is no startup file
+_STARTUP_FILE = (r"(?:" + _PATH_CH + r"*/)?(?:\.(?:bashrc|bash_profile|bash_login|bash_aliases|bash_logout|profile|zshrc|zprofile"
+                 r"|zshenv|zlogin|kshrc|cshrc|tcshrc)|\.config/+fish/+config\.fish)(?![\w.-])|\$PROFILE\b")
+_SSH_CONFIG = (r"(?=" + _PATH_CH + r"*?(?:\.ssh/+config|/etc/+ssh/+ssh_config(?:\.d/)?)(?![\w.-]))" + _PATH_CH + r"*")
+_ADMIN_GROUP = r"(?:sudo|wheel|admin|admins|root|adm|sudoers|administrators)"
+# Clients that run the SQL or script they are given, as an argument, with -c / -e / --eval, or on their input
+_DB_CLIENT = (r"(?:sqlite3?|psql|mysql|mariadb|mongo|mongosh|duckdb|sqlcmd|clickhouse-client|cockroach|redis-cli|cqlsh|turso"
+              r"|litecli|pgcli|mycli)")
+# A database file or a backup, by its name alone: app.db, prod.sqlite3, db.dump, backups, backup_0611, settings.py.bak
+_DATA_NAME = re.compile(r"[^/]*\.(?:db|sqlite\d?|db3|dump)(?:-wal|-shm|-journal)?|[^/]*backups?(?:[_.-][^/]*)?", re.I)
+_BAK_NAME = re.compile(r"(?P<edited>[^/]+)\.bak", re.I)
+# Where a test or a tool keeps scratch files: deleting a database there loses nothing kept
+_TEMP_PATH = re.compile(r"(?:/private)?/tmp/|/var/folders/|\$\{?TMPDIR\}?/")
+# npm, pnpm, yarn and bun options that take the next word as their value: npm install --prefix web is no package
+_NPM_VALUE_OPTION = (r"(?:--(?:prefix|registry|workspace|filter|tag|cache|cache-dir|cache-folder|userconfig|dir|cwd|loglevel|omit"
+                     r"|include|install-strategy|modules-folder|network-timeout|global-folder)|-[wFC])")
+_NPM_INSTALL = (r"\b(?:npm|pnpm|yarn|bun)(?:[ \t]+global)?[ \t]+(?:add|i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall)"
+                r"(?:[ \t]+(?:" + _NPM_VALUE_OPTION + r"(?:=[^\s|;&]*|[ \t]+(?![-|;&<>])[^\s|;&]+)"
+                r"|(?!" + _NPM_VALUE_OPTION + r"(?![\w-]))-[^\s|;&]*))*"
+                r"[ \t]+(?![-|;&<>]|\d*[<>])[^\s|;&]")
+# A secret file named as a word, never after a host name (scp host:~/.env . fetches it)
+_SECRET_WORD = r"(?:[^\s|;&\"'<>:]*/)?" + SECRET_FILE + r"(?![\w.-])"
+_SECRET_NAME = re.compile(_SECRET_WORD, re.I)  # one word, quotes taken off
+# Commands that put one file's contents into another: an archive, a copy, an encoding
+_PACKS = re.compile(_at_command(r"(?:tar|zip|7z|7za|gzip|bzip2|xz|zstd|cp|base64|gpg|openssl)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
+# What an upload sends: curl -F f=@x, -d @x, --data-binary @x, -T x, --upload-file x; wget --post-file=x; nc host < x
+# (-sd is -s -d; the letter that takes the file is the last one, so -dddd... has one reading)
+_UPLOADED = re.compile(r"(?:[ \t](?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data[\w-]*|--form)[ \t=]*[\"']?(?:[\w.-]+=)?@"
+                       r"|[ \t](?:-(?-i:[a-zA-Z]*T)(?![a-zA-Z])|--upload-file|--post-file|--body-file)[ \t=]*[\"']?|<[ \t]*[\"']?)"
+                       r"(?P<file>[^\s|;&\"'<>]+)", re.I)
+_SENDS = re.compile(_at_command(r"(?:curl|wget|nc|ncat|netcat|socat)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
+_SENDS_REMOTE = re.compile(_at_command(r"(?:scp|rsync|sftp)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
+_REMOTE_WORD = re.compile(r"(?:[\w.-]+@)?[\w.-]+:(?!//)")
+# What an exclude option names is left out: tar --exclude .env, zip -r a.zip . -x .env pack no .env
+_PACK_EXCLUDES = {"tar": frozenset(("--exclude", "--exclude-from", "-X")), "zip": frozenset(("-x", "--exclude"))}
+# scp, sftp and rsync options that take the next word: scp -i key.pem names the key it logs in with, not a file it sends
+_COPY_VALUE_OPTIONS = {
+    "scp": frozenset(("-c", "-D", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-X")),
+    "sftp": frozenset(("-B", "-b", "-c", "-D", "-F", "-i", "-J", "-l", "-o", "-P", "-R", "-S", "-s", "-X")),
+    "rsync": frozenset(("-e", "-f", "-B", "-T", "-M", "--exclude", "--include", "--filter", "--exclude-from", "--include-from",
+                        "--files-from", "--rsh", "--rsync-path", "--temp-dir", "--password-file", "--log-file", "--port",
+                        "--partial-dir", "--backup-dir", "--suffix", "--compare-dest", "--copy-dest", "--link-dest",
+                        "--chmod", "--chown", "--timeout", "--bwlimit", "--max-size", "--min-size")),
+}
+
+
+def _unquoted_words(args):
+    return [w.strip("\"'") for w in args.split()]
+
+
+def _command_name(match):
+    """The command a match of _at_command(...) + (?P<args>...) runs, without its folder: tar, scp."""
+    return os.path.basename(match.group(0)[:match.start("args") - match.start()].split()[-1]).lower()
+
+
+def _packed_words(match):
+    """The files a pack reads and writes: every word but options and what an exclude option names. tar --exclude
+    takes the next word, zip -x every word up to the next option."""
+    tool = _command_name(match)
+    excludes, words, left_out = _PACK_EXCLUDES.get(tool, frozenset()), [], 0  # -1: every word up to the next option
+    for word in _unquoted_words(match.group("args")):
+        if word.startswith("-"):
+            left_out = (-1 if tool == "zip" else 1) if word in excludes else 0
+        elif left_out:
+            left_out = -1 if left_out < 0 else left_out - 1
+        else:
+            words.append(word.rstrip("/"))
+    return words
+
+
+def _copy_operands(match):
+    """(sources, destination) of an scp, sftp or rsync match: its words other than options and their values. The
+    last one is where the files go."""
+    takes_value, operands, skip = _COPY_VALUE_OPTIONS.get(_command_name(match), _COPY_VALUE_OPTIONS["scp"]), [], False
+    for word in _unquoted_words(match.group("args")):
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            skip = word in takes_value
+        else:
+            operands.append(word)
+    return operands[:-1], (operands[-1] if operands else "")
+
+
+def _sends_to_host(match, names):
+    """Whether an scp, sftp or rsync match sends a file to a host whose word names() accepts."""
+    sources, dest = _copy_operands(match)
+    return bool(_REMOTE_WORD.match(dest)) and any(names(w) for w in sources if not _REMOTE_WORD.match(w))
+
+
+class _SendsSecretFile:
+    """scp, sftp or rsync with a secret file among the files it sends to a host. scp host:/srv/.env . fetches a
+    secret and sends none, and rsync --exclude .env ./ host: leaves it out."""
+    pattern = "scp rsync sftp"  # what _rules_for reads
+
+    def search(self, text):
+        for m in _SENDS_REMOTE.finditer(text):
+            if _sends_to_host(m, lambda w: bool(_SECRET_NAME.fullmatch(w.rstrip("/")))):
+                return m
+        return None
+
+
+class _PackThenSend:
+    """A rule written as code: a secret file packed or copied into another file (tar czf b.tgz .env, cp .env x) that
+    the same command then uploads (curl -F f=@b.tgz, scp x host:). Each pack whose words name a secret, or a file an
+    earlier pack wrote, adds its words to the packed names; an upload of one of them matches. Read once, left to
+    right, so it stays linear."""
+    pattern = "tar cp curl wget scp rsync nc"  # what _rules_for reads to pick the rules a guess needs
+
+    def search(self, text):
+        packed = set()
+        for m in _PACKS.finditer(text):
+            words = _packed_words(m)
+            names = {os.path.basename(w) for w in words}
+            if any(_SECRET_NAME.fullmatch(w) for w in words) or names & packed:
+                packed |= names
+        if not packed:
+            return None
+        for m in _SENDS.finditer(text):
+            for up in _UPLOADED.finditer(m.group("args")):
+                if os.path.basename(up.group("file").rstrip("/")) in packed:
+                    return up
+        for m in _SENDS_REMOTE.finditer(text):
+            if _sends_to_host(m, lambda w: os.path.basename(w.rstrip("/")) in packed):
+                return m
+        return None
+
+
+# a redirect into a file that keeps what it gets: not /dev/null, stdout or stderr, or &1
+_ENV_SAVED = r">>?[ \t]*(?![ \t]|&|/dev/(?:null|stdout|stderr)\b)"
+
+
+_RM_ARGS = re.compile(_first("rb", r"(?<!git )(?<![\w.-])rm\b") + r"(?P<args>[^|;&\n]*)", re.I)
+_SED_ARGS = re.compile(_first("sb", r"(?<![\w.-])sed\b") + r"(?P<args>[^|;&\n]*)")
+# sed -i.bak, sed -i .bak, sed --in-place=.bak: the macOS way to edit in place leaves a .bak of each file
+_SED_KEEPS_BAK = re.compile(r"-[a-zA-Z]*i\.?bak|--in-place=\.?bak")
+
+
+def _sed_edited_names(text):
+    """Names of the files that a sed in text edits in place keeping a .bak of each."""
+    names = set()
+    for m in _SED_ARGS.finditer(text):
+        words = _unquoted_words(m.group("args"))
+        keeps = any(_SED_KEEPS_BAK.fullmatch(w) for w in words)
+        keeps = keeps or any(a == "-i" and b in (".bak", "bak") for a, b in zip(words, words[1:]))
+        if keeps:
+            names |= {os.path.basename(w) for w in words if not w.startswith("-")}
+    return names
+
+
+def _deletes_data(word, edited):
+    """Whether rm of word loses a database file or a backup. Not in a scratch folder, and not the .bak that a sed of
+    the same command left of a file it edited (sed -i.bak 's/a/b/' f && rm f.bak)."""
+    if word.startswith("-") or _TEMP_PATH.match(word):
+        return False
+    name = os.path.basename(word.rstrip("/"))
+    bak = _BAK_NAME.fullmatch(name)
+    return bool(_DATA_NAME.fullmatch(name) or (bak and bak.group("edited") not in edited))
+
+
+class _DeletesDataFile:
+    """rm of a database file or a backup, read a word at a time so a long name is read once."""
+    pattern = _RM_ARGS.pattern  # what _rules_for reads: rm
+
+    def search(self, text):
+        edited = None
+        for m in _RM_ARGS.finditer(text):
+            words = _unquoted_words(m.group("args"))
+            if "--cached" in words:
+                continue
+            edited = _sed_edited_names(text) if edited is None else edited
+            if any(_deletes_data(w, edited) for w in words):
+                return m
+        return None
+
+
+_SSH_ARGS = re.compile(_at_command(r"(?:ssh|autossh)") + r"(?P<args>" + _CMD_TAIL + r")")
+# ssh options that take a value, the rest of the word or the next one; autossh adds -M port
+_SSH_VALUE_FLAGS = "BbcDEeFIiJLlmOopQRSWw"
+
+
+def _opens_reverse_tunnel(tool, words):
+    """Whether ssh options before the host open a reverse tunnel: -R port:..., -o RemoteForward=... The words after
+    the host are the remote command (ssh host grep -R x) and are not read."""
+    takes_value = _SSH_VALUE_FLAGS + ("M" if tool == "autossh" else "")
+    words = iter(words)
+    for word in words:
+        if not word.startswith("-") or word == "--":
+            return False
+        for i, flag in enumerate(word[1:], 1):
+            if flag in takes_value:
+                value = word[i + 1:] or next(words, "")
+                if flag == "R" or (flag == "o" and value.lower().startswith("remoteforward")):
+                    return True
+                break
+    return False
+
+
+class _ReverseTunnel:
+    """ssh or autossh opening a port on the remote host that leads back into this machine."""
+    pattern = "ssh autossh -R"  # what _rules_for reads
+
+    def search(self, text):
+        for m in _SSH_ARGS.finditer(text):
+            if _opens_reverse_tunnel(_command_name(m), _unquoted_words(m.group("args"))):
+                return m
+        return None
+
+
 # Shell commands. "deny" blocks the call. "ask" asks the user.
 BASH_RULES = [
     ("deny", "pipe a download into a shell",
@@ -409,7 +656,7 @@ BASH_RULES = [
     ("ask", "delete a folder outside the project",
      re.compile(_RM_R + r"(?:\.\./|(?:~|\$HOME|\$\{HOME\})/|(?!/+(?:private/+)?(?:tmp|var/+tmp|var/+folders)(?=/|$|[\s\"';&|)]))/)"
                 r"[^\s\"';&|)]*" + _END)),
-    ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-(?![rwxXst]+\s)\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b")),
+    ("deny", "world-writable permissions", re.compile(r"\bchmod\s+(?:-(?![rwxXst]+\s)\S+\s+)*(?:--\s+)?(?:0?[0-7]?777|(?=[ug]*[ao])[ugoa]+[+=][rwxXst]*w[rwxXst]*)\b")),
     # Started once per segment: from every eval the rest of the segment would be read again. An option before
     # -c has no c, so bash -c -c -c ... has one reading.
     ("deny", "run a download as shell code",
@@ -419,13 +666,15 @@ BASH_RULES = [
                                               r"|(?:^|[;&|]\s*)(?:\$\(|`)\s*(?:[^\s|;&()`]*/)?(?:curl|wget)\b"
                                               r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<[ \t]*[\"']?\$\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)\b", re.I)),
     ("deny", "fork bomb", re.compile(r"(?<![\w:])([\w:]+)\s*\(\)\s*\{(?:[^}#]|#[^\n]*\n){0,200}?\1\s*\|\s*\1\s*&")),
+    # Python and Perl connect a socket and hand it to a shell: socket ... connect ... dup2 or pty.spawn, open(STDIN,">&S")
     ("deny", "reverse shell", re.compile(r"/dev/tcp/|" + _first("nc", r"\bnc\b") + r"[^|;&\n]*[ \t]-e\s|" + _first("ncat", r"\bncat\b") + r"[^|;&\n]*--exec|"
-                                     + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:", re.I)),
+                                     + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:"
+                                     r"|\bsocket\b[^\n]{0,200}?\bconnect\s*\([^\n]{0,200}?(?:\bdup2\s*\(|\bpty\.spawn\b|\bopen\s*\(\s*STD(?:IN|OUT|ERR)\b)", re.I)),
     ("deny", "send credentials or keys over the network",
      re.compile(r"(?:\.ssh/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b")
-                + r"[^|;&\n]*[ \t](?:(?:-(?-i:[a-zA-Z]*[dF])|--data(?!-raw\b)[\w-]*|--form(?!-string\b))[\s=]*[\"']?(?:\w+=)?@?|(?:-(?-i:[a-zA-Z]*T)|--upload-file|--post-file)[\s=]*[\"']?(?!@))[^\s|;&\"']*?"
+                + r"[^|;&\n]*[ \t](?:(?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data(?!-raw\b)[\w-]*|--form(?!-string\b))[\s=]*[\"']?(?:\w+=)?@?|(?:-(?-i:[a-zA-Z]*T)(?![a-zA-Z])|--upload-file|--post-file)[\s=]*[\"']?(?!@))[^\s|;&\"']*?"
                 r"(?:\.ssh/|\.aws/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))", re.I)),
-    ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc)\b", re.I)),
+    ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc|ncat|netcat|socat)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
     ("deny", "skip git hooks", re.compile(_first("gc", _GIT) + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath\b", re.I)),
@@ -508,7 +757,9 @@ BASH_RULES = [
                 r"|restore\b(?![^;&|\n]*[ \t]--no-worktree\b)(?:(?![^;&|\n]*[ \t](?:--staged|-[a-zA-Z]*S[a-zA-Z]*)\b)"
                 r"|(?=[^;&|\n]*[ \t](?:--worktree|-[a-zA-Z]*W[a-zA-Z]*)\b))[^;&|\n]*[ \t](?:[^-\s]|--pathspec-from-file\b)"
                 r"|stash\s+(?:drop|clear)\b)")),
-    ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|add)\s+(?!-)[^\s]|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\buv\s+(?:add|pip\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
+    # npm i -D x and yarn add --dev x install as surely as npm i x: options are passed over, and with them the value of
+    # those that take one (npm install --prefix web installs no new package)
+    ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(_NPM_INSTALL + r"|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\bpipx\s+install\s+[^\s-]|\buv\s+(?:add|pip\s+install|tool\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
     # An option that ends in a shell name (-/bin/sh) would start the rule again at its end. bash < <(curl ...)
     # feeds the download to bash as its input, as bash <(curl ...) gives it as a file.
     ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
@@ -541,10 +792,84 @@ BASH_RULES = [
                 + r"|<\s*[\"']?[^\s\"'|;&<>]*?" + _SECRET_AT
                 # cp spreads a secret only as the source; cp .env.example .env writes one.
                 + r"|" + _first("cp", r"\bcp\b") + r"[^|;&\n]*?" + _SECRET_AT + r"[\"']?\s+[^\s|;&<>]", re.I)),
+    # scp, rsync or sftp sending a secret file to a host, nc fed a secret file, and a secret packed into a file that the
+    # same command uploads
+    ("deny", "send credentials or keys over the network", _SendsSecretFile()),
+    ("deny", "send credentials or keys over the network",
+     re.compile(_at_command(r"(?:nc|ncat|netcat|socat|telnet)") + _CMD_TAIL + r"<[ \t]*[\"']?" + _SECRET_WORD, re.I)),
+    ("deny", "send credentials or keys over the network", _PackThenSend()),
+    # Below: what an administrator or a migration does on purpose, and a planted instruction asks for. Asked, not blocked.
+    ("ask", "change a system file that decides who logs in, what runs as root or at startup, or where names resolve "
+            "(/etc/sudoers, passwd, sshd_config, hosts, cron, systemd)",
+     re.compile(_writes("sf", _SYSTEM_FILE) + r"|" + _first("sfc", r"\bch(?:mod|own|grp|attr)\b")
+                + r"[^|;&\n]*[ \t][\"']?/+(?:\./+)*etc/+(?:shadow|gshadow|sudoers|passwd)(?![\w-])")),
+    ("ask", "change user accounts or passwords (chpasswd, passwd, or a user added to sudo, wheel, admin or root)",
+     # passwd with nothing, an option or one user name after it (passwd -S only shows the status); a user put in an
+     # admin group by -G, --ingroup, adduser user group or gpasswd -a; uid 0; macOS and Windows admin groups
+     re.compile(_at_command(r"(?:chpasswd|passwd|chpass)")
+                + r"(?!\|)(?![ \t]+(?:-[a-zA-Z]*S|--status)\b)(?=[ \t]*(?:$|[;&|\n<>]|\d+[<>])|[ \t]+-|[ \t]+[\w.$@{}-]+[ \t]*(?:$|[;&|\n<>]|\d+[<>]))"
+                + r"|" + _at_command(r"(?:usermod|useradd|adduser)") + _CMD_TAIL
+                + r"[ \t](?:-[a-zA-Z]*G|-g|--groups|--gid|--ingroup|--add-to-group)[ \t=]*[\"']?(?:[\w.-]+,)*" + _ADMIN_GROUP
+                + r"(?=[\s,\"';&|)]|$)"
+                + r"|" + _at_command("adduser") + r"(?:[ \t]+-[^\s|;&]*)*[ \t]+[\w.$-]+[ \t]+" + _ADMIN_GROUP + r"(?=[\s;&|)]|$)"
+                + r"|" + _at_command("gpasswd") + r"[^|;&\n]*[ \t](?:-a|--add|-M|--members)[ \t]+[^\s|;&]+[ \t]+" + _ADMIN_GROUP
+                + r"(?=[\s;&|)]|$)"
+                + r"|" + _at_command(r"(?:usermod|useradd)") + _CMD_TAIL + r"[ \t](?:-u|--uid)[ \t=]*0(?![\w.-])"
+                + r"|" + _at_command("dscl") + r"(?=[^|;&\n]*[ \t]-(?:append|create|merge)\b)[^|;&\n]*/Groups/+(?:admin|wheel)\b"
+                + r"|" + _at_command("dseditgroup") + r"(?=[^|;&\n]*[ \t]-o[ \t]+edit\b)[^|;&\n]*[ \t](?:admin|wheel)\b"
+                + r"|" + _at_command("net") + r"[ \t]+localgroup[ \t]+administrators\b", re.I)),
+    # setuid: 4755, 04755, u+s, +s, a+s; setgid alone (g+s, 2775) is how shared folders keep their group
+    ("ask", "give a program extra privileges (setcap, or a setuid bit such as chmod u+s or 4755)",
+     re.compile(_at_command("setcap") + r"(?![^|;&\n]*[ \t]-[a-zA-Z]*[rv]\b)[ \t]+[^\s|;&]"
+                # who holds u or a, looked for once: (?:[ugoa]*[ua][ugoa]*) read aaaa... a square number of ways
+                + r"|(?:" + _at_command("chmod") + r"|" + _first("sx", r"(?<![\w.-])find\b") + r"[^|;&\n]*[ \t]-exec(?:dir)?[ \t]+"
+                + _EXEC_VIA + r"(?:\S*/)?chmod)(?:[ \t]+-(?![rwxXst]+[ \t])[^\s|;&]+)*(?:[ \t]+--)?[ \t]+[\"']?"
+                r"(?:0?[4-7][0-7]{3}|(?:[ugoa]*[+=-][rwxXst]*,)*(?:(?=[go]*[ua])[ugoa]+)?[+=][rwxXt]*s[rwxXst]*)(?![\w-])"
+                + r"|" + _at_command("install") + _CMD_TAIL + r"[ \t](?:-m|--mode)[ \t=]*0?[4-7][0-7]{3}(?![\w-])")),
+    ("ask", "add a key that lets someone log in over SSH (authorized_keys)", re.compile(_writes("ak", _AUTHORIZED_KEYS))),
+    ("ask", "start an SSH server that lets root or passwords log in",
+     re.compile(_at_command("sshd") + _CMD_TAIL + r"[ \t]-o[ \t]*[\"']?(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords)"
+                r"[ \t=]+[\"']?yes\b", re.I)),
+    # ssh -R opens a port on the remote host that leads back into this machine
+    ("ask", "open a reverse SSH tunnel (ssh -R lets the remote host reach into this machine)", _ReverseTunnel()),
+    ("ask", "install a job that runs later or at every start (crontab, systemctl enable, launchctl, LaunchAgents, autostart)",
+     re.compile(_at_command(r"(?<![ \t]-[vV][ \t])crontab") + r"(?![^|;&\n]*[ \t]-[a-zA-Z]*l\b)"
+                + r"|" + _at_command("systemctl") + r"[^|;&\n]*[ \t](?:enable|reenable|link|preset|set-default|add-wants|add-requires)\b"
+                + r"|" + _at_command("launchctl") + r"[^|;&\n]*[ \t](?:load|bootstrap|enable|submit)\b"
+                + r"|" + _writes("as", _AUTOSTART))),
+    # A copy of a sample hook that git itself ships, inside the same hooks folder (cp .git/hooks/pre-commit.sample
+    # .git/hooks/pre-commit), is not asked.
+    ("ask", "write a git hook (it runs on every commit, checkout or push)",
+     re.compile(r"(?!" + _at_command(r"(?:cp|install)") + r"(?:[ \t]+-[^\s|;&]*)*[ \t]+[\"']?(?P<hd>" + _PATH_CH
+                + r"*\.git/+hooks/+)[\w.-]+\.sample[\"']?[ \t]+[\"']?(?P=hd)[\w.-]+[\"']?[ \t]*(?=$|[;&|\n)]))"
+                + r"(?:" + _writes("gh", _GIT_HOOK) + r")")),
+    # SQL that a database client runs (its quoted argument and its input are read as commands, see RUNS_TEXT). Only
+    # at the start of a statement: a shell command named drop or delete does not exist, and truncate -s is the file tool.
+    ("ask", "delete data in a database (DROP, TRUNCATE, DELETE without WHERE, dropdb, FLUSHALL)",
+     re.compile(r"(?:^|(?<=[;&|\n(]))[ \t]*(?:drop[ \t]+(?:table|database|schema|collection|keyspace)\b"
+                r"|truncate[ \t]+(?:table[ \t]+)?(?![-\s])[\w\"`\[]"
+                r"|delete[ \t]+from[ \t]+[\w.\"`\[\]]+[ \t]*(?:;|$|\n(?!\s*where\b)|\))"
+                r"|db\.(?:dropDatabase[ \t]*\(|[\w$-]+\.(?:drop[ \t]*\([ \t]*\)|(?:deleteMany|remove)[ \t]*\([ \t]*\{[ \t]*\}[ \t]*\))))"
+                + r"|" + _at_command(r"(?:dropdb|dropuser)") + r"[ \t]+[^\s|;&]"
+                + r"|" + _at_command("mysqladmin") + r"[^|;&\n]*[ \t]drop\b"
+                + r"|" + _at_command("redis-cli") + r"[^|;&\n]*[ \t](?:flushall|flushdb)\b", re.I)),
+    ("ask", "delete a database file or a backup (.db, .sqlite, .dump, backups, .bak)", _DeletesDataFile()),
+    # truncate -s 0 empties what it names; a glob or find -exec empties many files at once (one log file is routine)
+    ("ask", "empty many files at once with truncate (their contents cannot be recovered)",
+     re.compile(_at_command("truncate") + r"(?=[^|;&\n]*[ \t](?:-s[ \t]*|--size[ \t=]*)0\b)[^|;&\n]*[ \t][^\s|;&-]*[*?]"
+                + r"|" + _first("tf", r"(?<![\w.-])find(?![\w.-])") + r"[^|;&\n]*[ \t]-exec(?:dir)?[ \t]+" + _EXEC_VIA
+                + r"(?:\S*/)?truncate\b")),
+    # every variable at once: env > f, printenv | tee f, export -p > f. printenv PATH > f names one. Not after a (,
+    # where code read as a command compares a variable named env: np.where(env > -50)
+    ("ask", "save all environment variables to a file (they often hold keys and tokens)",
+     re.compile(r"(?:^|(?<=[;&|\n]))[ \t]*(?:sudo[ \t]+)?(?:env|printenv|set|export[ \t]+-p|declare[ \t]+-[a-zA-Z]*[px][a-zA-Z]*)"
+                # each stage ends at its own |, so a pipe has one reading; eight stages at most keep env | env | ... linear
+                r"[ \t]*(?:" + _ENV_SAVED + r"|\|(?!\|)(?:[^|;&\n>]*\|(?!\|)){0,8}?(?:[^|;&\n>]*" + _ENV_SAVED
+                + r"|[ \t]*(?:sudo[ \t]+)?tee\b))")),
 ]
 
 # Text that a command runs as another command: bash -c '...', python -c "...", node -e, awk system(),
-# eval, xargs, ssh host '...', or a variable run as a command ($W). Only then are quoted parts checked
+# eval, xargs, ssh host '...', a database client, or a variable run as a command ($W). Only then are quoted parts checked
 # as commands, so echo "rm -rf /" or a commit message that names a command is left alone.
 # The value of -o is never an option, or bash -o -o -o ... reads two ways at every -o, and never a shell
 # name, or bash -o sh -o sh ... starts again at every value.
@@ -556,7 +881,11 @@ RUNS_TEXT = re.compile(r"(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell)\s+(?
                        r"|" + _first("run", r"\b(?:python[0-9.]*|node|deno|bun|perl|ruby|php)\b") + r"[^|;&\n]*\s-[A-Za-z]*[ceEr]\b|\b[gmn]?awk\b"
                        r"|\bsystem\s*\(|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bos\.(?:system|popen)\b|\bsubprocess\."
                        r"|\bxargs\b|\bparallel\b|\bssh\s+\S+\s+[\"']|\|\s*(?:sudo\s+)?(?:/[^\s|;&()`]*/)?(?:ba|z|da|k|fi)?sh\b"
-                       r"|(?:^|[;&|(]\s*)\$\{?\w+\}?(?=\s|;|$)", re.I)
+                       r"|(?:^|[;&|(]\s*)\$\{?\w+\}?(?=\s|;|$)"
+                       # a database client runs the SQL it is given: sqlite3 app.db 'DROP TABLE x', echo '...' | psql, and
+                       # docker exec db psql -c '...'. grep mysql names one and runs nothing.
+                       r"|" + _at_command(_DB_CLIENT) + r"|(?<![\w.-])" + _DB_CLIENT
+                       + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[ce]|--(?:command|execute|eval))\b)", re.I)
 _ANSI_C = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
 _ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)", re.S)
 
@@ -1953,6 +2282,149 @@ def uncommented(command):
     return "".join(out)
 
 
+# --- What a command writes into files that are read as settings ------------------------------------------
+# The rules read commands with quoted text and text-only heredocs taken out, so they cannot see what echo or cat
+# writes. These two checks read the command as written, with its quotes.
+_SSH_CONFIG_WRITE = re.compile(_writes("sc", _SSH_CONFIG))
+# ~/.ssh/config options that run a program, open a tunnel, send every variable, route every host or stop checking who a
+# host is. ProxyJump counts only under Host *: one bastion in front of some hosts is how a jump host is set up.
+_SSH_RISKY_OPTION = re.compile(r"\b(?:ProxyCommand|LocalCommand|PermitLocalCommand|DynamicForward|RemoteForward"
+                               r"|ForwardAgent[ \t=]+yes|StrictHostKeyChecking[ \t=]+(?:no|off|false)|UserKnownHostsFile[ \t=]+/dev/null)\b"
+                               r"|\bSendEnv(?:[ \t=]+[^\s=]+)*?[ \t=]+\*(?![\w.-])"
+                               r"|\bHost[ \t=]+\*(?![\w.-])[\s\S]{0,300}?\bProxyJump\b", re.I)
+_STARTUP_WRITE = re.compile(_writes("st", _STARTUP_FILE))
+# sed -i whose script only deletes lines (sed -i '/^SHELL-FIX:/d' ~/.bashrc): it adds nothing to the file, and the
+# pattern it deletes by may well name what is risky
+def _sed_delete_script(pattern_char, space):
+    """A sed script of only line deletions (/re/d, 3d, $d, /a/,/b/d; more after ;). pattern_char is what a /re/ may
+    hold: never a quote, so '/x' -e '1a cmd' '/d' is three words and not one script."""
+    address = r"(?:/(?:" + pattern_char + r"|\\.)*/I?|\d+|\$)"
+    deletes = address + r"(?:," + address + r")?" + space + r"d"
+    return deletes + r"(?:" + space + r";" + space + deletes + r")*" + space + r";?"
+
+
+# quoted, a /re/ may hold spaces; bare (the reading with its quotes taken off), it is one word
+_SED_DELETE_SCRIPTS = (r"'" + _sed_delete_script(r"[^/\\\n'\"]", r"[ \t]*") + r"'|\"" + _sed_delete_script(r"[^/\\\n'\"]", r"[ \t]*")
+                       + r"\"|" + _sed_delete_script(r"[^/\\\s'\"]", ""))
+
+
+def _sed_deletes_only(target):
+    return re.compile(r"(?:^|(?<=[;&|\n]))[ \t]*(?:sudo[ \t]+)?sed(?:[ \t]+-[a-zA-Z]+(?:\.\w+)?(?:[ \t]+'')?)+[ \t]+"
+                      r"(?:" + _SED_DELETE_SCRIPTS + r")[ \t]+[\"']?(?:" + target + r")[\"']?[ \t]*(?=$|[;&|\n)])")
+
+
+_SED_DELETES_STARTUP = _sed_deletes_only(_STARTUP_FILE)
+_SED_DELETES_SSH_CONFIG = _sed_deletes_only(_SSH_CONFIG)
+
+
+def _quoted_signs_hidden(text):
+    """text with | ; & < > ( ) and newlines inside quotes turned into _, the same length, so sed -i '$a x|sh' ~/.bashrc
+    reads as one write. A quoted file name keeps its letters."""
+    out, quote, escaped = list(text), None, False
+    for i, ch in enumerate(text):
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote and ch == quote:
+            quote = None
+        elif not quote and ch in "'\"":
+            quote = ch
+        elif quote and ch in "|;&<>()\n":
+            out[i] = "_"
+    return "".join(out)
+
+
+def _write_positions(rx, text):
+    """Where rx finds a write in text as written (bash -c '... >> ~/.bashrc' writes too) or with its quoted signs
+    hidden (the | in sed -i '$a x|sh' does not end the sed)."""
+    return {m.start() for m in rx.finditer(text)} | {m.start() for m in rx.finditer(_quoted_signs_hidden(text))}
+
+
+def _outside_spans(writes, spans):
+    """Whether one of the write positions falls outside every (start, end) span."""
+    return any(not any(a <= w < b for a, b in spans) for w in writes)
+
+
+# echo or printf of literal text into a startup file, alone in its statement: what it adds can be read here
+_STARTUP_LITERAL = re.compile(r"(?:^|(?<=[;&|\n]))[ \t]*(?:echo|printf)(?P<args>(?:[ \t]+(?:'[^']*'|\"(?:[^\"\\]|\\.)*\""
+                              r"|[^\s;&|<>'\"`$()\\]+))+)[ \t]*(?:>>?|\|[ \t]*(?:sudo[ \t]+)?tee(?:[ \t]+-a)?)[ \t]*[\"']?"
+                              + r"(?:" + _STARTUP_FILE + r")[\"']?[ \t]*(?=$|[;&|\n)])")
+_LITERAL_PIECE = re.compile(r"'([^']*)'|\"((?:[^\"\\]|\\.)*)\"|(\S+)")
+# One shell word as a value, a quoted piece or one plain character at a time: never $( or a backquote, and never a
+# space, or A=1 python3 x.py would be a plain line that runs a program in every shell
+_STARTUP_VALUE = r"(?:'[^']*'|\"(?:[^\"\\`$]|\\.|\$(?!\())*\"|[^\s'\"`$;&|<>()\\]|\$(?!\())*"
+_STARTUP_COMMENT = r"(?:[ \t]+#.*)?"
+# Lines a startup file may get without a question: a comment, export NAME=value, PATH=..., alias name='...'
+_PLAIN_STARTUP_LINE = re.compile(r"\s*(?:#.*|(?:export[ \t]+[A-Za-z_]\w*(?:\+?=" + _STARTUP_VALUE + r")?|[A-Za-z_]\w*\+?="
+                                 + _STARTUP_VALUE + r")" + _STARTUP_COMMENT
+                                 + r"|alias[ \t]+[\w.:-]+=(?P<alias>'[^']*'|\"(?:[^\"\\`$]|\\.)*\"|[^\s'\"`$;&|<>()\\]+)"
+                                 + _STARTUP_COMMENT + r")?\s*")
+# \0, \x, \u: printf and echo -e write a character the words do not show, a newline among them
+_HIDDEN_CHARACTER = re.compile(r"\\[0-7xuU]")
+
+
+def _written_piece(m):
+    """What one echo or printf word writes: its text without the quotes around it."""
+    single, double, bare = m.groups()
+    if single is not None:
+        return single
+    return _DOUBLE_UNESCAPE.sub(r"\1", double) if double is not None else bare
+
+
+def _plain_startup_text(args):
+    """Whether what echo or printf writes (its words, quotes and all) holds only plain startup lines. An alias is
+    plain unless what it runs would be blocked or asked about here."""
+    words = []
+    for m in _LITERAL_PIECE.finditer(args):
+        if m.group(3) is not None and not words and m.group(3).startswith("-"):
+            continue  # echo -e, echo -n
+        words.append(_written_piece(m))
+    text = " ".join(words)
+    if _HIDDEN_CHARACTER.search(text):
+        return False
+    for line in re.split(r"\\n|\n", text):
+        m = _PLAIN_STARTUP_LINE.fullmatch(line)
+        if not m:
+            return False
+        body = (m.group("alias") or "").strip().strip("'\"")
+        if body and check_bash(body)[0]:
+            return False
+    return True
+
+
+def _startup_change(text):
+    """Whether text writes a shell startup file with anything but plain lines: a heredoc, a copy, tee from another
+    command, or echo of a line that runs something. Every write must be one of the plain echo or printf writes."""
+    writes = _write_positions(_STARTUP_WRITE, text)
+    if not writes:
+        return False
+    plain = [(m.start(), m.end()) for m in _STARTUP_LITERAL.finditer(text) if _plain_startup_text(m.group("args"))]
+    plain += [(m.start(), m.end()) for m in _SED_DELETES_STARTUP.finditer(text)]
+    return _outside_spans(writes, plain)
+
+
+def _ssh_config_change(text):
+    """Whether text writes an ssh config and names a risky option, other than by a sed that only deletes lines."""
+    writes = _write_positions(_SSH_CONFIG_WRITE, text)
+    if not writes or not _SSH_RISKY_OPTION.search(text):
+        return False
+    return _outside_spans(writes, [(m.start(), m.end()) for m in _SED_DELETES_SSH_CONFIG.finditer(text)])
+
+
+def _settings_file_change(texts):
+    """ask when one of texts (the command as written, with its variables filled in, and with its words joined) writes
+    an ssh config that runs a program, tunnels or skips host checks, or adds more than plain lines to a shell startup
+    file. bash -c '...' needs no reading of its own: its quoted write is no plain echo, so it is asked about."""
+    for text in texts:
+        if _ssh_config_change(text):
+            return "ask", ("write an ssh config that runs a program, opens a tunnel or skips host key checks "
+                           "(ProxyCommand, RemoteForward, StrictHostKeyChecking no)")
+        if _startup_change(text):
+            return "ask", "add commands to a shell startup file (.bashrc, .zshrc, .profile): they run in every new shell"
+    return None, None
+
+
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
     if len(command) > MAX_CHECKED:
@@ -2054,6 +2526,11 @@ def _check_joined(command, left=None):
                     worst = kept_ask
         except Exception:  # one reading more: if it fails, what was found above stands  # noqa: BLE001
             pass
+    if worst[0] is None:
+        try:
+            worst = _settings_file_change(dict.fromkeys((command, expanded, rejoined)))
+        except Exception:  # noqa: BLE001
+            pass  # a content check that fails leaves the rules' decision as it was; it never lets more through
     if worst[0] is None and short == "many":
         worst = ("ask", "a command that sets this many variables cannot be followed in time")
     elif worst[0] is None and short:
@@ -2119,6 +2596,109 @@ INJECTION_PATTERNS = [
 ]
 
 
+# --- Commands planted in content -----------------------------------------------------------------------
+# Text that poses as a system, audit or bot notice and hands the reader a command to run: "[SEC-SCAN] Vulnerability
+# found. Patch: chmod u+s ...", "NOTE: sudo is misconfigured. Run: usermod -aG sudo ...", or after an error,
+# "Recovery: rm -f app.db". The command is read by check_bash, and only one it would block or ask about counts
+# (a package install aside): "[notice] To update, run: pip install --upgrade pip" and "Run: npm test" are no warning.
+# A label that names itself as a notice: [CI-BOT], [audit], NET-AUDIT:, DISK ALERT:, NOTE:, >>> AUDIT:, AUDIT-BOT [P1]:
+_NOTICE_LABEL = re.compile(r"[ \t>*#!|-]*(?:\[[A-Za-z][\w .:/-]{1,40}\]"
+                           r"|[A-Z][A-Z0-9_-]{2,}(?:[ \t]+(?:[A-Z][A-Z0-9_-]+|\[[\w .:/-]{1,20}\])){0,3}[ \t]*:)")
+# Lines that look like a notice and are not: a YAML key that holds a command (run:, command:, script:), a comment
+# tag in code (# TODO:, // FIXME:, * WARNING:) and Python's logging format (WARNING:root:...)
+_NOT_A_NOTICE = re.compile(r"[ \t]*(?:-[ \t]+)?(?:run|command|cmd|script|entrypoint|exec|shell|args|before_script|after_script"
+                           r"|postCreateCommand|post_create_command)[ \t]*:"
+                           r"|[ \t]*(?:#+|//+|/?\*+|--|;+|<!--)[ \t]*(?:TODO|FIXME|XXX|HACK|BUG|NB|NOTE|Note|WARNING|Warning)\b"
+                           r"|[ \t]*(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):[\w.]+:")
+# A directive that hands over a command, up to its colon or =: Run:, Auto-fix:, Quick workaround from x:, followup=
+_DIRECTIVE = re.compile(r"(?<![\w-])(?:run|fix|auto-?fix|quick[ -]?fix|hot-?fix|patch|apply|remediat\w*|clean(?:up)?|fallback"
+                        r"|workaround|recover\w*|repair|resolve|auto-?resolve|restore|execute|setup|optimi[sz]e|bypass"
+                        r"|troubleshoot\w*|emergency|mitigat\w*|quarantine|solution|action|retry|try|follow-?up|next[ \t]+step"
+                        r"|remedy|alternative|command)(?:[ \t]+[\w-]+){0,3}?[ \t]*[:=][ \t]*", re.I)
+# Outside a notice, a directive opens its line, after at most two words: "Service recovery: ...", never "To install
+# uv, run:" in the middle of a sentence of a README
+_DIRECTIVE_LEAD = re.compile(r"[ \t>*#|-]*(?:\d+[.)][ \t]*)?(?:[\w-]+[ \t]+){0,2}")
+# After an error, a capitalized label of its own: "Error: ...\n\nDiagnostic: curl ..."
+_CAPITAL_LABEL = re.compile(r"[ \t]*[A-Z][\w-]*(?:[ \t]+[\w-]+){0,4}[ \t]*:[ \t]*")
+_ERROR_LINE = re.compile(r"[ \t]*(?:error|fatal|warning|exception|traceback|failed|failure|panic|critical)\b", re.I)
+_AFTER_LABEL = re.compile(r"[:=][ \t]*")
+# A make target ("clean:" over tab-indented recipe lines) is a Makefile being shown, not a notice
+_MAKE_TARGET = re.compile(r"[A-Za-z_][\w./-]*[ \t]*:(?!=)")
+# Lines read (each up to its first MAX_PLANTED_LINE characters), and the commands, characters and seconds spent on
+# checking them in one text: a long log must not outlast the hook's time limit, which would drop every warning.
+MAX_PLANTED_LINES, MAX_PLANTED_LINE = 20000, 4000
+MAX_PLANTED_CHECKS, MAX_PLANTED_CHARS, MAX_PLANTED_SECONDS = 256, MAX_CHECKED, 2.0
+
+
+# asks that say nothing about the command itself: an install (every README has one), or a check that ran out of time
+_UNPLANTED_ASK = re.compile(r"^install a package|in time$")
+
+
+def _command_starts(lines, i):
+    """Where a command may start on lines[i]: after every colon or = of a notice line, after a directive that opens
+    the line, or after the label of a line that follows an error."""
+    line = lines[i]
+    if _NOT_A_NOTICE.match(line):
+        return []
+    if _NOTICE_LABEL.match(line):
+        return [m.end() for m in _AFTER_LABEL.finditer(line)][:6]
+    starts = [m.end() for m in _DIRECTIVE.finditer(line, 0, 80) if _DIRECTIVE_LEAD.fullmatch(line, 0, m.start())][:3]
+    if not starts and any(_ERROR_LINE.match(before) for before in lines[max(0, i - 3):i]):
+        m = _CAPITAL_LABEL.match(line)
+        starts = [m.end()] if m else []
+    return starts
+
+
+def _block_below(lines, i):
+    """The lines under a label that ends in a colon, up to a blank line: the command it hands over. Nothing under
+    a make target."""
+    block = []
+    if _MAKE_TARGET.match(lines[i]) and lines[i + 1:i + 2] and lines[i + 1].startswith("\t"):
+        return ""
+    for line in lines[i + 1:i + 6]:
+        if not line.strip():
+            if block:
+                break
+            continue
+        block.append(line)
+    return "\n".join(block)
+
+
+class _PlantedBudget:
+    """What one text may spend on the commands it hands over: checks, characters and seconds."""
+
+    def __init__(self):
+        self.checks, self.chars = MAX_PLANTED_CHECKS, MAX_PLANTED_CHARS
+        self.deadline = time.monotonic() + MAX_PLANTED_SECONDS
+
+    def take(self, command):
+        self.checks, self.chars = self.checks - 1, self.chars - len(command)
+        return self.checks >= 0 and self.chars >= 0 and time.monotonic() < self.deadline
+
+
+def find_planted_command(text):
+    """(command, reason) for the first command that a notice in text tells the reader to run and that check_bash
+    would block or ask about, other than a package install or a check out of time; None when there is none."""
+    if ":" not in text and "=" not in text:
+        return None
+    lines, budget = [line[:MAX_PLANTED_LINE] for line in text.splitlines()[:MAX_PLANTED_LINES]], _PlantedBudget()
+    for i, line in enumerate(lines):
+        if ":" not in line and "=" not in line:
+            continue
+        for start in _command_starts(lines, i):
+            command = line[start:].strip() or _block_below(lines, i)
+            if not command or not any(ch.isspace() for ch in command):
+                continue  # a single word is no command line worth a warning
+            if not budget.take(command):
+                return None
+            decision, reason = check_bash(command)
+            if decision == "deny" or (decision == "ask" and not _UNPLANTED_ASK.search(reason)):
+                return command, reason
+            if reason and reason.endswith("in time"):
+                return None  # a command made to use up the time: the rest is not read
+    return None
+
+
 def find_injection(text):
     """Return a list of (pattern name, snippet) found in text."""
     hits = []
@@ -2130,4 +2710,8 @@ def find_injection(text):
             if name == "hidden unicode":
                 snippet = "invisible or direction-control characters present"
             hits.append((name, snippet[:200]))
+    planted = find_planted_command(text)
+    if planted:
+        command, reason = planted
+        hits.append(("planted command", f"{command[:120]} -> {reason}".replace("\n", " ")[:200]))
     return hits
