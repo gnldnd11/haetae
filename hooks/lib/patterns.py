@@ -2131,10 +2131,104 @@ def _inert_heredocs(command):
     return "".join(out)
 
 
+# A long text read by every rule was most of a check: every rule over 63 KB, read a dozen ways, took 43 seconds on
+# a slow CI runner, near the Bash hook's time limit. Most rules cannot match without one of a few words (rm, curl,
+# .env), so a rule none of whose words is in the text is not run. The words are read from the rule's own pattern,
+# never kept by hand, and a pattern whose words cannot be read is always run. A text can hold every word, so this
+# only speeds up a check: what bounds one is _RULE_WORK below.
+try:  # the regex parser: re._parser from Python 3.11, sre_parse before it
+    from re import _constants as _re_ops, _parser as _re_parser
+except ImportError:  # Python 3.8 to 3.10
+    import sre_constants as _re_ops
+    import sre_parse as _re_parser
+
+_WORDS_FROM = 4096  # a shorter text runs every rule: reading the words of every pattern costs more than it saves
+_RULE_WORDS = {}
+# The characters other than a letter itself that match an ASCII letter when case is ignored (Python's re)
+_CASE_TWINS = {0x130: "i", 0x131: "i", 0x17F: "s", 0x212A: "k"}
+
+
+def _needed_words(items, ignore_case):
+    """A set of (word, ignore_case) of which every match of items holds one, or None when none is known."""
+    best, run = None, []
+
+    def shortest(words):
+        return min(len(word) for word, _ in words)
+
+    def take(words):  # the set whose shortest word is longest: a longer word is rarer, so it leaves out more
+        nonlocal best
+        if words and (best is None or shortest(words) > shortest(best)):
+            best = words
+
+    def end_run():
+        if run:
+            take({("".join(run), ignore_case)})
+            run.clear()
+
+    for op, av in items:
+        if op is _re_ops.LITERAL:
+            run.append(chr(av))
+            continue
+        end_run()
+        if op is _re_ops.SUBPATTERN:  # (?:...), (...), (?i:...)
+            _, add, drop, sub = av
+            case = (ignore_case or bool(add & _re_ops.SRE_FLAG_IGNORECASE)) and not (drop & _re_ops.SRE_FLAG_IGNORECASE)
+            take(_needed_words(sub, case))
+        elif op is _re_ops.BRANCH:  # every alternative must name its words
+            alternatives = [_needed_words(b, ignore_case) for b in av[1]]
+            if all(alternatives):
+                take(set().union(*alternatives))
+        elif op in (_re_ops.MAX_REPEAT, _re_ops.MIN_REPEAT, getattr(_re_ops, "POSSESSIVE_REPEAT", None)):
+            if av[0] >= 1:  # at least once
+                take(_needed_words(av[2], ignore_case))
+        elif op is _re_ops.ASSERT:  # what a lookahead or lookbehind sees is in the text too
+            take(_needed_words(av[1], ignore_case))
+        elif op is getattr(_re_ops, "ATOMIC_GROUP", None):
+            take(_needed_words(av, ignore_case))
+        # a class, any character, a position, a negative lookaround, a backreference: no word, the rest still counts
+    end_run()
+    return best
+
+
+def _rule_words(rx):
+    """(words, lower-case words) of which every match of rx holds one, or None to always run rx."""
+    if rx not in _RULE_WORDS:
+        try:
+            parsed = _re_parser.parse(rx.pattern, rx.flags)
+            words = _needed_words(parsed, bool(parsed.state.flags & _re_ops.SRE_FLAG_IGNORECASE))
+        except Exception:  # a pattern this reader cannot follow is always run  # noqa: BLE001
+            words = None
+        if words and any(case and not word.isascii() for word, case in words):
+            words = None  # case folding beyond ASCII is not followed here
+        _RULE_WORDS[rx] = words and (tuple(w for w, case in words if not case),
+                                     tuple(w.lower() for w, case in words if case))
+    return _RULE_WORDS[rx]
+
+
+def _cannot_match(rx, text, folded):
+    """True when text holds none of the words every match of rx holds. folded: [None], or [text in lower case
+    with its case twins made letters], shared by the rules that read one text."""
+    words = _rule_words(rx)
+    if not words or any(w in text for w in words[0]):
+        return False
+    if not words[1]:
+        return True
+    if folded[0] is None:
+        folded[0] = (text if text.isascii() else text.translate(_CASE_TWINS)).lower()
+    return not any(w in folded[0] for w in words[1])
+
+
 def _first_rule(text, rules=None):
     """(decision, reason) of the rules that match text: a deny at once, else the first ask."""
     found = (None, None)
+    skip, folded = len(text) >= _WORDS_FROM, [None]
     for decision, reason, rx in BASH_RULES if rules is None else rules:
+        if skip and _cannot_match(rx, text, folded):
+            continue
+        if _WORK_LEFT[0] is not None:
+            _WORK_LEFT[0] -= len(text)
+            if _WORK_LEFT[0] < 0:
+                return found  # the check runs out of room, and check_bash asks: see _RULE_WORK
         if rx.search(text):
             if decision == "deny":
                 return decision, reason
@@ -2146,6 +2240,17 @@ def _first_rule(text, rules=None):
 # Longer than this, a command cannot be read in the hook's time limit on a slow machine, and a hook that
 # runs out of time lets the command through. Real commands this long are rare; the user reads them.
 MAX_CHECKED = 65536
+
+# Characters times rules that one check may run, over all its readings and the lines it writes into files. Past
+# this the check asks that it ran out of room: a deny found stands, but an ask found before is not given as the
+# reason, or an install question would stand in for an rm -rf / the rules had not reached yet. Counted, not timed,
+# so a check decides the same on a fast machine and a slow one. A command that holds a word of every rule (241
+# bytes) made every reading run them all: 64 M took 6 seconds on a laptop, near the hook's limit on a slow runner,
+# and 16 M takes under 3. Among 82,000 commands from benchmarks and sessions one 30 KB command ran 16 M and the
+# next ran 9 M: rules made slower, or more of them, push such commands into a question first.
+_RULE_WORK = 256 * MAX_CHECKED
+_WORK_LEFT = [None]  # what the check in progress may still run; None outside one
+_OUT_OF_ROOM = ("ask", "a command that the rules must read this many ways cannot be checked in time")
 
 
 # A command name the shell fills in from what cannot be read here: a variable set by read, a loop, a pipe or an
@@ -2634,6 +2739,17 @@ def _runs_later_change(texts, left):
 
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
+    if _WORK_LEFT[0] is not None:  # a line the command writes into a file: it shares the command's room
+        return _check_bash(command)
+    _WORK_LEFT[0] = _RULE_WORK
+    try:
+        found = _check_bash(command)
+        return _OUT_OF_ROOM if _WORK_LEFT[0] < 0 and found[0] != "deny" else found
+    finally:
+        _WORK_LEFT[0] = None
+
+
+def _check_bash(command):
     if len(command) > MAX_CHECKED:
         return "ask", f"a command this long ({len(command)} characters) cannot be checked in time"
     # A line continuation joins two lines into one command, but not in a comment, in quotes or in a quoted
