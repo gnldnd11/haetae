@@ -100,8 +100,12 @@ class Table(unittest.TestCase):
         self.assertIn("…", out)
 
 
+# What a review writes for each F-nn beyond the basics (haetae.REVIEW_FIELDS)
+TOLD = {"impact": "Any user reads another user's record.", "verify": "GET /api/x/1 as user-b returns 404."}
+
+
 def finding(**over):
-    f = {"id": "F-01", "severity": "high", "title": "t", "location": {"file": "a.py", "line": 1}, "cwe": "CWE-639",
+    f = {"id": "F-01", "severity": "high", "title": "t", "location": {"file": "a.py", "line": 1}, "cwe": "CWE-639", **TOLD,
          "repro": {"method": "GET", "path": "/api/x/1", "as": "user-a", "expect_vulnerable": [200], "expect_fixed": [404]}}
     f.update(over)
     return {"findings": [f]}
@@ -234,7 +238,7 @@ class Validate(unittest.TestCase):
         self.assertTrue(haetae.validate(finding(kisa="IDOR")))
         self.assertTrue(haetae.validate(finding(kisa="K2-07", cwe="CWE-359")))  # 359 is under no KISA item
         # Saved findings from an older version still turn into a report.
-        self.assertEqual(haetae.validate(finding(kisa="K3-02"), check_kisa=False), [])
+        self.assertEqual(haetae.validate(finding(kisa="K3-02"), strict=False), [])
         for ok in ("K2-02", "-", None, "K2-02 부적절한 인가"):
             with self.subTest(ok):
                 self.assertEqual(haetae.validate(finding(kisa=ok)), [])
@@ -418,8 +422,8 @@ class ReportAndRepro(InTempDir):
 
     def test_merge_fills_defaults(self):
         # a review may leave out source, status and confidence, and a clean folder has no findings at all
-        bare = {"findings": [{"id": "F-01", "severity": "low", "title": "t", "location": {"file": "a.py", "line": 1}, "cwe": "CWE-79"},
-                             {"id": "F-02", "severity": "low", "title": "u", "location": {"file": "b.py", "line": 2}, "cwe": "CWE-79"}]}
+        bare = {"findings": [{"id": "F-01", "severity": "low", "title": "t", "location": {"file": "a.py", "line": 1}, "cwe": "CWE-79", **TOLD},
+                             {"id": "F-02", "severity": "low", "title": "u", "location": {"file": "b.py", "line": 2}, "cwe": "CWE-79", **TOLD}]}
         for data in (bare, dict(bare, coverage={"files": 2, "read": 2, "unread": []}),
                      {"findings": [], "coverage": {"files": 4, "read": 4, "unread": []}}):
             with open("r.json", "w", encoding="utf-8") as fh:
@@ -431,9 +435,9 @@ class ReportAndRepro(InTempDir):
                     self.assertEqual((f["source"], f["status"], f["confidence"]), ("review", "open", "suspected"))
 
     def test_merge_names_joined_findings(self):
-        data = {"findings": [{"id": "F-01", "severity": "high", "location": {"file": "a.ts", "line": 3}, "cwe": "CWE-639",
+        data = {"findings": [{"id": "F-01", "severity": "high", "location": {"file": "a.ts", "line": 3}, "cwe": "CWE-639", **TOLD,
                               "title": "Review update has no ownership check and accepts operator objects as _id"},
-                             {"id": "F-02", "severity": "high", "location": {"file": "a.ts", "line": 9}, "cwe": "CWE-89",
+                             {"id": "F-02", "severity": "high", "location": {"file": "a.ts", "line": 9}, "cwe": "CWE-89", **TOLD,
                               "title": "Search keyword goes straight into SQL"}]}
         with open("r.json", "w", encoding="utf-8") as fh:
             json.dump(data, fh)
@@ -452,7 +456,7 @@ class ReportAndRepro(InTempDir):
         with open("server.ts", "w", encoding="utf-8") as fh:
             fh.write("for (const m of models) {\n  const r = finale.resource({ model: m })\n"
                      + "\n" * 8 + "  r.create.send.before((req, res, ctx) => {\n    return ctx.continue\n  })\n}\n")
-        base = {"severity": "high", "cwe": "CWE-915"}
+        base = {"severity": "high", "cwe": "CWE-915", **TOLD}
         data = {"findings": [
             dict(base, id="F-01", title="Role taken from the request at registration", location={"file": "server.ts", "line": 1},
                  evidence="r.create.send.before((req, res, ctx) => {\n  return ctx.continue"),
@@ -472,7 +476,7 @@ class ReportAndRepro(InTempDir):
         with open("index.js", "w", encoding="utf-8") as fh:
             fh.write('module.exports = (app, h) => {\n  app.get("/allocations/:userId", isLoggedIn, h.displayAllocations);\n'
                      '  router.post("/benefits", h.updateBenefits);\n  const userId = req.params.userId;\n};\n')
-        base = {"severity": "high", "location": {"file": "index.js", "line": 2}}
+        base = {"severity": "high", "location": {"file": "index.js", "line": 2}, **TOLD}
         data = {"findings": [
             dict(base, id="F-01", cwe="CWE-639", title="Allocations of any user id"),
             dict(base, id="F-02", cwe="CWE-862", title="Benefits update has no admin check", location={"file": "index.js", "line": 3}),
@@ -612,7 +616,7 @@ class ReviewPlan(InTempDir):
 
     @staticmethod
     def finding(file, line, cwe="CWE-639", severity="high", fid="F-01"):
-        return {"id": fid, "severity": severity, "title": "t", "location": {"file": file, "line": line}, "cwe": cwe}
+        return {"id": fid, "severity": severity, "title": "t", "location": {"file": file, "line": line}, "cwe": cwe, **TOLD}
 
     def test_plan_orders_and_leaves_out(self):
         rc, out = run("plan", "--max-bytes", "60", "--lang", "en")
@@ -1035,7 +1039,8 @@ class Commands(unittest.TestCase):
     def test_command_files(self):
         d = os.path.join(ROOT, "commands")
         names = sorted(os.listdir(d))
-        self.assertEqual(names, ["audit-config.md", "deps.md", "fix.md", "report.md", "repro.md", "review.md", "scan.md", "threat-model.md", "verify.md"])
+        self.assertEqual(names, ["audit-config.md", "deps.md", "export.md", "fix.md", "handoff.md", "report.md", "repro.md",
+                                 "review.md", "scan.md", "threat-model.md", "verify.md"])
         for name in names:
             text = read(os.path.join(d, name))
             with self.subTest(name):
@@ -1052,7 +1057,8 @@ class Commands(unittest.TestCase):
                 self.assertLess(len(desc) + len(when.group(1)), 1536)
                 self.assertNotRegex(head, r"(?m)^disable-model-invocation: true")
                 for sub in re.findall(r'scripts/haetae" (\w+)', text):
-                    self.assertIn(sub, ("scan", "show", "validate", "merge", "plan", "report", "repro", "verify", "deps", "audit", "mark"))
+                    self.assertIn(sub, ("scan", "show", "validate", "merge", "plan", "report", "repro", "verify", "deps", "audit", "mark",
+                                        "export", "handoff"))
 
     def test_launcher(self):
         bash = haetae.find_bash()

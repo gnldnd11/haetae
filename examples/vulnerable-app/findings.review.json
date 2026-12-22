@@ -23,7 +23,9 @@
       "description": "GET /api/orders/{id} 는 로그인만 확인하고 주문 주인을 확인하지 않아요. user-a 로 user-b 의 주문 2번을 읽을 수 있어요.",
       "evidence": "return self.send(200, {\"id\": row[0], \"item\": row[2], \"card\": card})",
       "abuse": "user-a 토큰으로 GET /api/orders/2 를 보내면 user-b 의 카드번호가 나와요.",
+      "impact": "로그인한 사용자 누구나 주문 번호만 바꿔 다른 사람의 주문과 카드번호 전체를 읽을 수 있어요.",
       "fix": "주문의 owner 와 로그인 사용자 id 를 비교하고, 다르면 404 를 주세요.",
+      "verify": "user-a 토큰으로 GET /api/orders/2 를 보내요. 고치기 전에는 200 과 user-b 의 카드번호가, 고친 뒤에는 404 가 와야 해요.",
       "repro": {
         "method": "GET",
         "path": "/api/orders/2",
@@ -56,7 +58,9 @@
       "confidence": "confirmed",
       "status": "open",
       "description": "/api/admin/users 에 역할 확인이 없어요. 로그인하지 않아도 목록이 나와요.",
+      "impact": "로그인하지 않은 사람도 전체 사용자 목록과 각자의 역할을 볼 수 있어서, 관리자 계정을 골라 노릴 수 있어요.",
       "fix": "관리자 역할을 서버에서 확인하고, 아니면 401·403 을 주세요.",
+      "verify": "토큰 없이 GET /api/admin/users 를 보내요. 고친 뒤에는 401 이, user-a 토큰으로 보내면 403 이 와야 해요.",
       "repro": {
         "method": "GET",
         "path": "/api/admin/users",
@@ -88,7 +92,9 @@
       "kisa": "K2-02",
       "confidence": "confirmed",
       "status": "open",
+      "impact": "로그인한 사용자 누구나 다른 사람의 주문을 지울 수 있어요.",
       "fix": "삭제 전에 주문 주인을 확인하세요.",
+      "verify": "시험 데이터에서 user-a 토큰으로 DELETE /api/orders/2 를 보내요. 고친 뒤에는 404 가 오고 주문 2번이 남아 있어야 해요.",
       "repro": {
         "method": "DELETE",
         "path": "/api/orders/2",
@@ -122,7 +128,9 @@
       "kisa": "-",
       "confidence": "confirmed",
       "status": "open",
+      "impact": "응답을 본 사람이나 응답이 남는 로그, 캐시에서 카드번호 전체를 얻을 수 있어요.",
       "fix": "응답에는 끝 네 자리만 남기고 가리세요.",
+      "verify": "user-a 토큰으로 GET /api/orders/1 을 보내요. 고친 뒤에는 card 에 끝 네 자리만 보여야 해요.",
       "repro": {
         "method": "GET",
         "path": "/api/orders/1",
@@ -155,7 +163,9 @@
       "confidence": "suspected",
       "status": "open",
       "description": "search_orders 는 아직 라우트에 연결돼 있지 않아요. 연결되는 순간 악용할 수 있어요.",
-      "fix": "? 바인딩으로 바꾸세요."
+      "impact": "search_orders 가 라우트에 연결되면, 검색어 하나로 주문 표 전체를 읽거나 바꿀 수 있어요.",
+      "fix": "? 바인딩으로 바꾸세요.",
+      "verify": "search_orders 를 부르는 라우트가 있는지 찾아요. 고친 뒤에는 SQL 문에 검색어 대신 ? 가 있고, 검색어에 ' 를 넣어도 오류 없이 빈 결과가 나와야 해요."
     }
   ]
 }

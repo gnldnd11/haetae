@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run scripts/haetae.py with whichever Python 3 is installed.
-# Usage: bash scripts/haetae <scan|show|validate|merge|report|repro|verify> [args]
+# Usage: bash scripts/haetae <command> [args], with the commands listed at the top of scripts/haetae.py
 HERE=$(cd "$(dirname "$0")" && pwd)
 export PYTHONIOENCODING=utf-8
 for py in python3 python py; do

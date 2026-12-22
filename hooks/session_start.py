@@ -3,8 +3,8 @@ dependency versions the project uses have known vulnerabilities.
 
 Command descriptions are in the skill listing already, but a plain request such as "check this
 repo for security issues" was usually handled by hand (ls, grep, reading files) or from memory.
-A short routing note at the start of the session makes the commands the first choice. About
-120 tokens. Also sent after /clear and compaction, which drop it.
+A short routing note at the start of the session makes the commands the first choice. Under
+300 tokens. Also sent after /clear and compaction, which drop it.
 
 The dependency check (hooks/lib/depnotice.py) reads lockfiles and manifests, asks OSV.dev within about
 5 seconds and caches the answer per project. The user gets a short systemMessage on a new session, or when
@@ -29,7 +29,7 @@ NOTE = """haetae (security plugin) is installed. For a security request, use its
 - known CVEs or malicious packages in dependencies, or whether a package version is still safe to use (it looks versions up live; memory goes out of date): /haetae:deps
 - Claude Code, MCP or CI agent settings: /haetae:audit-config
 - security risks of an AI feature (LLM, RAG, chatbot, agents, MCP servers), also when it is only planned and has no code yet: /haetae:threat-model
-- once findings exist: /haetae:fix to fix them, /haetae:report for a document, /haetae:repro for curl scenarios, /haetae:verify to confirm a fix
+- once findings exist: /haetae:fix to fix them, /haetae:report for a document, /haetae:export for a CSV or Excel sheet, /haetae:handoff for a work order another model can follow, /haetae:repro for curl scenarios, /haetae:verify to confirm a fix
 Answer directly only a general security question that is not about this project, its packages or a feature planned for it."""
 DEPS_SECONDS = 8.0  # walk 0.5 s, reading 1 s, OSV.dev 5 s; depnotice cuts the OSV.dev wait when less is left
 HAND_OVER_SECONDS = 1.0  # starting the background run when the check went past DEPS_SECONDS

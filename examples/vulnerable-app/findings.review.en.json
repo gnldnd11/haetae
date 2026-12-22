@@ -23,7 +23,9 @@
       "description": "GET /api/orders/{id} checks that the caller is logged in but never compares the order's owner with the caller. user-a can read order 2, which belongs to user-b.",
       "evidence": "return self.send(200, {\"id\": row[0], \"item\": row[2], \"card\": card})",
       "abuse": "GET /api/orders/2 with user-a's token returns user-b's card number.",
+      "impact": "Any logged-in user can change the order id and read other people's orders, full card numbers included.",
       "fix": "Compare the order's owner with the caller's id and return 404 when they differ.",
+      "verify": "Send GET /api/orders/2 with user-a's token. Before the fix it returns 200 with user-b's card number; after it, 404.",
       "repro": {
         "method": "GET",
         "path": "/api/orders/2",
@@ -56,7 +58,9 @@
       "confidence": "confirmed",
       "status": "open",
       "description": "/api/admin/users has no role check. It answers even without a token.",
+      "impact": "Anyone, logged in or not, can list every user and their role, and pick the admin accounts to go after.",
       "fix": "Check the admin role on the server and return 401 or 403 otherwise.",
+      "verify": "Send GET /api/admin/users with no token: after the fix it returns 401, and 403 with user-a's token.",
       "repro": {
         "method": "GET",
         "path": "/api/admin/users",
@@ -88,7 +92,9 @@
       "kisa": "K2-02",
       "confidence": "confirmed",
       "status": "open",
+      "impact": "Any logged-in user can delete other people's orders.",
       "fix": "Check the order's owner before deleting.",
+      "verify": "On test data, send DELETE /api/orders/2 with user-a's token. After the fix it returns 404 and order 2 is still there.",
       "repro": {
         "method": "DELETE",
         "path": "/api/orders/2",
@@ -122,7 +128,9 @@
       "kisa": "-",
       "confidence": "confirmed",
       "status": "open",
+      "impact": "Whoever sees a response, or a log or cache that keeps one, gets the full card number.",
       "fix": "Mask everything but the last four digits in responses.",
+      "verify": "Send GET /api/orders/1 with user-a's token. After the fix the card field shows only the last four digits.",
       "repro": {
         "method": "GET",
         "path": "/api/orders/1",
@@ -155,7 +163,9 @@
       "confidence": "suspected",
       "status": "open",
       "description": "search_orders is not connected to a route yet. It becomes exploitable as soon as it is.",
-      "fix": "Use ? parameter binding."
+      "impact": "Once search_orders is wired to a route, one search term can read or change the whole orders table.",
+      "fix": "Use ? parameter binding.",
+      "verify": "Look for a route that calls search_orders. After the fix the SQL has ? in place of the keyword, and a keyword with ' in it returns an empty result, not an error."
     }
   ]
 }

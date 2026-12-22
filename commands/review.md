@@ -17,7 +17,7 @@ The user's language, for the findings and your answer, is the one their messages
 1. If the scope is a path or the whole repository and `.haetae/findings.json` does not exist, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" scan` (a few seconds).
    Otherwise, if `.haetae/findings.json` exists, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" show --source scan`.
    Either way the hits are pattern leads: trace each one in your scope and keep it only if it is real.
-2. Review the scope.
+2. Review the scope. Each `fix` keeps what legitimate users get today; a step that changes what they see (a new key, an expiry, a new role) goes in `breaking_fix` for the user to decide.
    - When the scope is a diff (uncommitted changes, a branch or a pull request), review it as your instructions describe, and go on to step 3.
    - When it is a path or the whole repository, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/haetae" plan $ARGUMENTS` as written here, every path in it (none for the whole repository): a path left out is a part of the scope that nobody reviews. It lists the files to read, in reading order, in `.haetae/plan.json`.
      - If it says the scope is too large, do not review. Show the folder table it printed, ask for one of those folders, and stop.
@@ -43,6 +43,7 @@ The user's language, for the findings and your answer, is the one their messages
 5. Your final answer, in the user's language:
    - the table merge printed, inside a code block, exactly as printed;
    - two or three lines: the most serious confirmed problem and why;
-   - next steps: `/haetae:report` for a document, `/haetae:repro` for curl scenarios, `/haetae:verify` after fixing.
+   - one line naming each finding with a `breaking_fix`: that step changes what users see and waits for the user's decision;
+   - next steps: `/haetae:report` for a document, `/haetae:export` for a spreadsheet, `/haetae:repro` for curl scenarios, `/haetae:handoff` for a work order another model can follow, `/haetae:verify` after fixing.
 
 Do not edit any file outside `.haetae/`.

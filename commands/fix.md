@@ -21,6 +21,7 @@ For each finding, in order:
    - D (dependency): change the version in the manifest at `location` to the version in `fix`. Do not run the package manager; tell the user which install command updates the lockfile. A malicious package is removed, not upgraded.
    - C (config): edit the setting at `location`. For a secret, replace the value with an environment reference such as `${OPENAI_API_KEY}` and tell the user to revoke the old key.
 2. Do not add dependencies, weaken or delete tests, or touch unrelated code. If the fix needs a design decision (who may see what, a new role), stop and ask.
+   A finding's `breaking_fix` changes what users see (a new key that ends links already shared, an expiry, a new role): do not apply it without asking the user, and list it in the table as waiting for the user.
 3. Record it:
 
    ```bash

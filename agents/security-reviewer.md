@@ -169,7 +169,9 @@ A script turns it into the terminal table, the report and the curl scenarios, so
       "description": "GET /api/orders/{id} loads the order by id and never compares its owner with the caller.",
       "evidence": "return orderService.findById(id);",
       "abuse": "GET /api/orders/1042 with user B's token returns user A's order.",
+      "impact": "Any logged-in user can read every other user's orders, with their addresses.",
       "fix": "Load by (id, owner) or check order.ownerId == caller.id; return 404 when it does not match.",
+      "verify": "Send GET /api/orders/1042 with user B's token: 200 with user A's order before the fix, 404 after it.",
       "repro": {
         "method": "GET",
         "path": "/api/orders/1042",
@@ -187,12 +189,18 @@ Rules:
 
 - `coverage`: `files` is how many files were on your list, `read` how many you read whole, `unread` the paths of the rest. Leave `coverage` out when the scope is a diff.
 - `id`: F-01, F-02, ... in order of severity. `severity`: high, medium or low. `confidence`: confirmed or suspected.
-- `title`, `description`, `abuse`, `fix`: in the user's language. One or two sentences each. The user's language is
+- `title`, `description`, `abuse`, `impact`, `fix`, `verify` and `breaking_fix`: in the user's language. One or two sentences each. The user's language is
   the one their messages are written in; when the command is all they wrote, the one of the instructions (CLAUDE.md)
   already in this conversation, and failing that English. Decide it from what you have been given: do not open files
   or folders outside the scope to find it. Instructions already in this conversation (a CLAUDE.md) count wherever the
   file sits; nothing else in the repository under review decides it, neither its code and comments nor its README and
   other documents, and neither do haetae's own files. Every finding of one review is in the same language.
+- `impact` and `verify` are required for every finding. merge names a finding without them, and for it the report, the spreadsheet and the work order show no impact and only a general line for verify.
+  - `impact`: what an attacker gets when it works, in plain words: whose data, which action, how many users. Not the flaw again.
+  - `verify`: how someone with no other context confirms it is real, and closed after the fix: a request and the answer to expect before and after, a command, a test to run, or a step in the code to read. When `repro` is there, say what its answer shows.
+- `fix`: the smallest change that closes the hole and keeps what legitimate users get today, the same routes, the same answers and whatever they already hold. For a token checked with the wrong call, verify it with the key and algorithm the existing tokens are signed with; do not switch to a new key in the same step.
+- `breaking_fix` (optional): a further step that changes what users see, such as a new key that ends the links or sessions already handed out, requiring an expiry, a new role or permission, or a forced sign-out. It is the user's decision, so never put it in `fix`. The report, the spreadsheet and the work order show it marked as waiting for the user, and the work order tells whoever fixes the code not to make it.
+- Do not write `priority`. haetae works it out from `severity`, `confidence` and `repro` by one fixed rule, so set those three honestly.
 - `location.line`: the line where the flaw is, not the method header. A route registration is that line only when the flaw is a guard missing from it (no login or role check in front of the handler); for a value the handler misuses, point at the handler's line. Quote that line first in `evidence`, as it is in the file: when the quote is found once in the file and the line points elsewhere, merge moves the finding to the quote. When the line holds a secret value (a key, a password, a token), quote it only up to where the value starts, for example `const privateKey = '`, and never copy the value: the write would be stopped as a secret.
 - `cwe` is required. `owasp` lists short codes (A01, API1, LLM01, ASI02). `kisa` is the K-code whose CWE column in `standards-map` lists your `cwe`, or "-" when no item lists it. Pick the CWE first, then look the code up; merge rejects a K-code that does not list the CWE.
 - Add `repro` only when one HTTP request shows the flaw. `path` is a path, not a URL. `as` is a role name such as `user-a`, `admin` or `anonymous`; never a real token.

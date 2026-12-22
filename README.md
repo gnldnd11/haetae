@@ -52,15 +52,32 @@ To check commits made outside Claude Code as well, run this in the repository yo
 bash <path to haetae>/hooks/git/install.sh
 ```
 
+### Weekly check in GitHub Actions
+
+[templates/github-actions/haetae-weekly.yml](templates/github-actions/haetae-weekly.yml) runs `scan`, `audit` and `deps` on your repository every Monday, and whenever you start it from the Actions tab. It needs no model and no API key. Copy it into the repository:
+
+```bash
+mkdir -p .github/workflows
+cp <path to haetae>/templates/github-actions/haetae-weekly.yml .github/workflows/
+```
+
+- The run fails when an open finding is at `HAETAE_FAIL_ON` or above (P1 by default; priorities are under [Usage](#usage)) and shows a warning when open findings are only below it. Set it to `P2` or `P3` to fail sooner, or to `none` to only warn. A step that fails by itself, such as `deps` when api.osv.dev cannot be reached, fails the run too.
+- `findings.json`, the report and `findings.csv` are kept for 30 days as the artifact `haetae` on the run's page. On a public repository anyone signed in to GitHub can download it and read the run log.
+- It only reads the repository (`permissions: contents: read`), pins each action and haetae itself to a commit, and leaves no checkout token on disk, so `/haetae:audit-config` finds nothing in it. For a newer haetae, set `ref:` (under the `HAETAE_REF` comment) to that commit of gnldnd11/haetae, one that has every command the file calls; `git ls-remote https://github.com/gnldnd11/haetae HEAD` prints the newest.
+- `HAETAE_LANG: ko` writes the report and the CSV in Korean.
+- On a public repository GitHub disables a scheduled workflow after 60 days with no activity in the repository. Enable it again on the Actions tab.
+
 ## Usage
 
-Blocking works without being called. Reviews run as commands. You do not need the names: ask "scan this repo for security issues", "fix F-01" or "any vulnerable dependencies?" and Claude picks the command. To make that reliable, haetae adds a short note at the start of each session (about 200 tokens) saying which command fits which request.
+Blocking works without being called. Reviews run as commands. You do not need the names: ask "scan this repo for security issues", "fix F-01" or "any vulnerable dependencies?" and Claude picks the command. To make that reliable, haetae adds a short note at the start of each session (under 300 tokens) saying which command fits which request.
 
 | Command | What it does | Output |
 |---|---|---|
 | `/haetae:scan` | Sweeps the repository with 32 pattern rules, a GitHub Actions workflow check and a secret check. No model, no cost | Terminal table |
 | `/haetae:review [path, branch or PR]` | The review agent follows request values through the code, and confirms or drops scan hits. For a folder it lists the files in scope, reads them in order of risk, and says how many it read and which it did not. A folder too large for one reviewer to read whole is split into batches, each read whole by its own reviewer at the same time | Terminal table |
 | `/haetae:report` | Writes the findings up as a document; print the HTML to PDF from a browser | `report.md`, `report.html` |
+| `/haetae:export` | Writes the findings as a spreadsheet, one row per finding, most urgent first | `findings.csv`, `findings.xlsx` |
+| `/haetae:handoff [ids...]` | Writes a work order another model or a person can follow with nothing else to fix the findings | `handoff.md` |
 | `/haetae:repro` | Generates a curl scenario you can run yourself for each finding | `F-01.sh`, `F-01.md` |
 | `/haetae:verify` | Re-runs the scenarios after a fix and tells you what is still open | vulnerable / fixed table |
 | `/haetae:fix [ids...]` | Fixes the findings you pick and records what changed; verify confirms it | Edited code |
@@ -102,6 +119,22 @@ The scenarios are built not to hurt anything:
 <p align="center">
   <img src="assets/report-en.png" width="720" alt="Security review report in HTML">
 </p>
+
+Each finding gets a priority from P1 to P3. haetae works it out from severity and exploitability by one rule, so the report, the spreadsheet and the work order put the most urgent work first:
+
+| Priority | Findings |
+|---|---|
+| P1 | High and confirmed. Medium, confirmed and shown by one request with no login. A malicious package |
+| P2 | High but not confirmed (a scan hit is a lead, not confirmed). Medium and confirmed |
+| P3 | Medium and not confirmed. Low |
+
+Confirmed means the review traced the value through the code, the version came from a lockfile, or the setting is in the file. For each finding the review also writes what an attacker gets (`impact`) and how to confirm that it is real, and closed after the fix (`verify`). A finding without them is still taken: merge names it, and the report shows a general line for `verify`. A step that would change what users see, such as a new key that ends the links already shared or a required expiry, goes in `breaking_fix`, apart from `fix`: the report and the spreadsheet mark it as needing your decision.
+
+`/haetae:export` writes `.haetae/findings.csv`, or `.haetae/findings.xlsx` with `--format xlsx`: ID, source, priority, severity, title, file, line, CWE, OWASP, KISA, impact, fix, how to verify and status. The CSV starts with a UTF-8 byte order mark, which Excel needs to read Korean text, and a cell that starts like a formula (`=`, `+`, `-`, `@`, a tab) gets a leading apostrophe so it stays text. So does a formula after a `;`, a tab or a line break inside a cell, for Excel set to split a CSV by `;` and LibreOffice set to split it by tabs. That is why the CSV can show a `'` before some lines of a cell, a `- ` list item among them; the xlsx keeps the text as written. The xlsx is one sheet with the header row bold and frozen and long text wrapped, written with Python's standard library. `--out` names another `.csv` or `.xlsx` file (not a link), and export does not write over a file there that it did not write. It goes by the header row, so a CSV edited in Excel and saved under the same name is written over by the next export: save an edited sheet under another name.
+
+`/haetae:handoff` writes `.haetae/handoff.md` for another model (a cheaper one, or another vendor's) or a person. It opens with rules for the fixer: fix only what is listed, keep the behaviour, run the check, and record each fix with `haetae mark`, or list it in a closing table where that command cannot run. `mark` needs the project's `.haetae/findings.json`; run where there is only the work order, it says so. Then one section per finding, most urgent first: where it is, the evidence, why it is a flaw, what an attacker gets, the fix, what not to change, how to verify (with the curl line when the review wrote a request) and a checkbox. What the repository and the review wrote stays inside quotes and code, so a line of it cannot pass for one of the rules. A `breaking_fix` is set apart at the end under "For the user to decide", and the fixer is told not to make it.
+
+In the report, the spreadsheet and the work order, a line the secret check flags has its whole value masked, whatever characters the value holds.
 
 ## What it blocks
 

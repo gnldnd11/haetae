@@ -1,0 +1,79 @@
+# haetae weekly check for a repository of yours.
+#
+# Copy this file to .github/workflows/haetae-weekly.yml. Every Monday, and whenever you start it from the
+# Actions tab, it runs haetae's scan, audit and deps on the repository. No model and no API key: none of the
+# three uses one. deps sends package names and versions, and nothing else, to api.osv.dev.
+#
+# The run fails when an open finding is at HAETAE_FAIL_ON or above, and shows a warning when open findings
+# are only below it. The findings, the report and a CSV are kept for 30 days as the artifact "haetae" on the
+# run's page.
+#
+# Priority comes from severity and exploitability (haetae's priority_of works it out; these words are checked
+# against it by haetae's tests):
+#   P1  high and confirmed; medium, confirmed and shown by one request with no login; a malicious package
+#   P2  high but not confirmed (a scan hit is a lead, not confirmed); medium and confirmed
+#   P3  medium and not confirmed; low
+#
+# On a public repository anyone signed in to GitHub can read the run log and download the artifact, and GitHub
+# disables a scheduled workflow after 60 days with no activity in the repository (enable it again on the Actions
+# tab).
+name: haetae weekly
+
+on:
+  schedule:
+    - cron: "23 3 * * 1" # Mondays 03:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HAETAE_FAIL_ON: P1 # P1, P2 or P3: fail at that priority or above. none: only warn
+  HAETAE_LANG: en # ko for Korean
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: repo
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - name: Check out haetae
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gnldnd11/haetae
+          # HAETAE_REF: the commit of gnldnd11/haetae this runs; change it to update haetae. It must have every
+          # command the steps below call: export is newer than 0.8.0. haetae's tests check that when the commit
+          # is in the local git.
+          ref: 876a0fe5eb1742d07a59d9cfb4a4021259845ffa
+          path: haetae
+          persist-credentials: false
+      - name: Scan the code for risky patterns and secrets
+        run: python3 ../haetae/scripts/haetae.py scan
+      - name: Audit Claude Code, MCP and workflow settings
+        run: python3 ../haetae/scripts/haetae.py audit
+      - name: Look up dependency versions on OSV.dev
+        run: python3 ../haetae/scripts/haetae.py deps
+      - name: Write the report and the CSV, then apply the threshold
+        if: ${{ !cancelled() }}
+        run: |
+          python3 ../haetae/scripts/haetae.py report
+          python3 ../haetae/scripts/haetae.py export --fail-on "$HAETAE_FAIL_ON"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: haetae
+          path: |
+            repo/.haetae/findings.json
+            repo/.haetae/findings.csv
+            repo/.haetae/report/
+          include-hidden-files: true
+          retention-days: 30
