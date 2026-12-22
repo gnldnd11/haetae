@@ -478,7 +478,8 @@ class Export(InTempDir):
         commands = [line for line in out.splitlines() if line.startswith("::")]
         self.assertEqual(len(commands), 1)
         self.assertNotIn("set-env", out)
-        rc, out = run("export", "--fail-on", "P1", "--lang", "en")  # outside GitHub Actions: a plain line
+        # outside GitHub Actions: a plain line. CI itself runs in Actions, so the variable is cleared here
+        rc, out = run("export", "--fail-on", "P1", "--lang", "en", env={"GITHUB_ACTIONS": ""})
         self.assertFalse(any(line.startswith("::") for line in out.splitlines()))
 
 
