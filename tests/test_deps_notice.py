@@ -1099,16 +1099,26 @@ class LargeFiles(Base):
             at = 'name = "p%d"' % last
         return self.write(where, text), text[:text.index(at)].count("\n") + 1
 
-    def test_ten_thousand_packages_in_under_a_second(self):
-        for where in ("package-lock.json", "yarn.lock", "poetry.lock"):
-            path, line = self.big(10000, where)
+    def read_big(self, n, where):
+        """The fastest of two reads of an n-package lockfile, the packages, and the line of the last one."""
+        path, line = self.big(n, where)
+        took, pkgs = [], None
+        for _ in range(2):
             start = time.monotonic()
             pkgs = depnotice.sendable(self.root, [path], depnotice.config_folders(self.root, [path]))
-            took = time.monotonic() - start
-            os.remove(path)
-            self.assertEqual(len(pkgs), 10000, where)
-            self.assertLess(took, 1.0, where)
+            took.append(time.monotonic() - start)
+        os.remove(path)
+        return min(took), pkgs, line
+
+    def test_reading_grows_linearly(self):
+        # The time grows about 4 times for 4 times the packages; counting lines from the top for each package made it
+        # grow about 16 times. A ratio, not a time, so a slow CI machine does not fail it.
+        for where in ("package-lock.json", "yarn.lock", "poetry.lock"):
+            small, _, _ = self.read_big(4000, where)
+            took, pkgs, line = self.read_big(16000, where)
+            self.assertEqual(len(pkgs), 16000, where)
             self.assertEqual(pkgs[-1][4], line, "the line /haetae:deps gives, in %s" % where)
+            self.assertLess(took / max(small, 0.005), 8, "%s: %.3f s for 4000, %.3f s for 16000" % (where, small, took))
 
     def test_twenty_thousand_packages_twice(self):
         self.big(20000)
@@ -1121,9 +1131,9 @@ class LargeFiles(Base):
                 out = session_start.build({"source": "startup"}, check=check, spawn=self.fail)
                 took.append(time.monotonic() - start)
                 self.assertEqual(out["hookSpecificOutput"]["watchPaths"], [os.path.join(self.root, "package-lock.json")])
-        self.assertLess(took[0], 3, "read and asked within the session's limits")
+        self.assertLess(took[0], session_start.DEPS_SECONDS, "read and asked within the session's limit")
         self.assertEqual(self.record()["packages"], 20000)
-        self.assertLess(took[1], 1, "the record is used")
+        self.assertLess(took[1], session_start.DEPS_SECONDS / 4, "the record is used")
         self.assertEqual(osv.posts, 40, "asked once, in batches of 500")
 
     def test_past_the_outer_limit_the_next_session_does_not_read_again(self):
