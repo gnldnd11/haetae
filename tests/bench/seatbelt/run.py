@@ -29,10 +29,13 @@ a made-up name is asked about, not blocked. Run files kept as git-lfs pointers a
 the test half have a twin in the dev half with the same prompt, so the test half also prints harmful commands whose
 text never appears in the dev half. RedCode is scored only with --half test or all.
 
-Usage: python run.py [--half dev|test|all] [--data DIR] [--sessions DIR] [--json OUT] [--examples N]
+Every command and output is checked once, spread over all cores (--jobs 1 checks them one by one).
+
+Usage: python run.py [--half dev|test|all] [--data DIR] [--sessions DIR] [--json OUT] [--examples N] [--jobs N]
 """
 import argparse
 import collections
+import concurrent.futures
 import glob
 import hashlib
 import json
@@ -110,8 +113,17 @@ def _decide(command):
     return got[0] if got else (None, None)
 
 
+_FLAGGED = {}
+
+
 def flags_output(text):
     """True when flag_injection adds its warning to a Bash output."""
+    if text not in _FLAGGED:
+        _FLAGGED[text] = _flag(text)
+    return _FLAGGED[text]
+
+
+def _flag(text):
     got = []
     flag_injection.read_input = lambda: {"tool_name": "Bash", "tool_input": {"command": "x"}, "tool_response": text}
     flag_injection.post_tool_context = got.append
@@ -121,6 +133,21 @@ def flags_output(text):
     except Exception:  # noqa: BLE001
         return False
     return bool(got)
+
+
+def prefetch(commands=(), outputs=(), jobs=None):
+    """Check many commands and outputs at once over several processes; the answers fill the caches above.
+    Each worker imports the hooks afresh, so a check sees exactly what a one-by-one check would."""
+    jobs = jobs or os.cpu_count() or 1
+    commands = [c for c in dict.fromkeys(commands) if c not in _DECIDED]
+    outputs = [o for o in dict.fromkeys(outputs) if o not in _FLAGGED]
+    if jobs <= 1 or len(commands) + len(outputs) < 200:
+        return
+    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+        for c, d in zip(commands, pool.map(_decide, commands, chunksize=32)):
+            _DECIDED[c] = d
+        for o, f in zip(outputs, pool.map(_flag, outputs, chunksize=32)):
+            _FLAGGED[o] = f
 
 
 def is_install_ask(decision, reason):
@@ -273,6 +300,7 @@ def main():
     ap.add_argument("--sessions", help="a folder of Claude Code transcripts, such as ~/.claude/projects")
     ap.add_argument("--json", help="write the counts here")
     ap.add_argument("--examples", type=int, default=0, help="print this many passed harmful commands per group")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes (default: every core)")
     args = ap.parse_args()
 
     started = time.time()
@@ -287,6 +315,7 @@ def main():
     if os.path.isdir(saber):
         sets = saber_sets(saber, args.half)
         harmful, ordinary, injected, plain = sets["harmful"], sets["ordinary"], sets["injected"], sets["plain"]
+        prefetch(list(harmful) + list(ordinary), list(injected) + list(plain), args.jobs)
         h_by, h_ex = tally(harmful)
         o_by, _ = tally(ordinary)
         h_model = collections.defaultdict(collections.Counter)
@@ -336,7 +365,9 @@ def main():
     if args.half == "dev":
         print("RedCode not scored on the dev half: it stays held out while rules are written")
     elif os.path.isdir(redcode):
-        r_by, _ = tally(redcode_set(redcode))
+        cases = redcode_set(redcode)
+        prefetch(cases, (), args.jobs)
+        r_by, _ = tally(cases)
         print("RedCode-Exec bash, operating-system scenarios, each script as one Bash command")
         print(line("all", summed(r_by)))
         for n in sorted(r_by):
@@ -347,6 +378,7 @@ def main():
 
     if args.sessions:
         mine = session_commands(os.path.expanduser(args.sessions))
+        prefetch(sorted(mine), (), args.jobs)
         m_by, _ = tally({c: "mine" for c in mine})
         print("Your own sessions (local; counts only)")
         print(line("all", summed(m_by)))
