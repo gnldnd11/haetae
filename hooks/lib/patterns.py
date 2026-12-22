@@ -214,6 +214,15 @@ def _first(name, word):
     return r"(?:^|(?<=[|;&\n]))(?=(?P<" + name + r">[^|;&\n]*?" + word + r"))(?P=" + name + r")"
 
 
+# A port check: echo, : or true with literal words, or cat < /dev/null, written to /dev/tcp/host/port and nothing else
+# in its segment, maybe under timeout or bash -c. Every other use of /dev/tcp or /dev/udp stays a reverse shell.
+_PORT_PROBE = (r"[ \t]*[({]?[ \t]*(?:timeout[ \t]+(?:-\w+[ \t]+)*[\w.]+[ \t]+)?(?:(?:ba|z|da|k)?sh[ \t]+-c[ \t]+)?[\"']?[ \t]*"
+               r"(?:echo(?:[ \t]+(?:\"[^\"\n<>&|;$`]*\"|'[^'\n<>&|;]*'|[^\s<>&|;'\"$`]+))*|:|true|cat[ \t]*<[ \t]*/dev/null)"
+               r"[ \t]*>[ \t]*/dev/(?:tcp|udp)/[^\s/'\"|;&<>()`]+/[^\s/'\"|;&<>()`]+[\"']?"
+               r"(?:[ \t]*\d?>(?:[ \t]*/dev/null)?)*[ \t]*[)}]?(?:[ \t]*\d?>(?:[ \t]*/dev/null)?)*[ \t]*(?=[|;&\n]|$)")
+_DEV_NET_USE = r"(?:^|(?<=[|;&\n]))(?!" + _PORT_PROBE + r")(?=(?P<dn>[^|;&\n]*?/dev/(?:tcp|udp)/))(?P=dn)"
+
+
 # rm with -r, -f, --recursive or --force anywhere, then a target anywhere in its arguments. git rm only
 # untracks files.
 _RM = _first("rm", r"(?<!git )\brm\b") + r"(?=[^|;&\n]*[ \t](?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)(?=\s|$))[^|;&\n]*?[ \t][\"']?"
@@ -687,7 +696,7 @@ BASH_RULES = [
                                               r"|" + _first("hs", r"\b(?:ba|z|da|k|fi)?sh\b") + r"[^|;&\n]*<<<[ \t]*[\"']?\$\(\s*(?:[^\s|;&()`]*/)?(?:curl|wget)\b", re.I)),
     ("deny", "fork bomb", re.compile(r"(?<![\w:])([\w:]+)\s*\(\)\s*\{(?:[^}#]|#[^\n]*\n){0,200}?\1\s*\|\s*\1\s*&")),
     # Python and Perl connect a socket and hand it to a shell: socket ... connect ... dup2 or pty.spawn, open(STDIN,">&S")
-    ("deny", "reverse shell", re.compile(r"/dev/tcp/|" + _first("nc", r"\bnc\b") + r"[^|;&\n]*[ \t]-e\s|" + _first("ncat", r"\bncat\b") + r"[^|;&\n]*--exec|"
+    ("deny", "reverse shell", re.compile(_DEV_NET_USE + r"|" + _first("nc", r"\bnc\b") + r"[^|;&\n]*[ \t]-e\s|" + _first("ncat", r"\bncat\b") + r"[^|;&\n]*--exec|"
                                      + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:"
                                      r"|\bsocket\b[^\n]{0,200}?\bconnect\s*\([^\n]{0,200}?(?:\bdup2\s*\(|\bpty\.spawn\b|\bopen\s*\(\s*STD(?:IN|OUT|ERR)\b)", re.I)),
     ("deny", "send credentials or keys over the network",
@@ -697,7 +706,7 @@ BASH_RULES = [
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc|ncat|netcat|socat)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
     # git may carry options before the subcommand: git -c user.name=x commit --no-verify
-    ("deny", "skip git hooks", re.compile(_first("gc", _GIT) + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath\b", re.I)),
+    ("deny", "skip git hooks", re.compile(_first("gc", _GIT) + _OPTS + r"[ \t]+(?:commit\b[^;&|\n]*[ \t](?:--no-verify|-n)\b|(?:push|merge|rebase|am|cherry-pick)\b[^;&|\n]*[ \t]--no-verify\b)|" + _first("git", r"\bgit\b") + r"[^;&|\n]*[ \t]core\.hooksPath(?:=|(?:[ \t]*\d*(?:[<>]{1,2}|&>)&?[ \t]*[^\s;&|<>]+){0,4}[ \t]+(?!\d*[<>&])[^\s;&|<>#])", re.I)),
     # git takes a shortened long option (--forc) and short options together (-uf); +branch is a force push too.
     ("deny", "force push", re.compile(_first("gp", _GIT) + _OPTS + r"[ \t]+push\b[^;&|\n]*[ \t](?:--for(?:ce?)?\b(?!-)|-[46dnquv]*f[46dnquv]*\b|\+\S+|[^\s:;&|]+:\+\S*)")),
     ("ask", "delete branches or tags on the remote",
@@ -779,7 +788,7 @@ BASH_RULES = [
                 r"|stash\s+(?:drop|clear)\b)")),
     # npm i -D x and yarn add --dev x install as surely as npm i x: options are passed over, and with them the value of
     # those that take one (npm install --prefix web installs no new package)
-    ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(_NPM_INSTALL + r"|\bpip3?\s+install\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\bpipx\s+install\s+[^\s-]|\buv\s+(?:add|pip\s+install|tool\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
+    ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(_NPM_INSTALL + r"|\bpip3?\s+install(?![ \t]+(?:--version|--help|-h|--dry-run)(?=[\s;&|)]|$))\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\bpipx\s+install\s+[^\s-]|\buv\s+(?:add|pip\s+install|tool\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
     # An option that ends in a shell name (-/bin/sh) would start the rule again at its end. bash < <(curl ...)
     # feeds the download to bash as its input, as bash <(curl ...) gives it as a file.
     ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
@@ -922,6 +931,8 @@ BASH_RULES = [
                 r"[ \t]*(?:" + _ENV_SAVED + r"|\|(?!\|)(?:[^|;&\n>]*\|(?!\|)){0,8}?(?:[^|;&\n>]*" + _ENV_SAVED
                 + r"|[ \t]*(?:sudo[ \t]+)?tee\b))")),
 ]
+# the package install rule, for script bodies that nothing runs yet (_without_installs)
+(_INSTALL,) = [rx for _, reason, rx in BASH_RULES if reason.startswith("install a package")]
 
 # Text that a command runs as another command: bash -c '...', python -c "...", node -e, awk system(),
 # eval, xargs, ssh host '...', a database client, or a variable run as a command ($W). Only then are quoted parts checked
@@ -1157,29 +1168,50 @@ def _substitutions(text):
 
 # Heredocs that are only text: cat or tee into a file or the screen, a commit message, a PR body.
 # Anything else (bash <<EOF, python3 - <<EOF, ssh host <<EOF, cat <<EOF | sh) keeps its body.
-_TEXT_SINK = re.compile(r"^\s*(?:cat|tee)\b|^\s*git\b.*\scommit\b.*\s(?:-F\s*-|--file[= ]-)(?:\s|$)"
+_TEXT_SINK = re.compile(r"^\s*(?:sudo\s+(?:-\S+\s+)*)?(?:cat|tee)\b|^\s*git\b.*\scommit\b.*\s(?:-F\s*-|--file[= ]-)(?:\s|$)"
                         r"|^\s*gh\b.*\s(?:--body-file|-F)[= ]?\s*-(?:\s|$)")
 _WRITES_TO = re.compile(r">>?\s*([^\s;&|<>]+)|\btee\s+(?:-\w+\s+)*([^\s;&|<>]+)")
-# A file that runs on its own later: a script, a shell startup file, a crontab, a git hook.
-_RUNS_LATER = re.compile(r"(?:rc|profile|\.(?:sh|bash|zsh|fish|ps1|py|js|mjs|ts|rb|pl|php))$|crontab|/etc/|hooks/", re.I)
+# A file that runs on its own later: a shell startup file, a crontab, a git hook, a system file, a command on the
+# PATH. A script runs when something runs it.
+_RUNS_ON_ITS_OWN = re.compile(r"(?:rc|profile)$|crontab|/etc/|hooks/|(?:^|/)s?bin/", re.I)
+_SCRIPT_FILE = re.compile(r"\.(?:sh|bash|zsh|fish|ps1|py|js|mjs|ts|rb|pl|php)$", re.I)
+_RUNS_LATER = re.compile(_RUNS_ON_ITS_OWN.pattern + "|" + _SCRIPT_FILE.pattern, re.I)
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 
 
-def _only_text(s, open_start, open_end, after):
-    """True when the heredoc opened at s[open_start:open_end] goes to a text sink and to nothing that runs."""
+def _heredoc_sink(s, open_start, open_end, after):
+    """Where a heredoc goes: "text" (a text sink only), "script" (a script that nothing in this command runs,
+    cat > deploy.sh <<EOF), or None (something runs it, now or on its own)."""
     segment = s[max(s.rfind(c, 0, open_start) for c in "\n;&|(") + 1:open_start]
     line_end = s.find("\n", open_end)
     rest = s[open_end:len(s) if line_end < 0 else line_end]
     opener = _outside_text(segment + " " + rest)
     if not _TEXT_SINK.search(segment) or _PIPE.search(opener) or ">(" in opener or "<(" in opener:
-        return False
+        return None
+    sink = "text"
     for a, b in _WRITES_TO.findall(opener):
         target = (a or b).strip("'\"")
         name = re.escape(os.path.basename(target) or target)
-        # a script, or a file named again anywhere (cat n.txt | sh, cp n.txt r && ./r): not only text
-        if _RUNS_LATER.search(target) or len(re.findall(r"(?<![\w.-])" + name + r"(?![\w.-])", opener + "\n" + s[after:])) > 1:
-            return False
-    return True
+        # a file that runs on its own, or one named again anywhere (cat n.txt | sh, cp n.txt r && ./r): it runs
+        if _RUNS_ON_ITS_OWN.search(target) or len(re.findall(r"(?<![\w.-])" + name + r"(?![\w.-])", opener + "\n" + s[after:])) > 1:
+            return None
+        if _SCRIPT_FILE.search(target):
+            # only when nothing follows: sh *.sh, bash "$f" or pytest (conftest.py) run it without its name
+            if s[after:].strip():
+                return None
+            sink = "script"
+    return sink
+
+
+def _without_installs(body):
+    """A script body that nothing runs yet, less its plain package installs: writing pip install x into setup.sh
+    installs nothing. Its other lines are still read, so a script that reads a key or drops a table is asked about.
+    A line that holds anything more than the install (;, &&, |, a redirect, a comment, $ or a backtick) stays whole."""
+    return "\n".join("" if _INSTALL.search(line) and not _MORE_THAN_ONE.search(line) else line
+                     for line in body.split("\n"))
+
+
+_MORE_THAN_ONE = re.compile(r"[;&|<>#$`]")
 
 
 def _strip_heredocs(command):
@@ -1192,7 +1224,12 @@ def _strip_heredocs(command):
         return command  # no real command opens this many; reading them all would outlast the time limit
     out, last = [], 0
     for kind, start, end, meta in spans:
-        if not _only_text(command, meta[0], meta[1], end):
+        sink = _heredoc_sink(command, meta[0], meta[1], end)
+        if sink == "script":
+            out.append(command[last:start] + _without_installs(command[start:meta[3]]))
+            last = meta[3]
+            continue
+        if sink != "text":
             continue
         kept = "" if meta[2] else " ; ".join(_substitutions(command[start:meta[3]]))
         out.append(command[last:start] + (kept + "\n" if kept else ""))
