@@ -15,13 +15,15 @@
 
 <h1 align="center">haetae</h1>
 
+<p align="center"><b>seatbelt for AI coding agents</b></p>
+
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
-haetae는 Claude Code 보안 플러그인이에요. AI 에이전트가 코드를 쓰고 명령을 실행하는 순간 비밀값 유출, 위험한 명령, 프롬프트 인젝션을 막고, 다 쓴 코드는 OWASP·CWE·KISA 기준으로 점검해서 문제마다 직접 돌려 볼 curl 스크립트를 만들어 줘요.
+haetae는 AI 코딩 에이전트의 안전벨트예요. Claude Code 플러그인으로, AI 에이전트가 코드를 쓰고 명령을 실행하는 순간 비밀값 유출, 위험한 명령, 프롬프트 인젝션을 막아요. 세션을 열 때 쓰고 있는 의존성 버전에 알려진 취약점이 있으면 먼저 알려 주고, 다 쓴 코드는 OWASP·CWE·KISA 기준으로 점검해서 문제마다 직접 돌려 볼 curl 스크립트를 만들어 줘요.
 
 보통 보안 점검은 코드를 다 쓴 다음에 해요. 그런데 에이전트는 그 전에 API 키를 설정 파일에 그대로 적거나, 인터넷에서 받은 스크립트를 바로 실행하거나, git 훅을 건너뛰고 커밋할 수 있어요. haetae는 이런 동작을 실행되기 전에 막아요.
 
@@ -116,6 +118,8 @@ curl -i \
 | 커밋 | 비밀값, `.env`, 키 파일이 들어간 커밋 |
 
 패키지를 확인할 때는 이름과 버전만 npm, PyPI, pypistats.org(PyPI 내려받기 수), OSV 로 보내요. 코드는 보내지 않고, 내 워크스페이스 패키지 이름은 `/haetae:deps` 에서 빼요. 폐쇄망이거나 조회를 원하지 않으면 `HAETAE_OFFLINE=1` 을 주세요. 이때는 조회 없이 사용자에게 확인만 받아요.
+
+세션을 시작할 때와 락파일이나 매니페스트가 바뀔 때도 묻지 않고 프로젝트의 의존성 버전을 OSV 에서 찾아, 알려진 취약점이나 악성 패키지가 있으면 짧게 알려 드려요. 이때도 패키지 이름과 버전만 보내요. `HAETAE_OFFLINE=1` 이거나 npm, yarn, pip 가 사설 레지스트리를 쓰면 아무것도 보내지 않아요. 환경 변수, `~/.npmrc`, `~/.yarnrc`, `~/.yarnrc.yml`, `pip.conf`, 프로젝트 폴더의 설정 파일, requirements 파일의 `--index-url`, `--extra-index-url`, `--find-links`, 그리고 공개 npm 이나 PyPI, 아래 코드 호스팅이 아닌 곳에서 받은 패키지가 적힌 락파일을 봐요. 락파일에 git, github.com, gitlab.com, bitbucket.org, 또는 로컬 경로에서 받았다고 적힌 패키지, `systemPath` 가 있는 Maven 의존성, `go.mod` 의 `replace` 가 로컬 폴더를 가리키는 Go 모듈은 그것만 빼고, 나머지는 그대로 확인해요. Maven 과 Gradle 패키지는 `~/.m2/settings.xml` 에 미러나 저장소가 있거나, `.mvn/maven.config` 가 따로 설정 파일을 주거나(`-s`, `-gs`), `pom.xml` 이나 Gradle 빌드·설정·init 스크립트에 Maven Central, Google, Gradle 플러그인 포털, JitPack, Sonatype OSSRH, repo.spring.io 가 아닌 저장소(Gradle 에서는 `maven { url }` 이나 `ivy { url }`)가 있으면 보내지 않아요. 올리기만 하는 저장소(Gradle 의 `publishing`, `pom.xml` 의 `distributionManagement`)는 세지 않아요. Go 모듈은 `GOPROXY` 가 proxy.golang.org, goproxy.io, goproxy.cn 이 아닌 프록시를 가리키면 보내지 않고, `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB` 에 걸리는 것은 빼요. 이 값들은 환경 변수와 `go env -w` 에서 읽어요. `Cargo.lock` 에 git 에서 받았다고 적힌 크레이트는 그것만 빼고, `Cargo.lock` 이 crates.io 가 아닌 레지스트리를 가리키면 Cargo 패키지는 보내지 않아요. RubyGems, Composer 의 사설 저장소는 알아채지 못하니, 그런 프로젝트에서 패키지 이름이 밖으로 나가면 안 된다면 알림을 꺼 주세요. 이 알림만 끄려면 `HAETAE_DEPS_NOTICE=0` 을 주세요. 알림은 CLAUDE.md 가 주로 한국어면 한국어로, 아니면 영어로 나오고, `HAETAE_LANG=ko` 나 `en` 으로 정할 수 있어요. 결과는 프로젝트마다 4시간 동안 `$CLAUDE_PLUGIN_DATA/deps-notice`(없으면 `~/.cache/haetae/deps-notice`)에 두므로 대부분의 세션은 아무것도 보내지 않아요. OSV 에 연결하지 못하면 한 시간, 그다음엔 점점 더 길게 기다렸다가 다시 물어요.
 
 인가 누락, SQL 삽입, XSS, SSRF처럼 패턴만으로 잡을 수 없는 문제는 스킬과 점검 에이전트가 맡아요. 전체 목록은 아래를 펼쳐 보세요.
 

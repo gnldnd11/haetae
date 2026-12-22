@@ -15,13 +15,15 @@
 
 <h1 align="center">haetae</h1>
 
+<p align="center"><b>seatbelt for AI coding agents</b></p>
+
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
-haetae は Claude Code のセキュリティプラグインです。AI エージェントがコードを書いたりコマンドを実行したりするその瞬間に、秘密情報の漏えい、危険なシェルコマンド、プロンプトインジェクションを止めます。書き終えたコードは OWASP と CWE の観点で点検し、問題ごとに自分で再現できる curl スクリプトを出します。
+haetae は AI コーディングエージェントのシートベルトです。Claude Code のプラグインとして、AI エージェントがコードを書いたりコマンドを実行したりするその瞬間に、秘密情報の漏えい、危険なシェルコマンド、プロンプトインジェクションを止めます。セッションを開いたとき、使っている依存パッケージのバージョンに既知の脆弱性があれば先に知らせます。書き終えたコードは OWASP と CWE の観点で点検し、問題ごとに自分で再現できる curl スクリプトを出します。
 
 セキュリティ点検はふつうコードを書き終えてから行います。その前に、エージェントが設定ファイルに API キーを貼り付けたり、インターネットから取ってきたスクリプトをそのまま実行したり、git フックを切ってコミットしたりすることがあります。haetae はこうした操作を実行前に止めます。
 
@@ -116,6 +118,8 @@ curl -i \
 | コミット | 秘密情報、`.env`、鍵ファイルを含むコミット |
 
 パッケージの確認では、名前とバージョンだけを npm、PyPI、pypistats.org(PyPI のダウンロード数)、OSV に送ります。コードは送らず、自分のワークスペースのパッケージ名は `/haetae:deps` で除きます。閉域網の場合や照会したくない場合は `HAETAE_OFFLINE=1` を指定してください。照会はせず、インストール前に確認だけを求めます。
+
+セッション開始時と、ロックファイルやマニフェストが変わったときにも、尋ねずにプロジェクトの依存関係のバージョンを OSV で調べ、既知の脆弱性や悪性パッケージがあれば短く知らせます。このときもパッケージ名とバージョンだけを送ります。`HAETAE_OFFLINE=1` のとき、または npm、yarn、pip がプライベートレジストリを使っているときは何も送りません。環境変数、`~/.npmrc`、`~/.yarnrc`、`~/.yarnrc.yml`、`pip.conf`、プロジェクトのフォルダーにある設定ファイル、requirements ファイルの `--index-url`、`--extra-index-url`、`--find-links`、そして公開の npm や PyPI、下のコードホスティング以外から取得したパッケージが書かれたロックファイルを見ます。ロックファイルで git、github.com、gitlab.com、bitbucket.org、またはローカルパスから取得したとされるパッケージ、`systemPath` のある Maven の依存関係、`go.mod` の `replace` がローカルフォルダーを指す Go モジュールは、それだけを除き、残りはそのまま調べます。Maven と Gradle のパッケージは、`~/.m2/settings.xml` にミラーやリポジトリがあるとき、`.mvn/maven.config` が独自の設定ファイルを渡すとき(`-s`、`-gs`)、`pom.xml` や Gradle のビルド・設定・init スクリプトに Maven Central、Google、Gradle プラグインポータル、JitPack、Sonatype OSSRH、repo.spring.io 以外のリポジトリ(Gradle では `maven { url }` や `ivy { url }`)があるときは送りません。アップロード先だけのリポジトリ(Gradle の `publishing`、`pom.xml` の `distributionManagement`)は数えません。Go モジュールは、`GOPROXY` が proxy.golang.org、goproxy.io、goproxy.cn 以外のプロキシを指すときは送らず、`GOPRIVATE`、`GONOPROXY`、`GONOSUMDB` に当てはまるものは除きます。これらの値は環境変数と `go env -w` から読みます。`Cargo.lock` で git から取得したとされるクレートはそれだけを除き、`Cargo.lock` が crates.io 以外のレジストリを指すときは Cargo のパッケージを送りません。RubyGems、Composer のプライベートリポジトリは検出しないので、そうしたプロジェクトでパッケージ名を外に出せない場合は通知を止めてください。この通知だけを止めるには `HAETAE_DEPS_NOTICE=0` を指定してください。通知は CLAUDE.md が主に韓国語なら韓国語、それ以外は英語で、`HAETAE_LANG=ko` または `en` で決められます。結果はプロジェクトごとに 4 時間、`$CLAUDE_PLUGIN_DATA/deps-notice`(設定がないときは `~/.cache/haetae/deps-notice`)に保存するので、ほとんどのセッションは何も送りません。OSV に接続できないときは 1 時間、その後は回を追うごとに長く待ってから、もう一度問い合わせます。
 
 認可の漏れ、SQL インジェクション、XSS、SSRF のようにパターンだけでは捕まえられない問題は、スキルと点検エージェントが受け持ちます。全体の一覧は下を開いてください。
 

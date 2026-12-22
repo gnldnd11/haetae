@@ -159,21 +159,98 @@ def lookup(eco, name, ver, fetch=_fetch):
     return info
 
 
+INDEX_VARS = ("NPM_CONFIG_REGISTRY", "npm_config_registry", "PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX")
+EXTRA_INDEX_VARS = ("PIP_EXTRA_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_INDEX", "PIP_FIND_LINKS", "UV_FIND_LINKS")  # lists
+CONFIG_FILE_VARS = ("NPM_CONFIG_USERCONFIG", "npm_config_userconfig", "PIP_CONFIG_FILE")
+CONFIG_NAMES = (".npmrc", "pip.conf", "pip.ini", ".yarnrc.yml")
+MACHINE_CONFIG_FILES = ("/etc/pip.conf", "/etc/xdg/pip/pip.conf", "/Library/Application Support/pip/pip.conf")
+INDEX_SETTING = re.compile(r"(?:registry|index-url|npmRegistryServer)\s*[=:]\s*['\"]?(\S+)")  # extra-index-url too
+
+# The rest of this block is for private_registry_near only; private_registry above (the install hooks) is unchanged.
+NEAR_CONFIG_NAMES = CONFIG_NAMES + (".yarnrc",)
+YARN1_SETTING = re.compile(r"""^\s*['"]?(?:@[^\s'"]+:)?registry['"]?\s+['"]?([^\s'"]+)""", re.M)  # registry "https://..."
+# pip.conf: a value goes on over the lines after it indented deeper than its key (configparser), blank ones included.
+PIP_SETTING = re.compile(r"^([ \t]*)(?:extra-index-url|index-url|find-links)[ \t]*[=:]([^\n]*(?:\n(?:[ \t]*\n)*\1[ \t]+\S[^\n]*)*)",
+                         re.M | re.I)
+PUBLIC_HOSTS = frozenset(("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "pypi.python.org",
+                          "files.pythonhosted.org"))  # depsources too
+
+
+def _elsewhere(url):
+    return "registry.npmjs.org" not in url and "pypi.org" not in url
+
+
+def _file_points_elsewhere(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    return any(_elsewhere(m.group(1)) for m in INDEX_SETTING.finditer(text))
+
+
+def _index_vars_point_elsewhere():
+    return any(os.environ.get(var) and _elsewhere(os.environ[var]) for var in INDEX_VARS)
+
+
 def private_registry(cwd="."):
     """True when npm or pip is pointed at a non-public index; public lookups would mislead."""
-    for var in ("NPM_CONFIG_REGISTRY", "npm_config_registry", "PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"):
-        if os.environ.get(var) and "registry.npmjs.org" not in os.environ[var] and "pypi.org" not in os.environ[var]:
-            return True
-    for fn in (".npmrc", "pip.conf", "pip.ini", ".yarnrc.yml"):
-        try:
-            with open(os.path.join(cwd, fn), encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        for m in re.finditer(r"(?:registry|index-url|npmRegistryServer)\s*[=:]\s*['\"]?(\S+)", text):
-            if "registry.npmjs.org" not in m.group(1) and "pypi.org" not in m.group(1):
-                return True
-    return False
+    if _index_vars_point_elsewhere():
+        return True
+    return any(_file_points_elsewhere(os.path.join(cwd, fn)) for fn in CONFIG_NAMES)
+
+
+def user_config_files():
+    """npm, yarn and pip settings that apply in every project: the user's, the machine's and the active virtualenv's."""
+    home = os.path.expanduser("~")
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    files = [os.path.join(home, ".npmrc"), os.path.join(home, ".yarnrc.yml"), os.path.join(home, ".yarnrc"), os.path.join(xdg, "pip", "pip.conf"),
+             os.path.join(home, ".pip", "pip.conf"), os.path.join(home, "Library", "Application Support", "pip", "pip.conf")]
+    files += MACHINE_CONFIG_FILES
+    files += [os.path.join(os.environ[var], "pip", "pip.ini") for var in ("APPDATA", "ProgramData") if os.environ.get(var)]
+    if os.environ.get("VIRTUAL_ENV"):
+        files += [os.path.join(os.environ["VIRTUAL_ENV"], fn) for fn in ("pip.conf", "pip.ini")]
+    return files + [os.environ[var] for var in CONFIG_FILE_VARS if os.environ.get(var)]
+
+
+def private_registry_near(folders):
+    """private_registry, wider, for the unasked dependency notice: extra indexes in the environment, the user's own
+    npm, yarn and pip settings, and the settings files in each of folders (yarn 1's .yarnrc included). Nobody asked
+    for that lookup, so any hint of a private index turns it off; private package names must not leave the machine.
+    What lockfiles say about where their packages come from is depsources' part."""
+    if any(_near_elsewhere(os.environ[var]) for var in INDEX_VARS if os.environ.get(var)):
+        return True
+    if any(_near_elsewhere(word) for var in EXTRA_INDEX_VARS for word in re.split(r"[\s,]+", os.environ.get(var, "")) if word):
+        return True
+    settings = user_config_files() + [os.path.join(d, fn) for d in folders for fn in NEAR_CONFIG_NAMES]
+    return any(_near_file_points_elsewhere(path) for path in dict.fromkeys(settings))
+
+
+def _near_elsewhere(value):
+    """Any index but the public npm and PyPI ones, told by the host of the URL alone: a longer host or a path that
+    holds pypi.org is elsewhere. So is a value without a host (a folder, a typo). uv's name=URL is read for the URL."""
+    url = value.strip().strip("'\"")
+    eq = url.find("=")
+    if 0 <= eq < url.find("://"):
+        url = url[eq + 1:]
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except ValueError:  # an odd port or bracket
+        return True
+    return (host or "") not in PUBLIC_HOSTS
+
+
+def _near_file_points_elsewhere(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    values = [m.group(1) for m in INDEX_SETTING.finditer(text)]
+    if os.path.basename(path) == ".yarnrc":
+        values += [m.group(1) for m in YARN1_SETTING.finditer(text)]
+    values += [word for m in PIP_SETTING.finditer(text) for word in m.group(2).split()]
+    return any(_near_elsewhere(v) for v in values)
 
 
 def added_in_manifest(filename, old, new):

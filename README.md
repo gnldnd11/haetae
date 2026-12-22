@@ -15,13 +15,15 @@
 
 <h1 align="center">haetae</h1>
 
+<p align="center"><b>seatbelt for AI coding agents</b></p>
+
 <p align="center">
   <a href="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml"><img src="https://github.com/gnldnd11/haetae/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat" alt="Claude Code plugin"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat" alt="MIT"></a>
 </p>
 
-haetae is a security plugin for Claude Code. It stops leaked secrets, dangerous shell commands and prompt injection at the moment an AI agent writes code or runs a command, then reviews the code for OWASP and CWE flaws and gives you curl scripts to prove each one.
+haetae is a seatbelt for AI coding agents, as a Claude Code plugin. It stops leaked secrets, dangerous shell commands and prompt injection at the moment an AI agent writes code or runs a command, tells you when a session starts if a dependency version you use has a known vulnerability, and reviews the code for OWASP and CWE flaws with curl scripts to prove each one.
 
 Security checks usually happen after the code is written. Before that, an agent can paste an API key into a config file, run a script straight from the internet, or commit with git hooks turned off. haetae blocks these actions before they run.
 
@@ -116,6 +118,8 @@ The scenarios are built not to hurt anything:
 | Committing | commits that contain secrets, `.env` or key files |
 
 Package checks send only names and versions to npm, PyPI, pypistats.org (PyPI download counts) and OSV, never code, and `/haetae:deps` leaves out your own workspace packages. On a closed network, or if you do not want lookups, set `HAETAE_OFFLINE=1`; haetae then just asks before installs.
+
+At session start, and when a lockfile or manifest changes, haetae also looks up the project's dependency versions on OSV without being asked, and tells you in a short notice when one has a known vulnerability or is a malicious package. Only package names and versions are sent. Nothing is sent with `HAETAE_OFFLINE=1`, or when npm, yarn or pip use a private registry: haetae looks at the environment, `~/.npmrc`, `~/.yarnrc`, `~/.yarnrc.yml`, `pip.conf`, the settings files in the project's folders, `--index-url`, `--extra-index-url` or `--find-links` in requirements files, and lockfiles that got a package from a host other than the public npm and PyPI registries and the code hosts below. A package that a lockfile got from git, from github.com, gitlab.com or bitbucket.org, or from a local path is left out on its own, as are a Maven dependency with a `systemPath` and a Go module that a `replace` in `go.mod` points to a local folder; the rest are still checked. Maven and Gradle packages are not sent when `~/.m2/settings.xml` names a mirror or a repository, `.mvn/maven.config` gives a settings file of its own (`-s` or `-gs`), or a `pom.xml` or a Gradle build, settings or init script names a repository (`maven { url }` or `ivy { url }` in Gradle) other than Maven Central, Google, the Gradle plugin portal, JitPack, Sonatype OSSRH and repo.spring.io. Repositories that a build only uploads to (`publishing` in Gradle, `distributionManagement` in a `pom.xml`) do not count. Go modules are not sent when `GOPROXY` names a proxy other than proxy.golang.org, goproxy.io and goproxy.cn, and those that `GOPRIVATE`, `GONOPROXY` or `GONOSUMDB` names are left out; haetae reads these from the environment and from `go env -w`. A crate that `Cargo.lock` got from git is left out on its own, and Cargo packages are not sent when `Cargo.lock` names a registry other than crates.io. Private registries of RubyGems and Composer are not detected, so turn the notice off in such projects if their package names must not leave. Set `HAETAE_DEPS_NOTICE=0` to turn off only this notice. It is in Korean when your CLAUDE.md is mostly Korean and in English otherwise; `HAETAE_LANG=en` or `ko` sets it. Results are kept per project for 4 hours in `$CLAUDE_PLUGIN_DATA/deps-notice` (`~/.cache/haetae/deps-notice` when that is not set), so most sessions send nothing. When OSV cannot be reached, haetae waits an hour, then longer each time, before asking again.
 
 Problems that patterns cannot catch, like missing authorization, SQL injection, XSS or SSRF, are handled by the skills and the review agent. See the full list below.
 

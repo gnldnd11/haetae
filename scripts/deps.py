@@ -3,6 +3,8 @@
 Standard library only. Network: api.osv.dev (package names and versions are sent, nothing else).
 Set HAETAE_OFFLINE=1 to turn it off on closed networks.
 """
+import bisect
+import collections
 import json
 import math
 import os
@@ -20,62 +22,109 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", ".grad
 # Each parser returns [(ecosystem, name, version, line, exact)].
 
 
-def _line_of(text, needle, start=0):
-    i = text.find(needle, start)
-    return text.count("\n", 0, i) + 1 if i >= 0 else 1
+QUOTED = re.compile(r'"(?=([^"]*)")')  # each quote, with the text up to the next one
+
+
+class _Lines:
+    """Line numbers of positions in increasing order, each counted on from the one before: linear in the text."""
+
+    def __init__(self, text):
+        self.text, self.at, self.line = text, 0, 1
+
+    def __call__(self, pos):
+        if pos < self.at:  # out of order: count from the start again
+            self.at, self.line = 0, 1
+        self.line += self.text.count("\n", self.at, pos)
+        self.at = pos
+        return self.line
+
+
+def _at_lines(text, rows):
+    """rows of (eco, name, version, needle, exact) with the needle replaced by the line of its first occurrence,
+    1 when it does not occur: what text.find gives, found for all needles in one pass over the quotes."""
+    first = _first_quoted(text, {r[3] for r in rows})
+    newlines = [m.start() for m in re.finditer("\n", text)]
+    return [(e, n, v, bisect.bisect_left(newlines, first[nd]) + 1 if nd in first else 1, x) for e, n, v, nd, x in rows]
+
+
+def _first_quoted(text, needles):
+    """{needle: index of its first occurrence} for needles of the form "name". One without a quote inside starts
+    at a quote and ends at the next one, so the pairs of neighbouring quotes hold every place it can be."""
+    first, want = {}, {}
+    for needle in needles:
+        if '"' in needle[1:-1]:
+            i = text.find(needle)  # not a name a lockfile writes; looked up the slow way
+            if i >= 0:
+                first[needle] = i
+        else:
+            want[needle[1:-1]] = needle
+    for m in QUOTED.finditer(text) if want else ():
+        needle = want.pop(m.group(1), None)
+        if needle is not None:
+            first[needle] = m.start()
+            if not want:
+                break
+    return first
 
 
 def parse_package_lock(text):
-    out = []
+    rows = []
     try:
         d = json.loads(text)
-    except ValueError:
-        return out
+    except (ValueError, RecursionError):  # RecursionError: nested deeper than the parser goes
+        return rows
     pk = d.get("packages")
     if isinstance(pk, dict):
         for path, info in pk.items():
             if "node_modules/" not in path or not isinstance(info, dict) or not info.get("version") or info.get("link"):
                 continue  # paths outside node_modules are the project's own workspaces
             name = info.get("name") or path.split("node_modules/")[-1]
-            out.append(("npm", name, info["version"], _line_of(text, f'"{path}"'), True))
-        return out
+            rows.append(("npm", name, info["version"], f'"{path}"', True))
+        return _at_lines(text, rows)
 
-    def walk(deps):
-        for name, info in (deps or {}).items():
+    stack = [iter(_dict(d.get("dependencies")).items())]
+    while stack:  # lockfileVersion 1: the tree depth first, each package before what it holds, without recursion
+        for name, info in stack[-1]:
             if isinstance(info, dict) and info.get("version") and not str(info["version"]).startswith(("file:", "git", "http")):
-                out.append(("npm", name, info["version"], _line_of(text, f'"{name}"'), True))
-                walk(info.get("dependencies"))
-    walk(d.get("dependencies"))
-    return out
+                rows.append(("npm", name, info["version"], f'"{name}"', True))
+                stack.append(iter(_dict(info.get("dependencies")).items()))
+                break
+        else:
+            stack.pop()
+    return _at_lines(text, rows)
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
 
 
 def parse_yarn_lock(text):
-    out = []
+    out, line = [], _Lines(text)
     for m in re.finditer(r'^"?((?:@[^/@\s"]+/)?[^@\s",]+)@[^\n]*:\n(?:[ \t]+[^\n]*\n)*?[ \t]+version:? "?([^"\s]+)"?', text, re.M):
         if "@workspace:" not in m.group(0).split("\n", 1)[0]:
-            out.append(("npm", m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1, True))
+            out.append(("npm", m.group(1), m.group(2), line(m.start()), True))
     return out
 
 
 def parse_pnpm_lock(text):
-    out = []
+    out, line = [], _Lines(text)
     for m in re.finditer(r"^ {2}'?/?((?:@[^/@\s']+/)?[^@\s'(/]+)[@/](\d[^:\s'(]*)", text, re.M):
-        out.append(("npm", m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1, True))
+        out.append(("npm", m.group(1), m.group(2), line(m.start()), True))
     return out
 
 
 def parse_package_json(text):
-    out = []
+    rows = []
     try:
         d = json.loads(text)
     except ValueError:
-        return out
+        return rows
     for key in ("dependencies", "devDependencies", "optionalDependencies"):
         for name, spec in (d.get(key) or {}).items():
             m = re.fullmatch(r"[\^~=v]?\s*(\d+\.\d+\.\d+[\w.+-]*)", str(spec).strip())
             if m:
-                out.append(("npm", name, m.group(1), _line_of(text, f'"{name}"'), not str(spec)[:1] in "^~"))
-    return out
+                rows.append(("npm", name, m.group(1), f'"{name}"', not str(spec)[:1] in "^~"))
+    return _at_lines(text, rows)
 
 
 def parse_requirements(text):
@@ -90,35 +139,36 @@ def parse_requirements(text):
 
 def parse_toml_packages(eco):
     def parse(text):
-        out = []
+        out, line = [], _Lines(text)
         for m in re.finditer(r'^\[\[package\]\]\s*\nname\s*=\s*"([^"]+)"\s*\nversion\s*=\s*"([^"]+)"', text, re.M):
-            block = text[m.end():].split("[[package]]", 1)[0]
+            end = text.find("[[package]]", m.end())
+            block = text[m.end():end if end >= 0 else len(text)]  # up to the next package, without copying the rest
             source = re.search(r"^source\s*=\s*(.*)$", block, re.M)
             if eco == "crates.io" and not source:
                 continue  # the project's own crates have no source
             if source and re.search(r"\b(?:editable|virtual|directory|path)\s*=", source.group(1)):
                 continue
-            out.append((eco, m.group(1), m.group(2), text.count("\n", 0, m.start()) + 2, True))
+            out.append((eco, m.group(1), m.group(2), line(m.start()) + 1, True))
         return out
     return parse
 
 
 def parse_pipfile_lock(text):
-    out = []
+    rows = []
     try:
         d = json.loads(text)
     except ValueError:
-        return out
+        return rows
     for sec in ("default", "develop"):
         for name, info in (d.get(sec) or {}).items():
             v = str((info or {}).get("version", ""))
             if v.startswith("=="):
-                out.append(("PyPI", name, v[2:], _line_of(text, f'"{name}"'), True))
-    return out
+                rows.append(("PyPI", name, v[2:], f'"{name}"', True))
+    return _at_lines(text, rows)
 
 
 def parse_pom(text):
-    out = []
+    out, line = [], _Lines(text)
     pm = re.search(r"<properties>(.*?)</properties>", text, re.S)
     props = dict(re.findall(r"<([A-Za-z0-9_.-]+)>\s*([^<${}\s]+)\s*</\1>", pm.group(1))) if pm else {}
     for m in re.finditer(r"<dependency>(.*?)</dependency>", text, re.S):
@@ -133,42 +183,42 @@ def parse_pom(text):
         if ref:
             ver = props.get(ref.group(1), "")
         if ver and "$" not in ver:
-            out.append(("Maven", f"{g.group(1)}:{a.group(1)}", ver, text.count("\n", 0, m.start()) + 1, True))
+            out.append(("Maven", f"{g.group(1)}:{a.group(1)}", ver, line(m.start()), True))
     return out
 
 
 def parse_gradle(text):
-    out = []
+    out, line = [], _Lines(text)
     for m in re.finditer(r"""["']([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):(\d[A-Za-z0-9_.+-]*)["']""", text):
-        out.append(("Maven", f"{m.group(1)}:{m.group(2)}", m.group(3), text.count("\n", 0, m.start()) + 1, True))
+        out.append(("Maven", f"{m.group(1)}:{m.group(2)}", m.group(3), line(m.start()), True))
     return out
 
 
 def parse_go_mod(text):
-    out = []
+    out, line = [], _Lines(text)
     for m in re.finditer(r"^\s*(?:require\s+)?([a-z0-9.-]+\.[a-z]{2,}/[^\s]+)\s+(v\d[^\s]*)", text, re.M):
-        out.append(("Go", m.group(1), m.group(2).split("+")[0], text.count("\n", 0, m.start()) + 1, True))
+        out.append(("Go", m.group(1), m.group(2).split("+")[0], line(m.start()), True))
     return out
 
 
 def parse_gemfile_lock(text):
-    out = []
+    out, line = [], _Lines(text)
     for m in re.finditer(r"^ {4}([A-Za-z0-9_.-]+) \(([0-9][^)\s-]*)[^)]*\)$", text, re.M):
-        out.append(("RubyGems", m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1, True))
+        out.append(("RubyGems", m.group(1), m.group(2), line(m.start()), True))
     return out
 
 
 def parse_composer_lock(text):
-    out = []
+    rows = []
     try:
         d = json.loads(text)
     except ValueError:
-        return out
+        return rows
     for sec in ("packages", "packages-dev"):
         for p in d.get(sec) or []:
             if p.get("name") and p.get("version"):
-                out.append(("Packagist", p["name"], str(p["version"]).lstrip("v"), _line_of(text, f'"{p["name"]}"'), True))
-    return out
+                rows.append(("Packagist", p["name"], str(p["version"]).lstrip("v"), f'"{p["name"]}"', True))
+    return _at_lines(text, rows)
 
 
 PARSERS = {
@@ -199,43 +249,94 @@ def parser_for(name):
     return None
 
 
-def collect(root):
-    """Return [(ecosystem, name, version, file, line, exact)], one per package version, lockfiles first."""
-    seen, out = set(), []
-    for dirpath, dirs, files in os.walk(root):
+def _split(entries):
+    """(folders, files) of one folder listing. An entry that cannot be looked at is skipped, as os.walk does."""
+    dirs, files = [], []
+    for e in entries:
+        try:
+            if e.is_dir(follow_symlinks=False):
+                dirs.append(e.name)
+            elif e.is_file():
+                files.append(e.name)
+        except OSError:
+            continue
+    return sorted(dirs), files
+
+
+def _breadth_first(root):
+    """os.walk, shallow folders first: a deep tree of assets does not hide the projects beside it."""
+    queue = collections.deque([root])
+    while queue:
+        top = queue.popleft()
+        try:
+            with os.scandir(top) as it:
+                dirs, files = _split(list(it))
+        except OSError:
+            continue  # a folder that cannot be listed is skipped, as os.walk does
+        yield top, dirs, files
+        queue.extend(os.path.join(top, d) for d in dirs)  # after the caller has pruned dirs, as with os.walk
+
+
+def manifest_files(root, stop=None, breadth_first=False):
+    """Yield the paths of the lockfiles and manifests collect() reads, in the order it reads them.
+
+    stop, when given, is called once per folder; when it returns True the walk ends there.
+    breadth_first visits every folder of one depth before the next, for walks that stop at a limit.
+    """
+    for dirpath, dirs, files in _breadth_first(root) if breadth_first else os.walk(root):
+        if stop is not None and stop():
+            return
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for fn in sorted(files, key=lambda n: (n == "package.json", n)):
-            parse = parser_for(fn)
-            if not parse:
+            if not parser_for(fn):
                 continue
             if any(lock in files for lock in LOCKS_FOR.get(fn, ())):
                 continue
-            path = os.path.join(dirpath, fn)
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-            except OSError:
-                continue
-            rel = os.path.relpath(path, root).replace("\\", "/")
-            for eco, name, ver, line, exact in parse(text):
-                key = (eco, name.lower() if eco == "PyPI" else name, ver)
-                if key not in seen:
-                    seen.add(key)
-                    out.append((eco, name, ver, rel, line, exact))
+            yield os.path.join(dirpath, fn)
+
+
+def packages_in(root, paths, stop=None):
+    """Return [(ecosystem, name, version, file, line, exact)] for the given files, one per package version.
+
+    stop, when given, is called before each file; when it returns True the rest are not read.
+    """
+    seen, out = set(), []
+    for path in paths:
+        if stop is not None and stop():
+            break
+        parse = parser_for(os.path.basename(path))
+        if not parse:
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        rel = os.path.relpath(path, root).replace("\\", "/")
+        for eco, name, ver, line, exact in parse(text):
+            key = (eco, name.lower() if eco == "PyPI" else name, ver)
+            if key not in seen:
+                seen.add(key)
+                out.append((eco, name, ver, rel, line, exact))
     return out
+
+
+def collect(root):
+    """Return [(ecosystem, name, version, file, line, exact)], one per package version, lockfiles first."""
+    return packages_in(root, manifest_files(root))
 
 
 # ------------------------------------------------------------------ OSV
 
 
-def _post(url, body):
+def _post(url, body, timeout=TIMEOUT):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode())
 
 
-def _get(url):
-    with urllib.request.urlopen(url, timeout=TIMEOUT) as r:
+def _get(url, timeout=TIMEOUT):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
         return json.loads(r.read().decode())
 
 
@@ -317,9 +418,24 @@ def advisory_label(v):
 SEV_RANK = {"high": 0, "medium": 1, "low": 2}
 
 
+def fix_target(ver, fixed_lists):
+    """(target, unfixed) for a version and the fixed versions of each of its advisories.
+
+    Per advisory, the lowest fix above the current version (stays on the same release line when that line
+    got a patch); the target must satisfy all of them. unfixed counts advisories with no fix above it.
+    """
+    above = [[f for f in fs if _vkey(f) > _vkey(ver)] for fs in fixed_lists]
+    target = max((min(fs, key=_vkey) for fs in above if fs), key=_vkey, default=None)
+    return target, sum(1 for fs in above if not fs)
+
+
 def findings(root, lang, post=_post, get=_get):
     """Return (findings, package_count)."""
-    pkgs = collect(root)
+    return findings_for(collect(root), lang, post, get)
+
+
+def findings_for(pkgs, lang, post=_post, get=_get):
+    """findings() for packages already collected: [(ecosystem, name, version, file, line, exact)]."""
     hits = query(pkgs, post, get) if pkgs else {}
     out = []
     for idx in sorted(hits, key=lambda k: (min(SEV_RANK[severity_of(v)] for v in hits[k]), pkgs[k][1])):
@@ -328,11 +444,7 @@ def findings(root, lang, post=_post, get=_get):
         worst = severity_of(vulns[0])
         labels = [advisory_label(v) for v in vulns]
         summary = vulns[0].get("summary") or vulns[0].get("details", "")[:120]
-        # Per advisory, the lowest fix above the current version (stays on the same release line
-        # when that line got a patch); the target must satisfy all of them.
-        above = [[f for f in fixed_versions(v, eco, name) if _vkey(f) > _vkey(ver)] for v in vulns]
-        target = max((min(fs, key=_vkey) for fs in above if fs), key=_vkey, default=None)
-        unfixed = sum(1 for fs in above if not fs)
+        target, unfixed = fix_target(ver, [fixed_versions(v, eco, name) for v in vulns])
         malicious = [v["id"] for v in vulns if v["id"].startswith("MAL-")]
         if malicious:
             worst = "high"

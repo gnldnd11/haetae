@@ -40,6 +40,7 @@ from rules import RULES, WORKFLOW_RULE, WORKFLOW_UNSURE_RULE  # noqa: E402
 import workflow  # noqa: E402
 from patterns import ASK_ONLY, find_secrets  # noqa: E402
 import deps as depcheck  # noqa: E402
+from safetext import plain  # noqa: E402
 import audit as cfgaudit  # noqa: E402
 
 OUT = ".haetae"
@@ -492,8 +493,14 @@ def width(s):
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 0 if unicodedata.combining(c) else 1 for c in s)
 
 
+def cell(s):
+    """A table cell on one line. Package names and paths come from the repository: a control or bidirectional
+    character in one (an ANSI escape, U+202E) is dropped, so it cannot change what the terminal or Claude reads."""
+    return plain(" ".join(str(s).split()))
+
+
 def clip(s, w):
-    s = " ".join(str(s).split())
+    s = cell(s)
     if width(s) <= w:
         return s + " " * (w - width(s))
     out, cur = "", 0
@@ -509,7 +516,7 @@ def clip(s, w):
 def table(headers, rows, max_widths=None, total=None):
     total = total or max(60, min(shutil.get_terminal_size((120, 20)).columns, 160))
     n = len(headers)
-    natural = [max([width(str(h))] + [width(" ".join(str(r[i]).split())) for r in rows]) for i, h in enumerate(headers)]
+    natural = [max([width(str(h))] + [width(cell(r[i])) for r in rows]) for i, h in enumerate(headers)]
     max_widths = max_widths or [None] * n
     widths = [min(natural[i], max_widths[i]) if max_widths[i] else natural[i] for i in range(n)]
     budget = total - (3 * n + 1)

@@ -32,6 +32,14 @@
         ]
       }
     ],
+    "FileChanged": [
+      {
+        "matcher": "package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|package.json|Pipfile.lock|poetry.lock|uv.lock|Cargo.lock|pom.xml|build.gradle|build.gradle.kts|go.mod|Gemfile.lock|composer.lock|requirements.txt",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" deps_changed.py", "timeout": 30 }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "WebFetch|WebSearch|mcp__.*|Read|Bash|PowerShell",

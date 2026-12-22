@@ -1,5 +1,6 @@
 """Read Claude Code hook input and write hook decisions."""
 import json
+import os
 import sys
 
 
@@ -71,3 +72,17 @@ def file_after(tool_name, tool_input, before):
         elif not old:
             text = new + text
     return text
+
+
+def folders_up(path, top=None, limit=12):
+    """path and the folders above it, as Claude Code and npm read settings: up to top (default the user's home
+    folder) or the top of the drive, at most limit."""
+    d, top_n = os.path.abspath(path), os.path.normcase(os.path.abspath(top or os.path.expanduser("~")))
+    out = []
+    for _ in range(limit):
+        out.append(d)
+        parent = os.path.dirname(d)
+        if parent == d or os.path.normcase(d) == top_n:
+            break
+        d = parent
+    return out
