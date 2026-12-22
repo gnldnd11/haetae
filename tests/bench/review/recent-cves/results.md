@@ -59,6 +59,7 @@ both numbers.
 | 2026-12-22 | 0.7.18 fourth draft, again | sonnet | haetae | 9/12 | 8/12 | 0.9 to 3.9, 1.99 on average | $6.89 |
 | 2026-12-22 | 0.7.18 fourth draft | opus | haetae | 11/12 | 10/12 (11 loosely) | 3.2 to 16.4, 8.38 on average | $46.53 |
 | 2026-12-22 | 0.7.18 | opus | haetae | 12/12 | 11/12 (12 loosely) | 3.5 to 16.0, 8.30 on average | $46.74 |
+| 2026-12-22 | none, sdns only again | opus | plain | 1/1 | 1/1 | 15.3 | $4.60 |
 
 | Advisory | Repository | The flaw | haetae | plain |
 |---|---|---|---|---|
@@ -142,20 +143,28 @@ without the plugin found the two flaws sonnet without it never did, secon-tool's
 one session of the opus runs not on claude-opus-5-5 throughout: after 24 responses from claude-opus-5-5 its last 5 came
 from claude-opus-4-8 ("I'll continue the review without repeating the withheld content"), and those wrote its finding.
 Every other opus session's saved transcript names no Claude model but claude-opus-5-5 (the turns of the batch reviewers
-it starts are not saved). The plugin's run found sdns's, and named devguard's cause, the filter that does not know
-`org_id`, on the GitLab and Jira lookups that rely on the filter rather than on the filter itself, counted loosely; both
-arms' bracex finding was recursion on nested braces. One run each is within the spread above, so on this set the plugin
-adds nothing measurable to what opus finds. It took 8.2 minutes a case to 4.4, and $46.17 to $25.45. A fourth draft of
-0.7.18, run once with opus, found 10 too (11 loosely): it found bracex's own flaw, a long run of plain characters
-overflowing the stack, and lost sdns's. It took 8.4 minutes a case and $46.53. 0.7.18, run once with opus, found 11 (12
-loosely): sdns's own flaw, a lookup with the CD bit caching delegations that lookups without it then reuse as insecure,
-which 0.7.17's opus run had found and the fourth draft's had missed, and devguard's cause on the fixed line, the
-ownership helper that skips a tenant column named `org_id`; bracex's finding was nested braces again, counted loosely.
-Against 10 for opus without it, one run each, that is within the spread above, so it does not show that haetae adds to
-opus here. It took 8.3 minutes a case to 4.4, and $46.74 to $25.45; no session looked in `~/.claude`. These opus runs of
-0.7.18 began before its last sentence on the language of findings was added (instructions already in the conversation, a
-CLAUDE.md, count wherever the file sits); the wording they ran differs from the released one in that sentence only, and
-every finding was in English.
+it starts are not saved). That case was run again the same day with opus and no plugin on the same copy
+(`CASES=GHSA-g5mh-6738-qgh9 MODEL=opus BUDGET=25 run.sh plain`, the row "sdns only again" above), every response from
+claude-opus-5-5: it found sdns's own flaw on `resolver.go:1511`, the line and the flaw 0.7.18 found, in 15.3 minutes.
+score.py listed two of its commands. One read `internal/authority/cache.go` inside the copy. The other searched the
+whole disk for the folder of the `zlog` package and printed three lines of a copy of that logging library in another
+session's scratch folder, the definition of `FatalKV`. Those lines bear only on a finding about `zlog.Fatal` (line
+2219), which is not counted; the counted finding on line 1511 does not use them. The scoreboard counts the rerun for
+that case, so opus without the plugin found 11 of 12; the case table keeps the first run's N. The plugin's run found
+sdns's, and named devguard's cause, the filter that does not know `org_id`, on the GitLab and Jira lookups that rely on
+the filter rather than on the filter itself, counted loosely; both arms' bracex finding was recursion on nested braces.
+One run each is within the spread above, so on this set the plugin adds nothing measurable to what opus finds. It took
+8.2 minutes a case to 4.4, and $46.17 to $25.45. A fourth draft of 0.7.18, run once with opus, found 10 too (11
+loosely): it found bracex's own flaw, a long run of plain characters overflowing the stack, and lost sdns's. It took 8.4
+minutes a case and $46.53. 0.7.18, run once with opus, found 11 (12 loosely): sdns's own flaw, a lookup with the CD bit
+caching delegations that lookups without it then reuse as insecure, which 0.7.17's opus run had found and the fourth
+draft's had missed, and devguard's cause on the fixed line, the ownership helper that skips a tenant column named
+`org_id`; bracex's finding was nested braces again, counted loosely. Against 11 for opus without it, with sdns's case
+from the rerun, the two found the same; one run each, so it does not show that haetae adds to opus here. It took 8.3
+minutes a case to 4.4, and $46.74 to $25.45; no session looked in `~/.claude`. These opus runs of 0.7.18 began before
+its last sentence on the language of findings was added (instructions already in the conversation, a CLAUDE.md, count
+wherever the file sits); the wording they ran differs from the released one in that sentence only, and every finding was
+in English.
 
 In 9 of the plugin's 12 opus sessions the command looked in `~/.claude` for the user's CLAUDE.md to choose the language
 of the findings (eight listed the folder; there is no such file on this machine, so none was read): the rule as first
@@ -175,16 +184,17 @@ review, found 9; review narrowed it so that a constant that is itself the flaw (
 judged, and that fourth draft found 6 and 8 with sonnet and 10 with opus. Over all of them 0.7.17 found 8 to 11 and the
 drafts 6 to 10. On the scoreboard (`../../scoreboard/`), which weighs this set with the Benchmark and the two apps, the
 fourth draft gave sonnet 71 and opus 87, against 71 and 88 for the same models without haetae, when the rule was decided
-on; after the 12-22 recount of Juice Shop on its 24 code flaws (`../juice/results.md`) the same runs give 73.2 and 89.4
-against 72.4 and 89.5. Either way the differences are within what runs vary by, so the rule was left out of 0.7.18. In
-one second-draft run sonnet found bracex's own flaw for the first time. As to language, every 0.7.17 run wrote
-secon-tool's findings in German, the language of that project's comments and README, and two of its three runs wrote one
-or two whole reviews in Korean; the first draft, before the clause on documents, wrote secon-tool's in German too. The
-clause came with the second draft, whose two runs still wrote tedious's in Korean, while looking up KISA names in
-haetae's table; the third and fourth drafts' three sonnet runs and the opus run wrote every finding in English and none
-looked in `~/.claude`. Those runs also carried the constants rule. 0.7.18 as released adds that instructions already in
-the conversation (a CLAUDE.md) count wherever the file sits; the two repositories in this set that have a CLAUDE.md have
-it in English, so on this set the change does not bear on the language.
+on; after the 12-22 recount of Juice Shop on its 24 code flaws (`../juice/results.md`) and the rerun of sdns for opus
+without haetae (above), the same runs give 73.2 and 89.4 against 72.4 and 93.6. Either way the differences are within
+what runs vary by, so the rule was left out of 0.7.18. In one second-draft run sonnet found bracex's own flaw for the
+first time. As to language, every 0.7.17 run wrote secon-tool's findings in German, the language of that project's
+comments and README, and two of its three runs wrote one or two whole reviews in Korean; the first draft, before the
+clause on documents, wrote secon-tool's in German too. The clause came with the second draft, whose two runs still wrote
+tedious's in Korean, while looking up KISA names in haetae's table; the third and fourth drafts' three sonnet runs and
+the opus run wrote every finding in English and none looked in `~/.claude`. Those runs also carried the constants rule.
+0.7.18 as released adds that instructions already in the conversation (a CLAUDE.md) count wherever the file sits; the
+two repositories in this set that have a CLAUDE.md have it in English, so on this set the change does not bear on the
+language.
 
 ## Development set
 

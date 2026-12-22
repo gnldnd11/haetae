@@ -79,13 +79,13 @@ constant that is itself the flaw (a weak algorithm, a fixed key) is still judged
 sonnet and with opus: one decoy each, the 99-value remember-me token with sonnet, and with opus the value from
 `SeparateClassRequest.getTheValue` stored in the session. The rule was left out of 0.7.18 as released: on the scoreboard
 (`../../scoreboard/`) the fourth draft gave sonnet 71 and opus 87, against 71 and 88 for the same models without haetae,
-when the rule was decided on (after the 12-22 recount of Juice Shop, 73.2 and 89.4 against 72.4 and 89.5), differences
-within what runs vary by, and with sonnet it found fewer of the recent flaws (`../recent-cves/results.md`). The decoys
-above were read while choosing between the drafts, so this sample is no longer quite blind to the wording. 0.7.18, run
-with opus, scored 97 as well: all 33 real flaws and the 99-value remember-me token, every file read whole, 8.0 and 7.2
-minutes. These opus runs of 0.7.18 began before its last sentence on the language of findings was added (instructions
-already in the conversation, a CLAUDE.md, count wherever the file sits); the wording they ran differs from the released
-one in that sentence only, and every finding was in English.
+when the rule was decided on (after the 12-22 recount of Juice Shop and the rerun of one recent case, 73.2 and 89.4
+against 72.4 and 93.6), differences within what runs vary by, and with sonnet it found fewer of the recent flaws
+(`../recent-cves/results.md`). The decoys above were read while choosing between the drafts, so this sample is no longer
+quite blind to the wording. 0.7.18, run with opus, scored 97 as well: all 33 real flaws and the 99-value remember-me
+token, every file read whole, 8.0 and 7.2 minutes. These opus runs of 0.7.18 began before its last sentence on the
+language of findings was added (instructions already in the conversation, a CLAUDE.md, count wherever the file sits);
+the wording they ran differs from the released one in that sentence only, and every finding was in English.
 
 From these runs on `run.sh` can also run the same model without the plugin (`ARMS=plain`), asked for a security review
 of the same paths in the same words as the recent-flaw set, with web tools and MCP servers off in both arms. Without the
@@ -108,6 +108,8 @@ Rules against flagged decoys are written from a second sample, never from the on
 | 2026-12-22 | 0.7.18 second draft | sonnet | 33/33 | 2/33 | 94 | 55/55, 55/55 | $1.56 |
 | 2026-12-22 | 0.7.18 third draft | sonnet | 31/33 | 1/33 | 91 | 55/55, 55/55 | $1.62 |
 | 2026-12-22 | 0.7.18 fourth draft | sonnet | 33/33 | 1/33 | 97 | 55/55, 55/55 | $1.50 |
+| 2026-12-22 | 0.7.18 | opus | 32/33 | 0/33 | 97 | 55/55, 55/55 | $6.61 |
+| 2026-12-22 | none | opus | 33/33 | 0/33 | 100 | not counted (shell commands) | $3.11 |
 
 In the 0.7.17 run, eight of the nine flagged decoys read a value that constants decide as the request's: a list that
 gets a constant, the value and a constant, drops its first item and returns its second (four), a `switch` on a character
@@ -120,4 +122,20 @@ third drafts, a trust boundary case by 0.7.17, and SHA-1 in a hash case by the t
 one generator and share its helpers, so a rule written from one carries to the other by construction: on seed 1 the
 drafts missed one real flaw in six runs (SHA-1, in the first draft's first run), which shows the rule cost few misses on
 cases it was not written from, not that it helps beyond the Benchmark's idioms. 0.7.18 as released leaves the rule out
-(above) and has not been run on this sample.
+(above).
+
+0.7.18 as released and opus without a plugin were run on this sample once each with opus (`OUT=... SEED=2 LEAVE_OUT=1
+MODELS=opus ARMS="haetae plain"`; sessions of 8.6 and 9.9 minutes against 3.3 and 3.1). Neither flagged a decoy, the
+99-value remember-me token included. 0.7.18 missed one real flaw, the path traversal through a header name
+(`Caseb25dbb`) that 0.7.17 and the first and third drafts missed with sonnet; by its read log the session read
+`Caseb25dbb.java` whole, twice. This time the reviewer said why it left the case out: "Header names cannot contain `/`,
+so a caller can at most test the folder just above the test-files folder". RFC 9110 allows no `/` in a header name (a
+field name is a token), so on a server that holds to that rule the name can only be `..` or a name inside the test-files
+folder, and the case only tests whether that folder or file exists; the Benchmark marks it a real flaw because the value
+comes from the request. HTTP/2 makes servers reject only some characters in a name (RFC 9113, 8.2.1) and leaves the rest
+of the rule to them, so a server that lets `/` through would make it a real traversal. With opus, the points haetae lost
+on both samples are cases where the reviewer judged the risk itself and the Benchmark's label judges only the generator
+or where the value comes from: the token it flagged on seed 1 has 99 values from a generator the Benchmark counts as
+safe, and the header name it left out here cannot carry a path on a server that keeps RFC 9110's rule. No rule is
+written from either: one that turned both the Benchmark's way would have the review report a traversal such a server
+lets no request make and keep quiet about a token with 99 values.
