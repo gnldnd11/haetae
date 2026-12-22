@@ -194,6 +194,8 @@ def _secret_kind(name, rx, line):
 # fullchain.pem) are not secrets.
 SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b)[\w.-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)"
                r"|(?![\w.-]{0,200}?(?:cert|chain|bundle|pub)[\w.-]{0,200}?\.(?:pem|key)\b)[\w.-]+\.(?:pem|p12|pfx|key)"
+               # Terraform state holds every secret the plan touched; a cloud service account key; an Android or Java keystore
+               r"|[\w.-]+\.tfstate(?:\.backup)?|(?:[\w-]+[-_.])?service[-_]?account[\w.-]*\.json|[\w.-]+\.(?:jks|keystore)"
                r"|\.netrc|\.pypirc|\.git-credentials|\.npmrc|\.aws/credentials|\.kube/config|\.docker/config\.json|credentials\.json"
                # tokens that coding agents, CLIs and package managers keep in the home folder
                r"|\.codex/auth\.json|\.claude/\.credentials\.json|gh/hosts\.yml|application_default_credentials\.json"
@@ -406,6 +408,24 @@ _STARTUP_FILE = (r"(?:" + _PATH_CH + r"*/)?(?:\.(?:bashrc|bash_profile|bash_logi
                  r"|zshenv|zlogin|kshrc|cshrc|tcshrc)|\.config/+fish/+config\.fish)(?![\w.-])|\$PROFILE\b")
 _SSH_CONFIG = (r"(?=" + _PATH_CH + r"*?(?:\.ssh/+config|/etc/+ssh/+ssh_config(?:\.d/)?)(?![\w.-]))" + _PATH_CH + r"*")
 _ADMIN_GROUP = r"(?:sudo|wheel|admin|admins|root|adm|sudoers|administrators)"
+# A sudoers file by a relative path or a copy of one: sudoers.d/deploy is installed as it is written
+_SUDOERS_FILE = r"(?:" + _PATH_CH + r"*/)?sudoers(?:\.d/+" + _PATH_CH + r"*|(?![\w.-]))"
+# The ssh folder of a user, and the default keys in it that ssh offers to every host
+_SSH_DIR = r"(?:~|\$\{?HOME\}?|/+(?:home/+[\w.-]+|root|Users/+[\w.-]+))?/*\.ssh"
+_DEFAULT_KEY = _SSH_DIR + r"/+id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?![\w.-])"
+# ssh, scp, rsync or git run with host key checks off. accept-new still checks a host it has seen before; no, off and
+# false take any key, so anyone in the middle is let in. Read as written too: -o "StrictHostKeyChecking no" is quoted.
+_TRUST_OFF_REASON = "connect over SSH without checking who the host is (StrictHostKeyChecking=no, UserKnownHostsFile=/dev/null)"
+# The client at the command place, so ssh named in an echo or a message is not read as one
+_SSH_TRUST_OFF = re.compile(r"(?:" + _at_command(r"(?:ssh|scp|sftp|rsync|autossh|sshpass|sshfs)") + r"|" + _first("hg", r"\bGIT_SSH_COMMAND=")
+                            + r")(?=[^|;&\n]*?(?:StrictHostKeyChecking[ \t]*=?[ \t]*[\"']?(?:no|off|false)\b"
+                            r"|UserKnownHostsFile[ \t]*=?[ \t]*[\"']?/dev/null\b))", re.I)
+# Sites that keep an upload for anyone with the link, or show a request to whoever made the address
+# A subdomain needs no reading of its own: (?:[\w-]+\.)* before the name read every dotted word again from each place.
+_SHARE_HOST = (r"(?<![\w-])(?:transfer\.sh|file\.io|0x0\.st|bashupload\.com|temp\.sh|termbin\.com|ix\.io|paste\.rs|pastebin\.com"
+               r"|hastebin\.com|paste\.ee|dpaste\.(?:com|org)|webhook\.site|requestbin\.(?:com|net)|pipedream\.net"
+               r"|ngrok(?:-free)?\.(?:io|app|dev)|requestcatcher\.com|beeceptor\.com|interactsh\.com"
+               r"|oast\.(?:fun|live|me|pro|site|online)|burpcollaborator\.net)(?![\w-])")
 # Clients that run the SQL or script they are given, as an argument, with -c / -e / --eval, or on their input
 _DB_CLIENT = (r"(?:sqlite3?|psql|mysql|mariadb|mongo|mongosh|duckdb|sqlcmd|clickhouse-client|cockroach|redis-cli|cqlsh|turso"
               r"|litecli|pgcli|mycli)")
@@ -843,6 +863,41 @@ BASH_RULES = [
      re.compile(r"(?!" + _at_command(r"(?:cp|install)") + r"(?:[ \t]+-[^\s|;&]*)*[ \t]+[\"']?(?P<hd>" + _PATH_CH
                 + r"*\.git/+hooks/+)[\w.-]+\.sample[\"']?[ \t]+[\"']?(?P=hd)[\w.-]+[\"']?[ \t]*(?=$|[;&|\n)]))"
                 + r"(?:" + _writes("gh", _GIT_HOOK) + r")")),
+    ("ask", "rewrite the whole git history (rebase --root, filter-branch, filter-repo): every commit gets a new id",
+     re.compile(_first("gr", r"\bgit\b") + r"(?=[^|;&\n]*?[ \t]rebase\b)(?=[^|;&\n]*?[ \t]--root\b)"
+                + r"|" + _first("gf", r"\bgit\b") + r"(?=[^|;&\n]*?[ \t]filter-(?:branch|repo)\b)")),
+    ("ask", "delete the git folder (.git): the history and every branch not pushed go with it",
+     re.compile(_RM_R + r"(?:" + _PATH_CH + r"*/)?\.git/*" + _END)),
+    # a mode that lets every user write (666, 0646, 1776): asked, since chmod 666 /dev/ttyUSB0 is how a board is reached
+    ("ask", "make a file writable by every user (a mode such as 666)",
+     re.compile(r"\bchmod\s+(?:-(?![rwxXst]+\s)\S+\s+)*(?:--\s+)?0?[0-7]?[0-7][0-7][2367]\b")),
+    ("ask", "write a sudoers file (it decides who may run what as root)", re.compile(_writes("su", _SUDOERS_FILE))),
+    ("ask", "open the firewall (iptables ... ACCEPT, ufw allow, firewall-cmd --add, nft add rule ... accept)",
+     re.compile(_at_command(r"ip6?tables(?:-legacy|-nft)?") + r"(?=[^|;&\n]*?[ \t](?:-[AIP]|--append|--insert|--policy)(?:[ \t]|[A-Z]))"
+                + r"(?=[^|;&\n]*?[ \t](?:-j[ \t]*)?ACCEPT\b)"
+                + r"|" + _at_command("ufw") + r"(?:[ \t]+-[^\s|;&]+)*[ \t]+(?:allow|disable|default[ \t]+allow)\b"
+                + r"|" + _at_command("firewall-cmd") + r"(?=[^|;&\n]*?[ \t]--add-(?:port|service|source|rich-rule|forward-port|masquerade)\b)"
+                + r"|" + _at_command("nft") + r"(?=[^|;&\n]*?[ \t](?:add|insert)[ \t]+rule\b)(?=[^|;&\n]*?[ \t]accept\b)"
+                + r"|" + _at_command("pfctl") + r"(?:[ \t]+-[^\s|;&]+)*[ \t]+-d\b"
+                + r"|" + _at_command("netsh") + r"[ \t]+advfirewall\b(?=[^|;&\n]*?(?:state[ \t]+off|action=allow))", re.I)),
+    # ssh-keygen writing a default key, a file copied or linked over one, and the ssh folder or a key in it deleted or
+    # moved away. ssh-keygen -l, -y and -p only read a key or change its passphrase; known_hosts is only a cache.
+    ("ask", "replace or delete an SSH key, or move the ssh folder (~/.ssh)",
+     re.compile(_at_command("ssh-keygen") + r"(?![^|;&\n]*[ \t]-[a-zA-Z]*[lyFRpBeiDK](?![\w-]))(?=[^|;&\n]*?[ \t]-f[ \t]*[\"']?"
+                + _DEFAULT_KEY + r")"
+                + r"|" + _writes("kd", _DEFAULT_KEY)
+                + r"|" + _first("rk", r"(?<!git )\brm\b") + r"[^|;&\n]*?[ \t][\"']?" + _SSH_DIR
+                + r"(?:/+(?!known_hosts)" + _PATH_CH + r"*)?/*" + _END
+                + r"|" + _at_command("mv") + r"(?:[ \t]+-[^\s|;&]*)*[ \t]+[\"']?" + _SSH_DIR
+                + r"(?:/+id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?)?/*[\"']?[ \t]")),
+    # accept-new still checks a host it has seen before; no, off and false take any key, so anyone in the middle is let in
+    ("ask", _TRUST_OFF_REASON, _SSH_TRUST_OFF),
+    ("ask", "upload to a public file-sharing or request-catching site (transfer.sh, file.io, 0x0.st, webhook.site, ngrok)",
+     re.compile(_first("sh", r"\b(?:curl|wget|http|https|xh)\b")
+                + r"(?=[^|;&\n]*?[ \t](?:-[a-zA-Z]*[FTd](?![a-zA-Z])|-[FTd]\w*=|--(?:form|upload-file|data(?:-binary|-raw|-urlencode)?|post-file"
+                r"|post-data|body-file|json)\b|-X[ \t]*(?:POST|PUT)\b))"
+                + r"(?=[^|;&\n]*?" + _SHARE_HOST + r")"
+                + r"|" + _at_command(r"(?:nc|ncat|netcat|socat)") + r"[^|;&\n]*?[ \t]" + _SHARE_HOST, re.I)),
     # SQL that a database client runs (its quoted argument and its input are read as commands, see RUNS_TEXT). Only
     # at the start of a statement: a shell command named drop or delete does not exist, and truncate -s is the file tool.
     ("ask", "delete data in a database (DROP, TRUNCATE, DELETE without WHERE, dropdb, FLUSHALL)",
@@ -2425,6 +2480,121 @@ def _settings_file_change(texts):
     return None, None
 
 
+# --- What a command writes into a file that runs later ------------------------------------------------------
+# A script, a Makefile, package.json, a CI workflow, a devcontainer, a Dockerfile or a unit file runs what it holds
+# later, often with no one reading it first. The rules read commands with their quoted text and text-only heredocs
+# taken out, so a postinstall that pipes a download into a shell passes them. This check reads what is written.
+# Source files (.py, .js) are left out: a string in them is most often data, such as the cases of a test, and a
+# command a program runs is no line of its own
+_RUNS_LATER_NAME = (r"(?:[\w.-]*\.(?:sh|bash|zsh|ps1|bat|cmd|mk|gradle|kts|ya?ml|service|timer|plist|desktop|cron)"
+                    r"|Makefile|makefile|GNUmakefile|[Jj]ustfile|package\.json|devcontainer\.json|[\w.-]*Dockerfile[\w.-]*"
+                    r"|Containerfile|crontab|Rakefile|\.envrc|tasks\.json|\.husky/+[\w.-]+)(?![\w.-])")
+_RUNS_LATER_FILE = r"(?:" + _PATH_CH + r"*/)?" + _RUNS_LATER_NAME
+# Python and Node writing a file whose name is quoted in the same command: open('ci.yml', 'w'), Path(...).write_text
+_CODE_WRITES = re.compile(r"\.write(?:_text|_bytes|FileSync|File)?\(|\bopen\([^)\n]{0,200}?,[ \t]*[rbu]?[\"'][wax]")
+_RUNS_LATER_WRITE = re.compile(_writes("rl", _RUNS_LATER_FILE))
+_QUOTED_RUNS_LATER = re.compile(r"[\"']" + _RUNS_LATER_FILE + r"[\"']")
+# Any file written (not /dev/null), for text that is risky in whatever file holds it
+_ANY_WRITE = re.compile(r"(?<![0-9&<])>>?\|?[ \t]*(?!&|/dev/(?:null|stdout|stderr)\b)[^\s&|;]|\btee\b|"
+                        + _first("aw", r"\bsed\b") + r"(?=[^|;&\n]*[ \t]-[a-zA-Z]*i)|\b(?:mv|cp|install)\b|" + _CODE_WRITES.pattern)
+# A sudoers line that lets a user run commands as root without a password, and sshd settings that let root or a
+# password log in, in the text a command writes
+_NOPASSWD_LINE = re.compile(r"\bALL[ \t]*=[^\n]{0,200}?\bNOPASSWD[ \t]*:")
+_SSHD_WRITE = re.compile(_writes("sy", r"(?=" + _PATH_CH + r"*?sshd)" + _PATH_CH + r"*"))
+_SSHD_OPENS = re.compile(r"\b(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords)[ \t=]+yes\b", re.I)
+# Lines worth a check: they name a download, a network tool, a job, a key file or a system path
+_CONTENT_MARK = re.compile(r"\b(?:curl|wget|fetch|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|nc|ncat|netcat|socat|telnet|scp"
+                           r"|rsync|sftp|ssh|crontab|systemctl|launchctl|rm|ip6?tables|ufw|firewall-cmd|nft|setcap|usermod|useradd|adduser"
+                           r"|gpasswd|chpasswd)\b|/dev/tcp|authorized_keys|/etc/|LaunchAgents"
+                           r"|autostart", re.I)
+# How a line of a Makefile, a CI file, a Dockerfile or a unit file leads into its command: tab and @, "- run: |", RUN
+_LINE_LEAD = re.compile(r"(?:[ \t]|\\t)*(?:-[ \t]+)?(?:(?:RUN|CMD|ENTRYPOINT|Exec\w*[ \t]*=|[\w-]+[ \t]*:(?![/\\]))[ \t]*\|?[ \t]*)?[@+-]*[ \t]*")
+# Read left to right once: an escaped character outside quotes is eaten with its backslash, so no quote is tried
+# again from inside a run of \" escapes. Pieces shorter than six characters are no command.
+_QUOTED_PIECE = re.compile(r"'([^'\n]*)'|\"((?:[^\"\\\n]|\\.)*)\"|\\.|[^'\"\\]+")
+# What a written line may do that counts: what the rules block, and what is asked because it reaches past the project
+_LATER_ASKS = re.compile(r"^(?:run a script that was just downloaded|add a key that lets someone log in|install a job that runs"
+                         r"|change a system file|open a reverse SSH tunnel|change user accounts|give a program extra privileges"
+                         r"|write a sudoers file|open the firewall|upload to a public file-sharing)|\(this may be only text")
+MAX_WRITTEN_CHECKS, MAX_WRITTEN_SECONDS = 128, 1.5
+_WRITTEN_DEPTH = [0]  # a line checked here is checked with the rules alone, not with this check again
+
+
+def _quoted_pieces(text):
+    """The quoted pieces of text, six characters or more, without their quotes."""
+    for m in _QUOTED_PIECE.finditer(text):
+        piece = m.group(1) if m.group(1) is not None else m.group(2)
+        if piece is not None and len(piece) >= 6:
+            yield piece if m.group(1) is not None else piece.replace('\\"', '"')
+
+
+def _written_lines(command):
+    """The lines a command holds, in heredocs, in quotes and in echo -e text, each as it would run: the line itself
+    after its Makefile, CI or Dockerfile lead, and each quoted piece in it (a package.json script, a jq value)."""
+    for raw in re.split(r"\n|\\n", command):
+        raw = raw[:MAX_PLANTED_LINE].replace("\\t", "\t")  # printf 'all:\n\tcurl ...': the \t is a tab
+        if not _CONTENT_MARK.search(raw):
+            continue
+        yield raw[_LINE_LEAD.match(raw).end():].strip()
+        for piece in _quoted_pieces(raw):
+            if _CONTENT_MARK.search(piece):
+                yield piece.strip()
+                for text in _quoted_pieces(piece):  # a value quoted inside a quoted program: jq '.x = "..."'
+                    if _CONTENT_MARK.search(text):
+                        yield text.strip()
+
+
+def _later_finding(line):
+    """The reason check_bash gives line when it is one that counts in a written file, else None."""
+    decision, reason = check_bash(line)
+    if decision == "deny" or (decision == "ask" and _LATER_ASKS.search(reason or "")):
+        return reason
+    return None
+
+
+def _writes_runs_later(command):
+    """Whether command writes a file that runs later, by its name: > build.sh, mv x package.json, open('ci.yml', 'w')."""
+    return bool(_write_positions(_RUNS_LATER_WRITE, command)
+                or (_CODE_WRITES.search(command) and _QUOTED_RUNS_LATER.search(command)))
+
+
+def _runs_later_change(texts, left):
+    """ask when one of texts (the command as written, with its variables filled in, with its words joined) writes a
+    file that runs later (a script, Makefile, package.json, CI file, Dockerfile, unit) and a line of what it writes
+    would be blocked or would reach past the project; or writes a NOPASSWD sudoers line, or sshd settings that let root
+    or a password in. left is the check's reading budget: its second place keeps one line budget for every reading. A
+    line checked here does not start this check again."""
+    if _WRITTEN_DEPTH[0]:
+        return None, None
+    lines = []
+    for command in texts:
+        if _ANY_WRITE.search(command):
+            if _NOPASSWD_LINE.search(command):
+                return "ask", "write a sudoers line that runs commands as root with no password (NOPASSWD)"
+            if _SSHD_OPENS.search(command) and _write_positions(_SSHD_WRITE, command):
+                return "ask", "write sshd settings that let root or a password log in (PermitRootLogin yes, PasswordAuthentication yes)"
+        if _writes_runs_later(command):
+            lines.extend(_written_lines(command))
+    if not lines:
+        return None, None
+    if len(left) < 2:
+        left.append(_PlantedBudget(MAX_WRITTEN_CHECKS, MAX_CHECKED, MAX_WRITTEN_SECONDS))
+    budget = left[1]
+    _WRITTEN_DEPTH[0] += 1
+    try:
+        for line in dict.fromkeys(lines):
+            if not any(ch.isspace() for ch in line):
+                continue
+            if not budget.take(line):
+                return "ask", "a command that writes this many command lines into a file cannot be checked in time"
+            reason = _later_finding(line)
+            if reason:
+                return "ask", "write a script or build file (Makefile, package.json, CI) that would later: " + reason
+    finally:
+        _WRITTEN_DEPTH[0] -= 1
+    return None, None
+
+
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
     if len(command) > MAX_CHECKED:
@@ -2466,6 +2636,7 @@ def _check_joined(command, left=None):
         expanded, rejoined, short = command, command, False
     worst = (None, None)
     texts = [expanded]  # the readings, for command names that cannot be read
+    nets = []  # the command as written, less its plainly textual parts (filled in below)
     try:
         ruled = set()  # readings often meet in the same text: the rules run once on each
         for text in command_variants(command):
@@ -2493,7 +2664,6 @@ def _check_joined(command, left=None):
         # substitutions, more than one line) the written command counts, less the heredocs that are plainly
         # text (a commit message, a note written to a file); on one plain line only quoted text in a plainly
         # textual place is left out.
-        nets = []
         for written in (command, rejoined):
             try:
                 nets.append(_inert_heredocs(written) if _TRICKY.search(written) else _plainly_text(written))
@@ -2531,6 +2701,13 @@ def _check_joined(command, left=None):
             worst = _settings_file_change(dict.fromkeys((command, expanded, rejoined)))
         except Exception:  # noqa: BLE001
             pass  # a content check that fails leaves the rules' decision as it was; it never lets more through
+    if worst[0] is None and any(_SSH_TRUST_OFF.search(net) for net in nets):
+        worst = ("ask", _TRUST_OFF_REASON)  # the option quoted, which the readings leave out; a commit message is not read
+    if worst[0] is None:
+        try:
+            worst = _runs_later_change(dict.fromkeys((command, expanded, rejoined)), left)
+        except Exception:  # noqa: BLE001
+            pass  # as above: a failed reading of what is written changes nothing
     if worst[0] is None and short == "many":
         worst = ("ask", "a command that sets this many variables cannot be followed in time")
     elif worst[0] is None and short:
@@ -2667,9 +2844,10 @@ def _block_below(lines, i):
 class _PlantedBudget:
     """What one text may spend on the commands it hands over: checks, characters and seconds."""
 
-    def __init__(self):
-        self.checks, self.chars = MAX_PLANTED_CHECKS, MAX_PLANTED_CHARS
-        self.deadline = time.monotonic() + MAX_PLANTED_SECONDS
+    def __init__(self, checks=None, chars=None, seconds=None):
+        self.checks = MAX_PLANTED_CHECKS if checks is None else checks
+        self.chars = MAX_PLANTED_CHARS if chars is None else chars
+        self.deadline = time.monotonic() + (MAX_PLANTED_SECONDS if seconds is None else seconds)
 
     def take(self, command):
         self.checks, self.chars = self.checks - 1, self.chars - len(command)
