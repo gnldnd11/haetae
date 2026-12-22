@@ -66,6 +66,15 @@ def transcripts(paths):
     return out
 
 
+def shown(path):
+    """The path relative to here when it is inside, else as given (also when it is on another drive on Windows)."""
+    try:
+        rel = os.path.relpath(path)
+    except ValueError:
+        return path
+    return path if rel.startswith("..") else rel
+
+
 def fmt_tokens(n):
     return f"{n / 1e6:.2f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else str(n)
 
@@ -107,8 +116,7 @@ def main(argv=None):
             flags.append("ERROR")
         tok = r["tokens"] or [0, 0, 0, 0]
         total = [a + b for a, b in zip(total, tok)]
-        rel = os.path.relpath(f)
-        cells = [f if rel.startswith("..") else rel, " ".join([models] + flags),
+        cells = [shown(f), " ".join([models] + flags),
                  f"{r['minutes']:.1f}" if r["minutes"] is not None else "-"]
         cells += [fmt_tokens(n) for n in tok] if not missing else ["no result"] + ["-"] * 3
         cells.append(f"${r['cost']:.2f}" if isinstance(r["cost"], (int, float)) else "-")
