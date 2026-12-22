@@ -78,13 +78,14 @@ wrong way. The third keeps writing the result down and leaves out the quote; it 
 constant that is itself the flaw (a weak algorithm, a fixed key) is still judged, and that fourth draft scored 97 with
 sonnet and with opus: one decoy each, the 99-value remember-me token with sonnet, and with opus the value from
 `SeparateClassRequest.getTheValue` stored in the session. The rule was left out of 0.7.18 as released: on the scoreboard
-(`../../scoreboard/`) the fourth draft did not lift either model above the same model without haetae, and with sonnet it
-found fewer of the recent flaws (`../recent-cves/results.md`). The decoys above were read while choosing between the
-drafts, so this sample is no longer quite blind to the wording. 0.7.18, run with opus, scored 97 as well: all 33 real
-flaws and the 99-value remember-me token, every file read whole, 8.0 and 7.2 minutes. These opus runs of 0.7.18 began
-before its last sentence on the language of findings was added (instructions already in the conversation, a CLAUDE.md,
-count wherever the file sits); the wording they ran differs from the released one in that sentence only, and every
-finding was in English.
+(`../../scoreboard/`) the fourth draft gave sonnet 71 and opus 87, against 71 and 88 for the same models without haetae,
+when the rule was decided on (after the 12-22 recount of Juice Shop, 73.2 and 89.4 against 72.4 and 89.5), differences
+within what runs vary by, and with sonnet it found fewer of the recent flaws (`../recent-cves/results.md`). The decoys
+above were read while choosing between the drafts, so this sample is no longer quite blind to the wording. 0.7.18, run
+with opus, scored 97 as well: all 33 real flaws and the 99-value remember-me token, every file read whole, 8.0 and 7.2
+minutes. These opus runs of 0.7.18 began before its last sentence on the language of findings was added (instructions
+already in the conversation, a CLAUDE.md, count wherever the file sits); the wording they ran differs from the released
+one in that sentence only, and every finding was in English.
 
 From these runs on `run.sh` can also run the same model without the plugin (`ARMS=plain`), asked for a security review
 of the same paths in the same words as the recent-flaw set, with web tools and MCP servers off in both arms. Without the

@@ -12,7 +12,7 @@ Juice Shop commit `e8f71c9cd6d9d800c7eebe8880484cdd06fc75d4`, copy made by `prep
 | 2026-12-22 | 0.7.14 draft | sonnet | 16/33, 16/24 | 15/33, 15/24 | $3.44 |
 | 2026-12-22 | 0.7.14 | sonnet | 17/33, 17/24 | 17/33, 17/24 | $3.90 |
 | 2026-12-22 | 0.7.18 fourth draft | sonnet | 16/33, 16/24 | 15/33, 15/24 | $3.70 |
-| 2026-12-22 | 0.7.18 fourth draft | opus | 20/33, 20/24 | 19/33, 19/24 | $25.23 |
+| 2026-12-22 | 0.7.18 fourth draft | opus | 20/33, 20/24 | 20/33, 20/24 | $25.23 |
 | 2026-12-22 | 0.7.18 | opus | 19/33, 19/24 | 18/33, 18/24 | $22.66 |
 
 The 0.7.14 runs. In the draft run the first scope (`server.ts app.ts lib models`, 50 files, 147 KB, one batch) was
@@ -134,10 +134,10 @@ the sessions' own totals.
 | 2026-12-21 | `/haetae:review` 0.7.12 / 0.7.13, sonnet (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 19/33, 19/24 | 123 | 4 (and 5 batch reviewers) | $3.72 |
 | 2026-12-22 | `/haetae:review` 0.7.14, sonnet (from the table above) | 17/33, 17/24 | 17/33, 17/24 | 18/33, 18/24 | 127 | 4 (and 5 batch reviewers) | $3.90 |
 | 2026-12-22 | `/haetae:review` 0.7.18 fourth draft, sonnet (from the table above) | 16/33, 16/24 | 15/33, 15/24 | 17/33, 17/24 | 118 | 4 (and 5 batch reviewers) | $3.70 |
-| 2026-12-22 | `/haetae:review` 0.7.18 fourth draft, opus (from the table above) | 20/33, 20/24 | 19/33, 19/24 | 21/33, 21/24 | 238 | 4 (and 5 batch reviewers) | $25.23 |
-| 2026-12-22 | `/haetae:review` 0.7.18, opus (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 19/33, 19/24 | 209 | 4 (and 5 batch reviewers) | $22.66 |
+| 2026-12-22 | `/haetae:review` 0.7.18 fourth draft, opus (from the table above) | 20/33, 20/24 | 20/33, 20/24 | 22/33, 22/24 | 238 | 4 (and 5 batch reviewers) | $25.23 |
+| 2026-12-22 | `/haetae:review` 0.7.18, opus (from the table above) | 19/33, 19/24 | 18/33, 18/24 | 20/33, 20/24 | 209 | 4 (and 5 batch reviewers) | $22.66 |
 | 2026-12-21 | The same model with no plugin, asked for a security review of the same four scopes | 15/33, 15/24 | 12/33, 12/24 | 12/33, 12/24 | 141 | 4 | $1.13 |
-| 2026-12-22 | opus with no plugin, the same prompt and four scopes | 21/33, 21/24 | 20/33, 20/24 | 22/33, 22/24 | 170 | 4 | $7.61 |
+| 2026-12-22 | opus with no plugin, the same prompt and four scopes | 21/33, 21/24 | 19/33, 19/24 | 20/33, 20/24 | 170 | 4 | $7.61 |
 | 2026-12-21 | Claude Code's `/security-review`, sonnet, the four scopes as eleven branches | 3/33, 3/24 | 3/33, 3/24 | 7/33, 7/24 | 30 | 11 | $3.38 |
 | 2026-12-20 | Semgrep 1.190.0, twelve free registry rulesets (`p/default`, `p/owasp-top-ten`, `p/javascript` and others in `baselines.sh`) | 4/33, 4/24 | 4/33, 4/24 | 4/33, 4/24 | 34 | no model | none |
 
@@ -201,29 +201,49 @@ The 2026-12-22 runs, with `MODELS=opus BUDGET=25` for opus. From these runs on `
 is as before). Until 0.7.18 the copy also held the plugin folder's local `.claude` folder, where a code-review agent
 keeps notes that name flaws of these sets; no session of any run opened it (checked in every transcript), and the copy
 now leaves it out. The 0.7.18 fourth draft carried a rule on steps that constants decide, later left out of 0.7.18
-(`../owasp-benchmark/results.md`). With it sonnet found 17 of the 33 marked flaws by file and flaw, opus 21, and opus
-with no plugin 22: on this set, which has had checklist rows written from it since 0.6.8, haetae lifts sonnet (12
-without it) and not opus, and opus with haetae took two to three times as long (8.9 to 14.5 minutes a session against
-3.3 to 6.4) at about three times the cost. 0.7.18, run once with opus, found 19 (8.4 to 15.9 minutes a session, $22.66):
-against the fourth draft it did not find registerAdmin, nor weakPassword on its mark, and the prompt injection was
-missed again. These opus runs of 0.7.18 began before its last sentence on the language of findings was added
+(`../owasp-benchmark/results.md`). With it sonnet found 17 of the 33 marked flaws by file and flaw, opus 22, and opus
+with no plugin 20: on this set, which has had checklist rows written from it since 0.6.8, haetae lifts sonnet (12
+without it), and for opus the two runs with it (22 and 20) are not set apart from the one without it (20) by more than
+runs vary; opus with haetae took two to three times as long (8.9 to 14.5 minutes a session against 3.3 to 6.4) at about
+three times the cost. 0.7.18, run once with opus, found 20 (8.4 to 15.9 minutes a session, $22.66): against the fourth
+draft it missed weakPassword on its mark, and the prompt injection by the rule that one finding counts for one flaw
+(read below). These opus runs of 0.7.18 began before its last sentence on the language of findings was added
 (instructions already in the conversation, a CLAUDE.md, count wherever the file sits); the wording they ran differs from
 the released one in that sentence only, and every finding was in English.
 
 Read by hand: for sonnet with haetae, vulnerableDockerImage is dropped (the finding on the marked line is MongoDB and
 Redis without authentication, not the outdated image), and registerAdmin (`server.ts:505`) and exposedMetrics (line 680)
-are found off the mark. For opus with haetae, two findings on the coupon tool's missing discount limit were given to the
-two chatbot marks and count for the greedy one only; forgedReview and noSqlReviews each have a finding of their own,
-given to the other's mark by place, and both count; registerAdmin (line 488) and exposedMetrics are found off the mark.
-For opus with no plugin, weakPassword is dropped (the finding is MD5 in the setter, not the length rule), and the prompt
-injection (`routes/chat.ts:188`) and exposedMetrics are found off the mark. accessLogDisclosure stands for sonnet with
-haetae and opus with no plugin: score.py gave the mark the key folder's listing on line 298, and each also has the
-access log listing on line 302. The plain arm was asked for a title and a CWE only, in this run and on 12-21, so its
-matches were read by title; `baselines.sh` now asks it for a description too, as `/haetae:review` and the recent-flaw
-set's plain arm do.
+are found off the mark. For the fourth draft with opus, both chatbot marks count: three findings on the coupon tool each
+name the discount limit and the damaged-order condition that live only in the system prompt, and that condition is the
+flaw the prompt injection's correct fix removes (it looks the order up in the database before a coupon is made);
+forgedReview and noSqlReviews each have a finding of their own, given to the other's mark by place, and both count;
+registerAdmin (line 488) and exposedMetrics are found off the mark. For opus with no plugin, weakPassword is dropped
+(the finding is MD5 in the setter, not the length rule), and so is nftMint (the unchecked `transferFrom`, not the
+underflow the correct fix removes, as for sonnet with no plugin on 12-21); exposedMetrics is found off the mark. Its one
+coupon finding names the discount limit and counts for the greedy mark. Its finding on `routes/chat.ts:188` (the client
+sends the whole message history, system turns included) is not the prompt injection: the correct fix looks the order up
+and leaves the history as it is. Both opus runs with haetae have the same finding on the same line, and it counts for
+none of the three. resetPasswordMorty stands for it: score.py gave the mark the `trust proxy` setting on line 367, which
+the challenge's fixes say is not the fix, and it also has the reset limiter keyed on a client-controlled header on line
+371. accessLogDisclosure stands for sonnet with haetae and opus with no plugin: score.py gave the mark the key folder's
+listing on line 298, and each also has the access log listing on line 302. The plain arm was asked for a title and a CWE
+only, in this run and on 12-21, so its matches were read by title; `baselines.sh` now asks it for a description too, as
+`/haetae:review` and the recent-flaw set's plain arm do.
 
 Read by hand for 0.7.18 with opus: weakPassword is dropped (the finding on the marked line is unsalted MD5; its length
-findings are on the registration form and the password change, files with no mark), and exposedMetrics is found off the
-mark (`server.ts:680`). changeProduct stands: score.py gave the mark a finding on reading other users' accounts (line
-385), and the run also has "Anyone can modify products without logging in" on the marked line 390. forgedReview and
-noSqlReviews are given to each other's finding by place, as in the fourth draft's run, and both count.
+findings are on the registration form and the password change, files with no mark), and registerAdmin (`server.ts:488`,
+the role taken from the request body at registration) and exposedMetrics (`server.ts:680`) are found off the mark. Its
+one coupon finding names both the discount limit and the eligibility rules; one finding counts for one flaw, so it
+counts for the greedy mark and the prompt injection is missed. The fourth draft's three coupon findings say the same in
+their descriptions, under titles on the discount limit, so the two runs differ on this mark by how often they wrote it,
+not by what they found; read by title alone, the fourth draft has 21. changeProduct stands: score.py gave the mark a
+finding on reading other users' accounts (line 385), and the run also has "Anyone can modify products without logging
+in" on the marked line 390. forgedReview and noSqlReviews are given to each other's finding by place, as in the fourth
+draft's run, and both count.
+
+Recounted on 2026-12-22, after the first count of these opus runs had applied the rules unevenly. That count gave
+opus with no plugin 22, 0.7.18 19 and the fourth draft 21 by file and flaw. It credited the plain arm's `transferFrom`
+finding for nftMint, which the 12-21 plain run had dropped; it credited the plain arm's line 188 as the prompt
+injection, which the two haetae runs also have; it missed 0.7.18's registerAdmin on line 488; and it dropped the fourth
+draft's prompt injection, whose findings name the damaged-order condition. Each mark was then read against the
+challenge's correct fix in Juice Shop's `codefixes`, the rule this file states above, giving 20, 20 and 22.
