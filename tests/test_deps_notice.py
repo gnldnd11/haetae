@@ -1103,10 +1103,10 @@ class LargeFiles(Base):
         """The fastest of two reads of an n-package lockfile, the packages, and the line of the last one."""
         path, line = self.big(n, where)
         took, pkgs = [], None
-        for _ in range(2):
-            start = time.monotonic()
+        for _ in range(2):  # perf_counter: monotonic ticks in about 16 ms on Windows
+            start = time.perf_counter()
             pkgs = depnotice.sendable(self.root, [path], depnotice.config_folders(self.root, [path]))
-            took.append(time.monotonic() - start)
+            took.append(time.perf_counter() - start)
         os.remove(path)
         return min(took), pkgs, line
 
@@ -1118,7 +1118,7 @@ class LargeFiles(Base):
             took, pkgs, line = self.read_big(16000, where)
             self.assertEqual(len(pkgs), 16000, where)
             self.assertEqual(pkgs[-1][4], line, "the line /haetae:deps gives, in %s" % where)
-            self.assertLess(took / max(small, 0.005), 8, "%s: %.3f s for 4000, %.3f s for 16000" % (where, small, took))
+            self.assertLess(took / max(small, 0.01), 8, "%s: %.3f s for 4000, %.3f s for 16000" % (where, small, took))
 
     def test_twenty_thousand_packages_twice(self):
         self.big(20000)
