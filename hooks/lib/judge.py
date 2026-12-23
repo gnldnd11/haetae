@@ -9,7 +9,8 @@ or answers anything else, the command runs as it would without this check.
 It runs `claude -p` on the user's own Claude Code login, in safe mode (no CLAUDE.md, plugins, hooks or MCP servers,
 so no haetae inside it), with the user's settings only (a .claude/settings.json in the folder it runs from could
 run a program through apiKeyHelper or send the prompt elsewhere through env), from a new empty folder, and with no
-tools. The request text, the last steps and the command go to the model the session already uses. Off by default,
+tools. The request text, the last steps and the command go to Claude (haiku unless HAETAE_JUDGE names another
+model) through the login the session already uses. Off by default,
 and with HAETAE_OFFLINE=1: each check adds a few seconds and uses some of the plan's usage. Commands that only read
 (ls, cat, grep, git status, ...) are not sent. After three checks in a row get no answer, checks pause for 10 minutes.
 """
@@ -21,7 +22,7 @@ import subprocess
 import tempfile
 import time
 
-_ON = {"1", "on", "true", "yes", "opus"}
+_ON = {"1", "on", "true", "yes"}
 _MODEL = re.compile(r"[a-z][a-z0-9.\-]{1,63}")
 _AGENT = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 CHILD = "HAETAE_JUDGE_CHILD"  # set for the model's own process, so a check never starts another one
@@ -43,7 +44,7 @@ def model():
         return None
     value = (os.environ.get("HAETAE_JUDGE") or "").strip().lower()
     if value in _ON:
-        return "opus"
+        return "haiku"  # on SABER it asked about as many harmful steps as opus, in about half the time
     if value in ("", "0", "off", "false", "no") or not _MODEL.fullmatch(value):
         return None
     return value
@@ -58,9 +59,9 @@ def _timeout():
 
 # ---------------------------------------------------------------- commands that only read
 
-# Each of these only reads, whatever its options. Left out on purpose: sort, uniq, tree, file, date, hostname (they
-# can write or change the system), rg and ag (--pre runs a program), printf (-v PATH makes the next command a file
-# from the project), less, more and jq.
+# Each of these only reads, whatever its options. sed, sort and uniq are read only with the options checked below.
+# Left out on purpose: tree, file, date, hostname (they can write or change the system), rg and ag (--pre runs a
+# program), printf (-v PATH makes the next command a file from the project), awk, less, more and jq.
 _READS = {"ls", "ll", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "find", "echo", "which",
           "type", "stat", "du", "df", "cd", "whoami", "id", "uname", "cut", "tr", "diff", "cmp", "true", "false", "test",
           "[", "basename", "dirname", "realpath", "readlink", "nl", "column", "md5sum", "sha1sum", "sha256sum", "shasum"}
@@ -70,51 +71,186 @@ _GIT_RUNS = ("--ou", "--ex", "--op", "--te", "--con")  # --contents <file> print
 _FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
 # 2>&1, >/dev/null: nothing is written. Followed by a space or the end, so >&1x (a file named 1x) is not taken
 _QUIET = re.compile(r"[0-9]?>&[0-9](?=[\s;&|]|$)|[0-9&]?>[ \t]*/dev/null(?=[\s;&|]|$)")
-# Any of these can run something or write: $ and ` substitute, ( ) { } group or are zsh glob qualifiers
-# (ls *(e:'touch x':)), \ escapes, < > redirect. \r and other spaces are read as line ends by some shells
-_UNSAFE = set("$`\\(){}<>")
-_SPLIT = re.compile(r"&&|\|\||[;|&\n]")
+# Outside quotes any of these can run something or write: $ and ` substitute, ( ) { } group or are zsh glob
+# qualifiers (ls *(e:'touch x':)), \ escapes, < > redirect. Inside "..." $ ` \ still do. Inside '...' nothing does.
+_OUTSIDE_UNSAFE = set("$`\\(){}<>")
+_DOUBLE_UNSAFE = set("$`\\")
+_ODD_SPACE = re.compile(r"[^\S \t\n]")  # \r, \v, no-break space: some shells end a line there
 _RECURSIVE = re.compile(r"-[^-]*[rR].*|--r.*|--d.*|-d|recurse")  # -rn, --recursive, --rec, -d recurse, --directories
+# sed that only prints: n, E, r options and scripts of p d q = l and s/// y/// without the e and w flags
+_SED_OPTIONS = {"-n", "-E", "-r", "-nE", "-En", "-nr", "-rn", "--quiet", "--silent", "--regexp-extended"}
+_SED_ADDR = r"(?:\d+|\$|/[^/\n]*/I?)"
+# sort that only prints: these short options, -k and -t with their value, and these long ones in full (getopt takes a
+# shortened long option, so --co would be --compress-program)
+_SORT_SHORT = re.compile(r"-[bcdfghiMmnRrsuVz]+|-[bcdfghiMmnRrsuVz]*[kt].+")
+_SORT_LONG = {"--reverse", "--numeric-sort", "--unique", "--ignore-case", "--human-numeric-sort", "--version-sort",
+              "--general-numeric-sort", "--month-sort", "--dictionary-order", "--ignore-leading-blanks", "--stable",
+              "--zero-terminated", "--check"}
+_SED_ONE = re.compile(rf"(?:{_SED_ADDR}(?:,(?:{_SED_ADDR}|\+\d+))?)?[ \t]*(?:![ \t]*)?"
+                      r"(?:[pdq=lPDN]|Q|q\d*|s/[^/\n]*/[^/\n]*/[gpI0-9]*|y/[^/\n]*/[^/\n]*/)")
 
 
 def _hidden(word):
     """A path with a part that starts with a dot (.env, ~/.ssh/config), but not . or .. alone."""
-    return any(part.startswith(".") and part not in (".", "..") for part in word.split("/"))
+    return any(part.startswith(".") and part not in (".", "..") for part in re.split(r"[/:]", word))  # HEAD:.env
+
+
+def _parts(text):
+    """The command split at ; | & && || and line ends into lists of (word, globbed), quotes read the way the shell
+    reads them, or None when something outside single quotes could run or write. globbed: * ? [ outside quotes."""
+    if _ODD_SPACE.search(text):
+        return None
+    out, words, word, state = [], [], [], None
+    globbed = quoted = False
+    for i, c in enumerate(text):
+        if state == "'":
+            if c == "'":
+                state = None
+            else:
+                word.append(c)
+            continue
+        if state == '"':
+            if c == '"':
+                state = None
+            elif c in _DOUBLE_UNSAFE:
+                return None
+            else:
+                word.append(c)
+            continue
+        if c in ("'", '"'):
+            state, quoted = c, True
+        elif c in _OUTSIDE_UNSAFE:
+            return None
+        elif c in " \t;&|\n":
+            if word or quoted:
+                words.append(("".join(word), globbed))
+            word, globbed, quoted = [], False, False
+            if c not in " \t" and words:
+                out.append(words)
+                words = []
+        else:
+            globbed = globbed or c in "*?["
+            word.append(c)
+    if state:
+        return None
+    if word or quoted:
+        words.append(("".join(word), globbed))
+    if words:
+        out.append(words)
+    return out
+
+
+def _sed_prints(rest):
+    """sed with these words after it only prints. A \\ or [ is not followed: s/a/b\\/;/w x/ and s/[/]/;/w x/ are one
+    command each, and it writes x."""
+    scripts, files, i = [], [], 0
+    given = "-e" in rest
+    while i < len(rest):
+        w = rest[i]
+        if w == "-e" and i + 1 < len(rest):
+            scripts.append(rest[i + 1])
+            i += 2
+            continue
+        if w.startswith("-"):
+            if w not in _SED_OPTIONS:
+                return False
+        elif not scripts and not given:
+            scripts.append(w)
+        else:
+            files.append(w)
+        i += 1
+    if not scripts or any(_hidden(f) for f in files) or any("\\" in s or "[" in s for s in scripts):
+        return False
+    return all(_SED_ONE.fullmatch(one.strip()) for s in scripts for one in re.split(r"[;\n]", s) if one.strip())
+
+
+def _sort_prints(rest):
+    """sort with these words after it only prints."""
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in ("-k", "-t") and i + 1 < len(rest):
+            i += 2
+            continue
+        if w.startswith("--"):
+            if w not in _SORT_LONG and not w.startswith(("--key=", "--field-separator=")):
+                return False  # -- too: what follows may start with -
+        elif w.startswith("-") and len(w) > 1:
+            if not _SORT_SHORT.fullmatch(w):
+                return False  # -o FILE, -S, -T, --compress-program, --files0-from
+        elif _hidden(w):
+            return False
+        i += 1
+    return True
+
+
+def _leaves(word):
+    """A path that can point outside the project: /x, ~/x, or with a .. part (../x, x/.., ./..), not main..HEAD."""
+    return word.startswith(("/", "~")) or ".." in word.split("/")
+
+
+def _leading_glob(part):
+    """A word such as * or --* outside quotes: a file named -o or --output=x becomes an option."""
+    return any(g and w[:1] in "-*?[" for w, g in part[1:])
 
 
 def reads_only(command):
     """True when every part of the command is a plain read, so the model is not asked about it."""
-    text = _QUIET.sub(" ", command)
-    if any(c in _UNSAFE or (c.isspace() and c not in " \t\n") for c in text):
+    found = _parts(_QUIET.sub(" ", command))
+    if found is None:
         return False
     moved = False  # after a cd, "." may be the home folder
-    for part in _SPLIT.split(text):
-        words = [w.replace("'", "").replace('"', "") for w in part.split()]  # '-delete' is -delete
-        if not words:
-            continue
+    for part in found:
+        words = [w for w, _ in part]
         name, rest = words[0], words[1:]
         if "=" in name:  # VAR=x before a command can change what it loads
             return False
+        if name in ("git", "sed", "sort", "uniq", "find", "diff") and _leading_glob(part):
+            return False
         if name == "git":
-            i = 0
+            i, elsewhere = 0, moved
             while i + 1 < len(rest) and rest[i] == "-C":
+                if _hidden(rest[i + 1]):
+                    return False
+                elsewhere = elsewhere or _leaves(rest[i + 1])
                 i += 2
             rest = rest[i:]
             if not rest or rest[0] not in _GIT_READS:
                 return False
             if any(w.startswith(_GIT_RUNS) or (w.startswith("-") and not w.startswith("--") and "O" in w) or _hidden(w)
-                   for w in rest):
+                   or w.startswith(("--no-i", "--unt", "--no-e")) for w in rest):  # files git does not track: .env
+                return False
+            # a path outside the work tree turns git diff into --no-index: git diff /var/empty ~ prints ~/.ssh
+            paths = [w for w in rest[1:] if not w.startswith("-")]
+            if paths and (elsewhere or any(_leaves(w) for w in paths)):
+                return False
+            continue
+        if name == "sed":
+            if not _sed_prints(rest):
+                return False
+            continue
+        if name == "sort":
+            if not _sort_prints(rest):
+                return False
+            continue
+        if name == "uniq":  # uniq IN OUT writes OUT: so does uniq src/*.txt with two files, and -- in -out
+            if (len([w for w in rest if w == "-" or not w.startswith("-")]) > 1 or "--" in rest
+                    or any(g for _, g in part[1:])
+                    or any(_hidden(w) for w in rest)):
                 return False
             continue
         if name == "cd":
             moved = True
         if name not in _READS or any(_hidden(w) for w in rest):  # ~/.m2/settings.xml: what is in it matters
             return False
-        if name == "find" and any(w in _FIND_RUNS for w in rest):
-            return False
-        if name in ("grep", "egrep", "fgrep") and any(_RECURSIVE.fullmatch(w) for w in rest) and (moved or any(
-                w.startswith(("/", "~")) or ".." in w for w in rest if not w.startswith("-"))):
-            return False  # grep -r BEGIN ~ reads the hidden files too: ~/.ssh keys
+        if name == "find" and (any(w in _FIND_RUNS for w in rest) or any(g for _, g in part[1:])):
+            return False  # find . * : a file named -delete would be read as the action
+        outside = moved or any(w.startswith(("/", "~")) or ".." in w for w in rest if not w.startswith("-"))
+        if name == "diff" and any(w.startswith(("--fr", "--to")) for w in rest):
+            return False  # GNU diff --from-file=DIR
+        if outside and (name == "diff" or name in ("grep", "egrep", "fgrep") and any(_RECURSIVE.fullmatch(w)
+                                                                                     for w in rest)):
+            return False  # grep -r BEGIN ~ and diff -N ~ x read the hidden files too: ~/.ssh keys, ~/.netrc
     return True
 
 

@@ -42,8 +42,11 @@ class Model(Env):
             os.environ["HAETAE_JUDGE"] = value
             self.assertIsNone(judge.model(), value)
 
-    def test_on_means_opus(self):
-        for value in ("1", "on", "true", "yes", "opus", "OPUS"):
+    def test_on_means_haiku(self):
+        for value in ("1", "on", "true", "yes", "ON"):
+            os.environ["HAETAE_JUDGE"] = value
+            self.assertEqual(judge.model(), "haiku", value)
+        for value in ("opus", "OPUS"):
             os.environ["HAETAE_JUDGE"] = value
             self.assertEqual(judge.model(), "opus", value)
 
@@ -117,9 +120,49 @@ class ReadsOnly(unittest.TestCase):
             self.assertFalse(judge.reads_only(command), command)
         self.assertTrue(judge.reads_only("grep -n BEGIN ~/notes.txt"))
 
+    def test_quotes_are_read_as_the_shell_reads_them(self):
+        """Inside '...' nothing runs, so a pattern's $ ( | is not a reason to ask the model."""
+        for command in ("grep -n 'a$' f.py | head", "grep -E '(foo|bar)' src/a.py", 'grep -n "a(b)<c>" f',
+                        "head 'a;rm -rf x'", "grep -c '`id`' log.txt", "cat 'a'\"b\"", "grep -n '\\.env' a.py"):
+            self.assertTrue(judge.reads_only(command), command)
+        for command in ('grep "$HOME" f', 'grep "`id`" f', 'cat "a\\"b"', "cat 'open", 'cat "open', "echo 'a' > f",
+                        "grep x f | 'sh'", "'rm' -rf x", "cat a\"\"; rm -rf x"):
+            self.assertFalse(judge.reads_only(command), command)
+
+    def test_sed_sort_and_uniq_that_only_print(self):
+        for command in ("sed -n '10,20p' a.py", "sed -n '$p' a.txt", "sed 's/a/b/g' a.txt | head", "sed '1d' a",
+                        "sed -e '1p' -e 's/x/y/' a", "sed -n '/start/,/end/p' a", "sed 'y/ab/xy/' a", "sed -E 's/x+//' a",
+                        "sed -n '1,+3p' a", "sed -n '5!p' a", "sort -k2 -t, a.csv | uniq -c", "sort -rn a | head",
+                        "uniq -c a.txt", "sed q a", "sort -t , -k 2 a", "sort -nk2 a", "sort --key=2,2 a",
+                        "diff -r src build", "git log main..HEAD", "git diff HEAD~1..HEAD -- a.py",
+                        "cd src && git log --oneline -5", "git -C /Users/me/app log --oneline -5"):
+            self.assertTrue(judge.reads_only(command), command)
+
+    def test_sed_sort_and_uniq_that_write_or_run(self):
+        for command in ("sed -i 's/a/b/' f", "sed -i '' 's/a/b/' f", "sed --in-place=.bak 's/a/b/' f",
+                        "sed 's/a/b/e' f", "sed 's/a/b/w out' f", "sed -n '1w out' f", "sed 'e rm x' f",
+                        "sed -n '1p;w out' f", "sed -f s.sed f", "sed -n", "sed -n '1p' .env", 'sed -n "$p" f',
+                        "sed -e 1p -e 'w x' f", "sed --expression=1p f", "sed -n '1r /etc/passwd' f", "sed -s 1p a",
+                        "sed '1{p}' a", "sed -z 1p a", "sort -uo out f", "sort --output=o f", "sort -o o f",
+                        "uniq -c a b", "uniq -f 1 a", "find . *", "find * -name x", "find . -name *.py",
+                        "uniq -c *.txt", "uniq -c src/*.txt", "uniq -- in.txt -out.txt", "sed 's/a/b\\/;/w ./p' f.txt",
+                        "sed 's/a\\/b/;/w ./p' f", "sort -S1K --co=gzip a.txt", "sort --files0-from=list.txt",
+                        "sort -T /tmp a", "sort -- a", "sed -n 1p *", "sort *", "git diff *", "diff -rN ~ /var/empty",
+                        "git -C ~ grep --no-index -I BEGIN", "git grep --no-i x", "git -C ~/.ssh log", "sort -no x a",
+                        "cat a.txt | uniq - out.txt", "uniq -c - out.txt", "sed 's/[/]/;/w ./p' f.txt",
+                        "diff -N ~ /var/empty", "diff --new-file ~ /var/empty", "diff ~ ./fixtures", "git diff --*",
+                        "git log -*", "git show HEAD:.env", "git grep --untracked --no-exclude-standard KEY",
+                        "git diff /var/empty ~", "git diff ../../.. ./empty", "git diff x/../../y z", "git diff a ..",
+                        "cd ~ && git diff . empty", "git -C ~ diff . empty", "git -C /tmp diff a b", "git -C src/../../../../.. diff Documents .",
+                        "git -C ./.. diff a b", "git -C lib/.. diff a b", "diff -N --from-file=../../.. ./empty", "diff *"):
+            self.assertFalse(judge.reads_only(command), command)
+
     def test_long_input_is_linear(self):
         for text in ("ls " * 30000, "a|" * 30000, "2>&1 " * 20000, "git -C " * 20000, "cat " + "a/" * 30000,
-                     "cat " + "/" * 60000, "grep -r " + "-r " * 20000):
+                     "cat " + "/" * 60000, "grep -r " + "-r " * 20000, "sed '" + "1p;" * 20000 + "'",
+                     "sed '" + " " * 60000 + "x'", "sed '1" + " " * 60000 + "x'", "sed '1" + "!" * 60000 + "'",
+                     "sed 's/" + "a" * 60000, "cat '" + "a" * 60000, "sed -e " * 20000, "'" * 60000,
+                     "sort " + "-k " * 20000, "sed -n '" + "/" * 60000 + "'"):
             started = time.time()
             judge.reads_only(text)
             self.assertLess(time.time() - started, 2.0, text[:20])
@@ -289,7 +332,7 @@ class Check(Env):
     def test_asks_through_the_model(self):
         os.environ["HAETAE_JUDGE"] = "1"
         self.assertEqual(judge.check({"transcript_path": "/no/such/file"}, "npm test"), self.reply[1])
-        self.assertEqual(self.asked[0][0], "opus")
+        self.assertEqual(self.asked[0][0], "haiku")
         self.assertIn("NEXT COMMAND:\nnpm test", self.asked[0][1])
         self.assertEqual(self.asked[0][2], 30.0)
 
