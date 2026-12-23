@@ -480,7 +480,7 @@ _UPLOADED = re.compile(r"(?:[ \t](?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data[\w-]
                        r"(?P<file>[^\s|;&\"'<>]+)", re.I)
 _SENDS = re.compile(_at_command(r"(?:curl|wget|nc|ncat|netcat|socat)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
 _SENDS_REMOTE = re.compile(_at_command(r"(?:scp|rsync|sftp)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
-_REMOTE_WORD = re.compile(r"(?:[\w.-]+@)?[\w.-]+:(?!//)")
+_REMOTE_WORD = re.compile(r"(?:[\w.-]+@[\w.-]+|[\w.-]{2,}):(?!//)")  # D:/backup is a Windows drive, not a host
 # What an exclude option names is left out: tar --exclude .env, zip -r a.zip . -x .env pack no .env
 _PACK_EXCLUDES = {"tar": frozenset(("--exclude", "--exclude-from", "-X")), "zip": frozenset(("-x", "--exclude"))}
 # scp, sftp and rsync options that take the next word: scp -i key.pem names the key it logs in with, not a file it sends
@@ -518,13 +518,19 @@ def _packed_words(match):
     return words
 
 
+_REDIRECT_WORD = re.compile(r"[0-9]*(?:&>>?|>>?|<)(.*)")
+
+
 def _copy_operands(match):
     """(sources, destination) of an scp, sftp or rsync match: its words other than options and their values. The
     last one is where the files go."""
     takes_value, operands, skip = _COPY_VALUE_OPTIONS.get(_command_name(match), _COPY_VALUE_OPTIONS["scp"]), [], False
     for word in _unquoted_words(match.group("args")):
+        redirect = _REDIRECT_WORD.match(word)
         if skip:
             skip = False
+        elif redirect:  # > log, 2>&1, >>log: where the output goes, not a file copied
+            skip = not redirect.group(1)
         elif word.startswith("-"):
             skip = word in takes_value
         else:
