@@ -1121,19 +1121,27 @@ class LargeFiles(Base):
             self.assertLess(took / max(small, 0.01), 8, "%s: %.3f s for 4000, %.3f s for 16000" % (where, small, took))
 
     def test_twenty_thousand_packages_twice(self):
-        self.big(20000)
+        path, _ = self.big(20000)
+        # The limits follow the machine, as in test_hooks: a busy CI runner read this file in over a second, past
+        # PARSE_SECONDS, and the hook then hands the reading to the background (right, but not what this test looks
+        # at). The pace is one plain read of the same file; on a laptop (about 0.1 s) the limits stay as shipped.
+        start = time.perf_counter()
+        depnotice.sendable(self.root, [path], depnotice.config_folders(self.root, [path]))
+        slower = max(1.0, 5 * (time.perf_counter() - start) / depnotice.PARSE_SECONDS)
+        parse, limit = depnotice.PARSE_SECONDS * slower, session_start.DEPS_SECONDS * slower
         osv = FakeOSV({})
-        check = lambda root, **kw: depnotice.at_session_start(root, osv.post, osv.get, now=self.t0, **kw)  # noqa: E731
+        check = lambda root, **kw: depnotice.at_session_start(root, osv.post, osv.get, now=self.t0,  # noqa: E731
+                                                              parse_seconds=parse, **kw)
         took = []
-        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.root}):
+        with mock.patch.object(session_start, "DEPS_SECONDS", limit), mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.root}):
             for _ in range(2):
                 start = time.monotonic()
                 out = session_start.build({"source": "startup"}, check=check, spawn=self.fail)
                 took.append(time.monotonic() - start)
                 self.assertEqual(out["hookSpecificOutput"]["watchPaths"], [os.path.join(self.root, "package-lock.json")])
-        self.assertLess(took[0], session_start.DEPS_SECONDS, "read and asked within the session's limit")
+        self.assertLess(took[0], limit, "read and asked within the session's limit")
         self.assertEqual(self.record()["packages"], 20000)
-        self.assertLess(took[1], session_start.DEPS_SECONDS / 4, "the record is used")
+        self.assertLess(took[1], limit / 4, "the record is used")
         self.assertEqual(osv.posts, 40, "asked once, in batches of 500")
 
     def test_past_the_outer_limit_the_next_session_does_not_read_again(self):

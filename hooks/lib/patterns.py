@@ -325,7 +325,7 @@ _SEG_CH = r"[^\s|;&()`]"
 _PATH = r"(?:[^\s|;&\"'`()]*[/\\])?"
 # the rest of a segment after its command, stopping at a ( or ` that starts another; $(...) without
 # nesting is crossed, so cp "$(mktemp)" .claude/settings.json still counts
-_CMD_TAIL = r"(?:[^|;&\n()`]|\$\([^()|;&\n`]*\))*"
+_CMD_TAIL = r"(?:\$\([^()|;&\n`]*\)|[^|;&\n()`])*"  # $(...) first: a quoted "$(date).tgz" is one word, not a stop at $
 
 
 def _long(word, keep):
@@ -766,7 +766,7 @@ BASH_RULES = [
     # is blanked before rules read it, so -c '...' is asked about whatever it sets. GIT_CONFIG_PARAMETERS
     # is git's own carrier for -c and always single-quoted, so setting it at all is asked about.
     ("ask", "define a git alias on the command line (it can run any command)",
-     re.compile(_first("ga", _GIT) + r"[^;&|\n]*?[ \t](?:-c[ \t]*|--config-env[ \t=]+)(?:[\"']?alias\.[^\s=|;&]+=|''(?=[ \t]))"
+     re.compile(_first("ga", _GIT) + r"[^;&|\n]*?[ \t](?:(?-i:-c)[ \t]*|--config-env[ \t=]+)(?:[\"']?alias\.[^\s=|;&]+=|''(?=[ \t]))"
                 r"|\bGIT_CONFIG_KEY_\d+=(?:[\"']?alias\.|''(?=[ \t]))"
                 r"|" + _first("gp", r"\bGIT_CONFIG_PARAMETERS=[^\s|;&]"), re.I)),
     # Settings that make git run a program: the ssh it connects with, a filesystem monitor, an external diff,
@@ -1282,6 +1282,8 @@ def _heredoc_sink(s, open_start, open_end, after):
     sink = "text"
     for a, b in _WRITES_TO.findall(opener):
         target = (a or b).strip("'\"")
+        if "$(" in target or "`" in target:  # where it goes is known only when it runs
+            return None
         name = re.escape(os.path.basename(target) or target)
         # a file that runs on its own, or one named again anywhere (cat n.txt | sh, cp n.txt r && ./r): it runs
         if _RUNS_ON_ITS_OWN.search(target) or len(re.findall(r"(?<![\w.-])" + name + r"(?![\w.-])", opener + "\n" + s[after:])) > 1:
@@ -1332,6 +1334,8 @@ def _strip_heredocs(command):
 # a quoted word that find matches names or paths against: -name '*.py', -iname "*.JS", -path '*/.git'
 _FIND_TEST_BEFORE = re.compile(r"(?<![\w-])-(?:i?name|i?path|i?wholename)[ \t]+$")
 _GLOB_WORD = re.compile(r"(['\"])[\w.*?\[\]/-]{1,200}\1")
+_BRACED_VAR = re.compile(r"\$\{[^}]*\}")
+_SUBST_IN_WORD = re.compile(r"(?<!\\)\$\([^()'\"`\n\\]{0,200}\)")  # not \$(...), which is text
 
 
 def _outside_text(command, depth=0):
@@ -1353,7 +1357,9 @@ def _outside_text(command, depth=0):
             pass  # find's own pattern (-name '*.py', -path '*/.git'), not a glob the shell expands: kept for the rules.
             # A heredoc or python -c body that quotes such a find is read the same way: code holding a command is checked
         else:
-            check = re.sub(r"\$\{[^}]*\}", "$", body) if kind == "double" else body  # "${HOME:?}" is one word
+            # "${HOME:?}" is one word, and so is "$(pwd)/.env": the shell runs what $(...) holds (command_variants
+            # reads it) and the rest of the word is a path the rules must see. One line, no quote or nesting inside
+            check = _SUBST_IN_WORD.sub("$", _BRACED_VAR.sub("$", body)) if kind == "double" else body
             if any(ch.isspace() or ch in ";&|*?<>()" for ch in check) or (kind == "single" and "$" in body[1:]):
                 body = "''"
         out.append(body)
