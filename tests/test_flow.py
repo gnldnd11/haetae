@@ -416,8 +416,10 @@ class Speed(FlowCase):
             f.write(b'{"read": [' + b'["x.env", 1],' * 400000 + b'["y.env", 1]], "wrote": []}')
         big = timed()
         self.bash("cat config/secrets.yml", session="fresh")  # a new session cleans up a bounded number of files
-        self.assertLess(big, small * 2 + 0.05, (small, big))
-        self.assertLess(big, 1.0, big)
+        self.assertLess(big, small * 2 + 0.05, (small, big))  # the check: the time does not grow with either
+        # a ceiling far under the hook's 60 seconds on any runner: macOS Intel runners take about a second here,
+        # most of it starting Python, so 1.0 failed on them with the line above passing
+        self.assertLess(big, 5.0, big)
 
 
 if __name__ == "__main__":
