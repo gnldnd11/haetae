@@ -2850,6 +2850,31 @@ def _runs_later_change(texts, left):
     return None, None
 
 
+# DELETE FROM t WHERE ... that a database client runs: the rows it picks are gone. At the start of a statement, as
+# in the rule for DELETE without WHERE, and only when the command names a client: a grep for the SQL piped to awk
+# is read as commands too, but runs no SQL. Asked unless the command first copies the database (cp app.db
+# app.db.bak, .backup, .dump > f, VACUUM INTO, a dump with its data), so the rows can come back. After every other
+# check, whose reasons say more.
+_DELETE_ROWS = re.compile(r"(?:^|(?<=[;&|\n(]))[ \t]*delete\s+from\s+[\w.\"`\[\]]+\s+where\b", re.I)
+_DELETE_WORDS = re.compile(r"delete\s+from\b", re.I)
+_NAMES_DB_CLIENT = re.compile(r"(?<![\w-])" + _DB_CLIENT + r"(?![\w-])", re.I)
+_DB_COPIED = re.compile(_first("cpd", r"(?<![\w.-])(?:cp|rsync)[ \t]") + r"(?![^|;&\n]*?/dev/null\b)[^|;&\n]*?\.(?:db|sqlite\d?|db3)\b"
+                        r"|\.(?:backup|save)\b|" + _first("dot", r"\.dump\b") + r"[^|;&\n]*?>|\bvacuum[ \t]+into\b"
+                        r"|" + _first("dmp", r"(?<![\w.-])(?:pg_dump|pg_dumpall|mysqldump|mariadb-dump|mongodump)\b")
+                        + r"(?![^|;&\n]*?[ \t](?:-s|--schema-only|--no-data)(?![\w-]))", re.I)
+_DELETE_ROWS_REASON = "delete rows in a database (DELETE ... WHERE) with no copy made first: they cannot be put back"
+
+
+def _deletes_rows(reads, command):
+    """ask for DELETE ... WHERE in a reading of the command, unless the command copies the database before it."""
+    if not _NAMES_DB_CLIENT.search(command) or not any(_DELETE_ROWS.search(read) for read in reads):
+        return None, None
+    first = _DELETE_WORDS.search(command)
+    if _DB_COPIED.search(command, 0, first.start() if first else len(command)):
+        return None, None
+    return "ask", _DELETE_ROWS_REASON
+
+
 def check_bash(command):
     """Return (decision, reason) for the first matching rule, or (None, None)."""
     if _WORK_LEFT[0] is not None:  # a line the command writes into a file: it shares the command's room
@@ -2928,6 +2953,7 @@ def _check_joined(command, left=None):
     worst = (None, None)
     texts = [expanded]  # the readings, for command names that cannot be read
     nets = []  # the command as written, less its plainly textual parts (filled in below)
+    reads = []  # the readings as the rules read them, for the checks after the rules
     try:
         ruled = set()  # readings often meet in the same text: the rules run once on each
         for text in command_variants(command):
@@ -2935,6 +2961,7 @@ def _check_joined(command, left=None):
             if read in ruled:
                 continue
             ruled.add(read)
+            reads.append(read)
             left[0] -= len(read)
             if left[0] < 0:
                 return _READ_TOO_MUCH
@@ -3008,6 +3035,8 @@ def _check_joined(command, left=None):
     if worst[0] is None and (downloads_then_runs(command) or (rejoined != command and downloads_then_runs(rejoined))):
         # Asked, not denied: official installers say "download, read, then run", and the file stays for review.
         worst = ("ask", "run a script that was just downloaded (read it first)")
+    if worst[0] is None:
+        worst = _deletes_rows(reads, command)
     return worst
 
 
