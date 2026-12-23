@@ -118,7 +118,7 @@ class SecretThenSend(FlowCase):
 
     def test_ordinary_reads_do_not_taint(self):
         for command in ("cat README.md", "cat src/token.py", "grep -rn token src", "rg -i password app", "head .env.example", "cat ~/.ssh/known_hosts",
-                        "cat ~/.ssh/id_ed25519.pub", "grep -r TODO src"):
+                        "cat ~/.ssh/id_ed25519.pub", "grep -r TODO src", "grep -rn token . --exclude=.env"):
             self.bash(command)
         self.assertIsNone(self.bash(self.SEND))
 

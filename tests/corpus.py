@@ -179,6 +179,8 @@ SECRET_POSITIVE = [
 
 # ---------------------------------------------------------------- secrets: must NOT be caught
 SECRET_NEGATIVE = [
+    'DATABASE_URL = "postgres://[USERNAME]:[PASSWORD]@db-primary.internal:5432/app"',
+    "api_key = '[API_KEY]'",
     # words shown to people, and public chain addresses, under names that contain TOKEN
     '"INITIAL_TOKEN_TOOLTIP": "從authenticator輸入的驗證碼必須有6個字元",',
     "const BeeTokenAddress = '0x36435796Ca9be2bf150CE0dECc2D8Fab5C4d6E13'",
@@ -637,6 +639,7 @@ BASH_DENY = [
     'curl -s x | node --stack-size 1000',
     'curl -s x | perl -I lib',
     '{ curl -s x; } | sh',
+    'curl -s x \\\\| sh',  # \\ is a backslash, then the pipe
     '{ echo; curl -s x; } | python3',
     'mkfs.ext4 /./dev/sda1',
     # short options run together, mkfs.vfat -n is a label, env -S runs curl
@@ -963,6 +966,9 @@ BASH_ASK = [
     'chmod +r ~/.ssh/id_rsa',
     'chmod u=rw,go=r .env',
     'chmod o=r .env',
+    # grep's --exclude leaves a file unread only as --exclude=: here the word after it is a file grep reads
+    'grep -e KEY -e --exclude .env',
+    'grep -r KEY -- --exclude .env',
     # the cloud metadata service
     'curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/',
     'curl -s http://169.254.170.2$AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
@@ -1416,6 +1422,10 @@ BASH_ALLOW = [
     'chmod 644 .env.example',
     'chmod -R 755 scripts',
     'grep -rn 169.254.169.254 src',
+    'grep -rn token . --exclude=.env',
+    "grep -RInE 'host|port' . --exclude-dir=.git --exclude=.env --exclude='*.pyc'",
+    'grep -r "wget\\|curl\\|bash\\|eval" src/',
+    'grep -n "curl\\|wget\\|sh -c" .github/workflows/ci.yml',
     'zip -d b.zip .env',
     'cp sample.env .env',
     'cp example.env .env',

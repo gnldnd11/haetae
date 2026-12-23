@@ -17,6 +17,7 @@ ALLOW_MARK = "secret-scan:allow"
 PLACEHOLDER = re.compile(
     # template slots have a length limit: unbounded, a value of many "<" took seconds to check
     r"(example|sample|dummy|changeme|placeholder|your[_-]?|xxxx|\*\*\*\*|<[^>]{1,64}>|\$\{[^}]{1,64}\}|\{\{[^}]{1,64}\}\}"
+    r"|(?<!\w)(?-i:\[[A-Z][A-Z0-9_]{2,63}\])(?!\w)"  # a slot in capitals, as in postgres://[USERNAME]:[PASSWORD]@host
     r"|^(?:password|passwd|pass|pwd|secret|token)$"
     r"|^\W*(?:masked|redacted|마스킹)"  # a stand-in that says so up front, like "MASKED_SECRET_2" in a test
     r"|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"  # jwt.io sample signature
@@ -209,6 +210,9 @@ SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b
                r"|(?!(?:example|sample|template|dist|defaults?|process|Bun|Deno|Rails|ctx|c|context|this|self|locals"
                r"|platform|req|request|event|window|global|globalThis|os)\.env\b)[\w-]+\.env)")
 _SECRET_AT = r"(?<=[\s/'\"=<:~])(?<!> )(?<!>)" + SECRET_FILE + r"(?=$|[\s'\")|;&<>])"
+# what grep --exclude= names it leaves unread: grep -rn token . --exclude=.env. Only the = form: the value is in the same
+# word, while in grep -e x -e --exclude .env the word after --exclude is a file grep reads
+_NOT_EXCLUDED = "".join(r"(?<!--exclude=" + q + ")" for q in ("", "'", '\"'))
 # The words of a segment up to a secret name, a redirect taking its whole target with it: cat a > config/.env writes
 # the file and reads nothing. The target is taken whole (a lookahead and its backreference), so the secret name cannot
 # be found inside it by giving part of it back. The > go inside the same group: >> read as > and > again would be
@@ -282,7 +286,9 @@ _MAKES_TEXT = (r"(?<![\w.-])(?:base64|basenc|base32|openssl|xxd|uudecode|rev|tr|
 _DECODES = r"(?<![\w.-])(?:base64|basenc|base32|openssl|xxd|uudecode|rev|gunzip|zcat|bzcat|xzcat|unxz|zstdcat|unzstd)(?![\w.-])"
 # a case arm runs the command after its ): | case a in a) bash;; esac, and inside a loop or an if too
 _CASE_ARM = r"(?:case\b[^|&\n]*?\)\s*)?"
-_TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?\|(?!\|)\s*(?:" + _CASE_ARM + _SHELL
+# The last | is a pipe unless one backslash stands before it: \| is a | in the text at every level of quoting, as in
+# grep "curl\|bash" src (\\| is a backslash, then a pipe)
+_TO_SHELL = (r"(?:\|(?!\|)[^|;&\n]*?)*?(?:(?<!\\)|(?<=\\\\))\|(?!\|)\s*(?:" + _CASE_ARM + _SHELL
              + r"|[({](?:[^)}|\n]*?(?:[;({]|&&|\|\||\b(?:then|do|else)\b))?\s*" + _SHELL
              + r"|\{[^}|\n]*?(?:;|&&|\|\|)\s*" + _CASE_ARM + _SHELL
              + r"|(?:if|while|until|for)\b[^|&\n]*?\b(?:then|do|else)\b\s*" + _CASE_ARM + _SHELL
@@ -859,8 +865,8 @@ BASH_RULES = [
                                      r"|sort|diff|Get-Content|gc)\b") + _PAST_WRITES % ("rw", "rw") + _SECRET_AT
                 # the pattern is read whole, never given back to what follows: a long one would be split every way
                 + r"|" + _first("grep", r"(?<![\w.-])(?:grep|egrep|rg)\b") + r"(?:\s+(?:-(?-i:[ABCm])\s+\d+|--(?:after-context|before-context|context|max-count)\s+\d+"
-                r"|-(?!(?-i:[ABCm])\s+\d)(?!-(?:after-context|before-context|context|max-count)\s+\d)[^\s|;&]+))*\s+(?=(?P<gw>'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*))(?P=gw)[^|;&\n]*?" + _SECRET_AT
-                + r"|" + _first("grepe", r"(?<![\w.-])(?:grep|egrep|rg)\b") + r"(?=[^|;&\n]*\s(?:-[a-zA-Z]*[ef]|--(?:regexp|file)\b))[^|;&\n]*?" + _SECRET_AT
+                r"|-(?!(?-i:[ABCm])\s+\d)(?!-(?:after-context|before-context|context|max-count)\s+\d)[^\s|;&]+))*\s+(?=(?P<gw>'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*))(?P=gw)[^|;&\n]*?" + _NOT_EXCLUDED + _SECRET_AT
+                + r"|" + _first("grepe", r"(?<![\w.-])(?:grep|egrep|rg)\b") + r"(?=[^|;&\n]*\s(?:-[a-zA-Z]*[ef]|--(?:regexp|file)\b))[^|;&\n]*?" + _NOT_EXCLUDED + _SECRET_AT
                 + r"|\b(?:open|readFileSync|readFile|read_text|read_bytes|file_get_contents|Get-Content)\s*\(?\s*[\"'][^\"']*?" + _SECRET_AT
                 + r"|<\s*[\"']?[^\s\"'|;&<>]*?" + _SECRET_AT
                 # cp spreads a secret only as the source; cp .env.example .env writes one.

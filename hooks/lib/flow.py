@@ -299,8 +299,10 @@ def _env_dump(word, args):
     return None
 
 
-def _secret_args(args):
+def _secret_args(args, grep=False):
     for a in args:
+        if grep and a.startswith("--exclude="):  # grep -rn token . --exclude=.env names what it leaves unread. Only the
+            continue  # = form: in grep -e x -e --exclude .env the word after --exclude is a file it reads
         for part in re.split(r"[=,:]", a):
             if secret_path(part) or "/environ" in part:
                 yield part.lstrip("@")
@@ -346,7 +348,7 @@ def secret_reads(command):
             if dump.startswith("$") or looked_for:  # printenv API_KEY, env | grep -i token
                 found.append(dump)
         elif word in _READERS:
-            found.extend(_secret_args(words[1:]))
+            found.extend(_secret_args(words[1:], grep=word in ("grep", "egrep", "fgrep")))
     for m in re.finditer(r"(?<![<\d])<[ \t]*([^\s;&|()<>`'\"]+)", text):  # cmd < file
         if secret_path(m.group(1)):
             found.append(m.group(1))
