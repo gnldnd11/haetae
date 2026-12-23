@@ -333,6 +333,10 @@ class LongInputs(unittest.TestCase):
                           ("chmod clauses that end in junk", "chmod " + "o+r," * (n // 4 - 5) + "! .env"),
                           ("tar c letters with no mode", "tar " + "c" * (n - 20) + "1 .env"),
                           ("secret names before no pipe", "cat" + " a.env" * (n // 6)),
+                          ("find words before a code name", "find" + " a" * (n // 2) + " -name '*.py' -delete"),
+                          ("quoted find names", "find ." + " -name '*.py'" * (n // 13) + " -print"),
+                          ("slashes after .git", "rm -r .git" + "/" * (n - 12) + "x"),
+                          ("xargs short options", "find . | xargs" + " -n1" * (n // 4) + " echo"),
                           ("curl words before the metadata address", "curl" + " a" * (n // 2) + " 169.254.169.254")):
             self.assertLess(took(cmd), limit, name)
 

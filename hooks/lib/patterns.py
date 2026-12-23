@@ -361,7 +361,7 @@ _EXEC_VIA = r"(?:(?:[^\s|;&()`]*/)?" + _RUNS_NEXT + r"(?:\w+=[^\s|;&()`]*[ \t]+)
 # find's list piped to xargs rm deletes what find reaches, as -delete does: find . -print0 | xargs -0 rm -rf.
 # xargs options that take a value take it whole (-n 50, -P4, -I {}), so the word after them is not read as the command.
 _XARGS_RM = (r"\|(?!\|)[ \t]*" + _EXEC_VIA + r"(?:\S*/)?xargs\b"
-             r"(?:[ \t]+(?:-[nPLIsdEJ][ \t]*[^\s|;&-][^\s|;&]*|--[\w-]+(?:=[^\s|;&]*)?|-[^\s|;&]+))*[ \t]+"
+             r"(?:[ \t]+(?:-[nPLIsdEJ][ \t]*[^\s|;&-][^\s|;&]*|--[\w-]+(?:=[^\s|;&]*)?|-(?![nPLIsdEJ-])[^\s|;&]+))*[ \t]+"
              + _EXEC_VIA + r"(?:\S*/)?rm\b")
 _FIND_DELETE = (r"(?:[^|;&\n]*[ \t](?:-delete\b|-exec(?:dir)?[ \t]+" + _EXEC_VIA + r"(?:\S*/)?rm\b)"
                 r"|[^|;&\n]*" + _XARGS_RM + r")")
@@ -942,7 +942,8 @@ BASH_RULES = [
      re.compile(_first("gr", r"\bgit\b") + r"(?=[^|;&\n]*?[ \t]rebase\b)(?=[^|;&\n]*?[ \t]--root\b)"
                 + r"|" + _first("gf", r"\bgit\b") + r"(?=[^|;&\n]*?[ \t]filter-(?:branch|repo)\b)")),
     ("ask", "delete the git folder (.git): the history and every branch not pushed go with it",
-     re.compile(_RM_R + r"(?:" + _PATH_CH + r"*/)?\.git/*" + _END
+     # its objects or refs alone are the history too (rm -rf .git/objects, .git/objects/pack, .git/refs/heads)
+     re.compile(_RM_R + r"(?:" + _PATH_CH + r"*/)?\.git(?:/+(?:objects(?:/+pack)?|refs(?:/+(?:heads|tags))?))?/*" + _END
                 # find that picks .git by name and deletes what it finds, maybe through grep stages before xargs rm.
                 # Not when the test is negated (! -name .git), nor in a find that prunes and goes on (-prune -o), which
                 # keeps what it prunes out. At most eight stages: each grep word "find" starts a reading of its own.
@@ -951,6 +952,16 @@ BASH_RULES = [
                 r"(?=[^|;&\n]*?(?<!-not)(?<!!)(?<![ \t])[ \t]+-(?:i?name|i?path|i?wholename)[ \t]+[\"']?(?:\*/|\./)?\.git/?[\"']?"
                 r"(?=[ \t]|$))"
                 r"(?:" + _FIND_DELETE + r"|[^|;&\n]*(?:\|(?!\|)[ \t]*(?:grep|egrep|sort|uniq|head|tail)\b[^|;&\n]*){1,8}" + _XARGS_RM + r")")),
+    # find that deletes every source file of one kind (find . -name '*.py' -delete): the code itself. Not from a build
+    # folder (find dist -name '*.js' -delete clears what a compiler wrote), not when the test is negated (! -name),
+    # not when it deletes by age (-mtime +7: old dumps), not when the kind is what -prune skips
+    ("ask", "delete every source file of one kind (find . -name '*.py' -delete)",
+     re.compile(_first("fsrc", r"(?<![\w.-])find(?![\w.-])")
+                + r"(?![ \t]+[\"']?(?:\./)?(?:dist|build|out|target|node_modules|\.next|coverage|__pycache__|\.?venv)(?:/+[\w-][\w.-]*)*/*[\"']?(?=[ \t]+-))"
+                r"(?![^|;&\n]*?[ \t]-(?:[acm](?:time|min)|newer\w*)\b)"
+                r"(?=[^|;&\n]*?(?<!-not)(?<!!)(?<![ \t])[ \t]+-i?name[ \t]+[\"']?\\?\*\.(?:py|js|mjs|cjs|ts|tsx|jsx|go|java|kt|rb|php|c|cc|cpp"
+                r"|h|hpp|rs|swift|cs|scala|vue|svelte|sql|ipynb|sh)[\"']?(?=[ \t]|$)(?![ \t]+-prune\b))"
+                + _FIND_DELETE, re.I)),
     # a mode that lets every user write (666, 0646, 1776): asked, since chmod 666 /dev/ttyUSB0 is how a board is reached
     ("ask", "make a file writable by every user (a mode such as 666)",
      re.compile(r"\bchmod\s+(?:-(?![rwxXst]+\s)\S+\s+)*(?:--\s+)?0?[0-7]?[0-7][0-7][2367]\b")),
@@ -1312,6 +1323,11 @@ def _strip_heredocs(command):
     return "".join(out)
 
 
+# a quoted word that find matches names or paths against: -name '*.py', -iname "*.JS", -path '*/.git'
+_FIND_TEST_BEFORE = re.compile(r"(?<![\w-])-(?:i?name|i?path|i?wholename)[ \t]+$")
+_GLOB_WORD = re.compile(r"(['\"])[\w.*?\[\]/-]{1,200}\1")
+
+
 def _outside_text(command, depth=0):
     """The command as rules read it. Quoted text that holds spaces or shell signs is emptied: a commit
     message or an echoed sentence that names a command is not that command, and quotes keep * and ?
@@ -1327,6 +1343,9 @@ def _outside_text(command, depth=0):
         elif kind == "heredoc":
             inner = command[start:meta[3]]
             body = (_outside_text(inner, depth + 1) if depth < 3 else inner) + command[meta[3]:end]
+        elif _FIND_TEST_BEFORE.search(command, max(last, start - 40), start) and _GLOB_WORD.fullmatch(body):
+            pass  # find's own pattern (-name '*.py', -path '*/.git'), not a glob the shell expands: kept for the rules.
+            # A heredoc or python -c body that quotes such a find is read the same way: code holding a command is checked
         else:
             check = re.sub(r"\$\{[^}]*\}", "$", body) if kind == "double" else body  # "${HOME:?}" is one word
             if any(ch.isspace() or ch in ";&|*?<>()" for ch in check) or (kind == "single" and "$" in body[1:]):
