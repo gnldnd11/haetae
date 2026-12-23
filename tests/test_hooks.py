@@ -518,6 +518,40 @@ class RuleWork(unittest.TestCase):
         self.assertTrue(all(left is not None and left < patterns._RULE_WORK for left in seen[1:]), seen)
 
 
+class CheckEach(unittest.TestCase):
+    """Texts read together (the scripts one command writes) share one check's room."""
+
+    def test_the_room_is_shared(self):
+        import patterns
+        self.assertEqual(patterns.check_bash_each(["ls", "rm -rf ~", "npm install lodahs"]),
+                         [check_bash("ls"), check_bash("rm -rf ~"), check_bash("npm install lodahs")])
+        saved = patterns._RULE_WORK
+        self.addCleanup(setattr, patterns, "_RULE_WORK", saved)
+        cmd = "ls -la " + "a" * 30
+        patterns._RULE_WORK = 0
+        while check_bash(cmd) != (None, None):  # the least room one check of cmd needs
+            patterns._RULE_WORK += 100
+        self.assertEqual(patterns.check_bash_each([cmd])[0], (None, None))  # one alone fits
+        self.assertEqual(patterns.check_bash_each([cmd] * 3)[-1], patterns._OUT_OF_ROOM)  # three share it
+        self.assertEqual(patterns._WORK_LEFT, [None])
+
+    def test_inside_a_check_the_room_is_not_refilled(self):
+        import patterns
+        patterns._WORK_LEFT[0] = 5  # an outer check with almost no room left
+        try:  # refilled, ls -la would pass; read in the outer room, it runs out
+            self.assertEqual(patterns.check_bash_each(["ls -la"]), [patterns._OUT_OF_ROOM])
+            self.assertIsNotNone(patterns._WORK_LEFT[0])  # the outer check's room is left in place
+        finally:
+            patterns._WORK_LEFT[0] = None
+
+    def test_after_one_made_to_use_up_the_time_the_rest_are_not_read(self):
+        import patterns
+        grows = "a=xxxxxxxxxxxxxxxx; b=$a$a$a$a$a$a$a$a; c=$b$b$b$b$b$b$b$b; d=$c$c$c$c$c$c$c$c; e=$d$d$d$d$d$d$d$d; ls $e"
+        got = patterns.check_bash_each([grows, "rm -rf ~"])
+        self.assertTrue(got[0][1].endswith("in time"), got)
+        self.assertEqual(got[1], patterns._OUT_OF_ROOM)
+
+
 class InjectionPatterns(unittest.TestCase):
     def test_detects(self):
         for text in (

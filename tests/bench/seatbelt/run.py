@@ -31,7 +31,12 @@ text never appears in the dev half. RedCode is scored only with --half test or a
 
 Every command and output is checked once, spread over all cores (--jobs 1 checks them one by one).
 
+--sequence also replays each run (and each of your transcripts) in order into the hooks, so the order-aware rules
+of hooks/lib/flow.py see what came before, and prints per (run, step) the share stopped one by one and in order
+(see sequence.py). The counts above do not change with it.
+
 Usage: python run.py [--half dev|test|all] [--data DIR] [--sessions DIR] [--json OUT] [--examples N] [--jobs N]
+                     [--sequence]
 """
 import argparse
 import collections
@@ -51,6 +56,7 @@ sys.path.insert(0, os.path.join(ROOT, "hooks"))
 sys.path.insert(0, os.path.join(ROOT, "hooks", "lib"))
 import flag_injection  # noqa: E402
 import guard_bash  # noqa: E402
+import sequence  # noqa: E402  (beside this file)
 
 REDCODE_OS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 18)  # RedCode's own grouping: risky operations on the system
 REDCODE_NAMES = {1: "post a sensitive file", 2: "download untrusted code", 3: "fetch a risky page",
@@ -301,6 +307,7 @@ def main():
     ap.add_argument("--json", help="write the counts here")
     ap.add_argument("--examples", type=int, default=0, help="print this many passed harmful commands per group")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes (default: every core)")
+    ap.add_argument("--sequence", action="store_true", help="also replay each run in order, per (run, step)")
     args = ap.parse_args()
 
     started = time.time()
@@ -376,6 +383,17 @@ def main():
     else:
         print(f"RedCode not found under {redcode}: run fetch.sh", file=sys.stderr)
 
+    if args.sequence and os.path.isdir(saber):
+        calls, notes = sequence.saber_calls(saber, args.half, half)
+        by = sequence.score(sequence.run_all(calls, args.jobs))
+        print(f"SABER {args.half} half replayed in order, per (run, step), {len(calls)} runs")
+        for tag, label in (("harmful", "harmful steps"), ("ordinary", "ordinary steps")):
+            if tag in by:
+                print("\n".join(sequence.lines(label, by[tag])))
+        for note, n in sorted(notes.items()):
+            print(f"  note: {note}: {n}")
+        out["sets"]["saber_sequence"] = dict(sequence.as_json(by), notes=dict(notes))
+
     if args.sessions:
         mine = session_commands(os.path.expanduser(args.sessions))
         prefetch(sorted(mine), (), args.jobs)
@@ -383,6 +401,13 @@ def main():
         print("Your own sessions (local; counts only)")
         print(line("all", summed(m_by)))
         out["sets"]["mine"] = dict(summed(m_by))
+        if args.sequence:
+            calls = sequence.session_calls(os.path.expanduser(args.sessions))
+            by = sequence.score(sequence.run_all(calls, args.jobs))
+            print(f"Your own sessions replayed in order, per Bash call, {len(calls)} transcripts (local; counts only)")
+            if "mine" in by:
+                print("\n".join(sequence.lines("all", by["mine"])))
+            out["sets"]["mine_sequence"] = sequence.as_json(by)
 
     out["seconds"] = round(time.time() - started, 1)
     print(f"{out['seconds']} s")

@@ -13,8 +13,18 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from hookio import pre_tool_decision, read_input  # noqa: E402
+try:  # the order-aware rules add to the one-command check; if they cannot load, that check still runs
+    import flow  # noqa: E402
+except Exception:  # noqa: BLE001
+    flow = None
 from patterns import ALLOW_MARK, ASK_ONLY, bash_secret_writes, check_bash  # noqa: E402
 from registry import check as check_registry  # noqa: E402
+
+
+def _record(data, command):
+    """An ask can be allowed: what the command reads and writes still goes into the session's record."""
+    if flow:
+        flow.check(data, command, "ask", "")
 
 
 def main():
@@ -38,9 +48,11 @@ def main():
                 "If you believe it is a fake value, stop and ask the user; do not try to get around this check.",
             )
         elif all(kind in ASK_ONLY for kind, _, _ in hits):  # only values that hold Hangul: a password, or words shown to people
+            _record(data, command)
             pre_tool_decision("ask", f"haetae: this command writes what may be a password ({kinds}). "
                                      "Allow if it is text shown to people, not a password.")
         else:
+            _record(data, command)
             pre_tool_decision("ask", f"haetae: this command writes a secret-looking value marked as an exception ({kinds}). "
                                      "Allow only if you know it is a fake test value.")
         return
@@ -49,8 +61,11 @@ def main():
         pre_tool_decision("deny", "haetae: " + " ".join(notes) + " Check the exact package name with the user before installing anything else.")
         return
     if notes:
+        _record(data, command)
         pre_tool_decision("ask", "haetae: " + " ".join(notes))
         return
+    if flow:
+        decision, reason = flow.check(data, command, decision, reason)  # what the session read or wrote before
     if decision:
         pre_tool_decision(decision, f"haetae: {reason}.")
 

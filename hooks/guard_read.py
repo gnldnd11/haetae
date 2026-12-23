@@ -10,6 +10,10 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+try:  # the order-aware rules add to the one-command check; if they cannot load, that check still runs
+    import flow  # noqa: E402
+except Exception:  # noqa: BLE001
+    flow = None
 from hookio import pre_tool_decision, read_input  # noqa: E402
 from patterns import SECRET_PATH  # noqa: E402
 
@@ -38,6 +42,8 @@ def main():
             "Reading it sends its values to the model and keeps them in the transcript. "
             "Allow only if you need the values themselves; for the names, read .env.example or ask the user.",
         )
+    if flow:
+        flow.note_read_tool(data)  # a secret file read here counts when data is sent later in the session
 
 
 if __name__ == "__main__":

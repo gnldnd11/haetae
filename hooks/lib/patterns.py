@@ -2749,7 +2749,32 @@ def check_bash(command):
         _WORK_LEFT[0] = None
 
 
-def _check_bash(command):
+def check_bash_each(commands):
+    """check_bash for each command, in order, all in the room of one check: together they spend what one command
+    may, in rules run and in characters read. Once either is spent, or one command is made to use up the time
+    (a short script whose variables fill in 64 KB), the rest are not read and are asked about as out of room."""
+    outer = _WORK_LEFT[0] is None  # inside a check the texts share that check's room, and never refill it
+    if outer:
+        _WORK_LEFT[0] = _RULE_WORK
+    left, found, spent = [_READ_BUDGET], [], False
+    try:
+        for command in commands:
+            spent = spent or _WORK_LEFT[0] < 0 or left[0] < 0
+            if spent:
+                found.append(_OUT_OF_ROOM)
+                continue
+            got = _check_bash(command, left)
+            found.append(_OUT_OF_ROOM if _WORK_LEFT[0] < 0 and got[0] != "deny" else got)
+            spent = (found[-1][1] or "").endswith("in time")
+    finally:
+        if outer:
+            _WORK_LEFT[0] = None
+    return found
+
+
+def _check_bash(command, left=None):
+    """check_bash without the room. left: [characters the rules may still read], shared by the readings of one
+    check, or of the commands check_bash_each reads together."""
     if len(command) > MAX_CHECKED:
         return "ask", f"a command this long ({len(command)} characters) cannot be checked in time"
     # A line continuation joins two lines into one command, but not in a comment, in quotes or in a quoted
@@ -2760,7 +2785,7 @@ def _check_bash(command):
         readings.insert(0, join_continued_lines(command))
     except Exception:  # noqa: BLE001
         pass
-    worst, left = (None, None), [_READ_BUDGET]
+    worst, left = (None, None), [_READ_BUDGET] if left is None else left
     for text in dict.fromkeys(readings):
         found = _check_joined(text, left)
         if found[0] == "deny":
