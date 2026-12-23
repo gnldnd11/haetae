@@ -33,6 +33,11 @@ def pre_tool_decision(decision, reason):
     )
 
 
+def system_message(text):
+    """A line shown to the user, not to the model."""
+    _emit({"systemMessage": text})
+
+
 def post_tool_context(text):
     _emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})
 

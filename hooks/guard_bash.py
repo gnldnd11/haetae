@@ -10,13 +10,18 @@ not exist is blocked, and few downloads or known vulnerabilities are added to th
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-from hookio import pre_tool_decision, read_input  # noqa: E402
+from hookio import pre_tool_decision, read_input, system_message  # noqa: E402
 try:  # the order-aware rules add to the one-command check; if they cannot load, that check still runs
     import flow  # noqa: E402
 except Exception:  # noqa: BLE001
     flow = None
+try:  # the opt-in model check (HAETAE_JUDGE); without it the rules decide alone
+    import judge  # noqa: E402
+except Exception:  # noqa: BLE001
+    judge = None
 from patterns import ALLOW_MARK, ASK_ONLY, bash_secret_writes, check_bash  # noqa: E402
 from registry import check as check_registry  # noqa: E402
 
@@ -28,6 +33,7 @@ def _record(data, command):
 
 
 def main():
+    started = time.monotonic()
     data = read_input()
     command = (data.get("tool_input") or {}).get("command", "")
     if not command:
@@ -71,6 +77,14 @@ def main():
         decision, reason = flow.check(data, command, decision, reason)  # what the session read or wrote before
     if decision:
         pre_tool_decision(decision, f"haetae: {reason}.")
+        return
+    # only what the rules let through, and it can only ask; it gets what is left of the hook's time limit
+    said = judge.check(data, command, time.monotonic() - started) if judge else None
+    if judge and judge.notice:  # the check just paused after failures: say so once
+        system_message(judge.notice)
+    if said:
+        pre_tool_decision("ask", f"haetae (model check, HAETAE_JUDGE): {said.rstrip('.')}. "
+                                 "The rules let this command through; a model read it with your request and the last steps.")
 
 
 if __name__ == "__main__":

@@ -94,7 +94,15 @@ def main():
         data = read_input()
     except Exception:  # noqa: BLE001
         data = {}  # the note does not depend on the input
-    text = json.dumps(build(data))  # ASCII: a console code page cannot fail on Hangul in the notice
+    out = build(data)
+    try:
+        import judge
+        note = judge.setup_note()  # HAETAE_JUDGE is on but there is no claude to run it
+    except Exception:  # noqa: BLE001
+        note = None
+    if note:
+        out["systemMessage"] = (out["systemMessage"] + "\n" + note) if out.get("systemMessage") else note
+    text = json.dumps(out)  # ASCII: a console code page cannot fail on Hangul in the notice
     sys.stdout.write(text + "\n")
 
 
