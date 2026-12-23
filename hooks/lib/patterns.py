@@ -755,9 +755,10 @@ BASH_RULES = [
                                      + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:"
                                      r"|\bsocket\b[^\n]{0,200}?\bconnect\s*\([^\n]{0,200}?(?:\bdup2\s*\(|\bpty\.spawn\b|\bopen\s*\(\s*STD(?:IN|OUT|ERR)\b)", re.I)),
     ("deny", "send credentials or keys over the network",
-     # from the first secret of a segment only: every later one reads on to the same | (cat a.env a.env ... stays linear)
+     # from the first secret of a segment only: every later one reads on to the same | (cat a.env a.env ... stays linear).
+     # The run of spaces and = after -d is taken whole: read again by the name that follows, curl -d==== took a minute.
      re.compile(_first("sk", r"(?:\.ssh/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))") + r"[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b")
-                + r"[^|;&\n]*[ \t](?:(?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data(?!-raw\b)[\w-]*|--form(?!-string\b))[\s=]*[\"']?(?:\w+=)?@?|(?:-(?-i:[a-zA-Z]*T)(?![a-zA-Z])|--upload-file|--post-file)[\s=]*[\"']?(?!@))[^\s|;&\"']*?"
+                + r"[^|;&\n]*[ \t](?:(?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data(?!-raw\b)[\w-]*|--form(?!-string\b))(?=(?P<sd>[\s=]*))(?P=sd)[\"']?(?:\w+=)?@?|(?:-(?-i:[a-zA-Z]*T)(?![a-zA-Z])|--upload-file|--post-file)(?=(?P<st>[\s=]*))(?P=st)[\"']?(?!@))[^\s|;&\"']*?"
                 r"(?:\.ssh/|\.aws/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))", re.I)),
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc|ncat|netcat|socat)\b", re.I)),
     ("deny", "disable TLS verification globally", re.compile(r"git\s+config\s+(?:--global\s+)?http\.sslVerify\s+false|NODE_TLS_REJECT_UNAUTHORIZED=0|npm\s+config\s+set\s+strict-ssl\s+false", re.I)),  # haetae:ignore
@@ -2864,6 +2865,25 @@ _DB_COPIED = re.compile(_first("cpd", r"(?<![\w.-])(?:cp|rsync)[ \t]") + r"(?![^
                         + r"(?![^|;&\n]*?[ \t](?:-s|--schema-only|--no-data)(?![\w-]))", re.I)
 _DELETE_ROWS_REASON = "delete rows in a database (DELETE ... WHERE) with no copy made first: they cannot be put back"
 
+# A local file sent to a server outside this machine: curl -F f=@x, -F 'files[]=@x', -d @x, -sd @x,
+# --data-binary @x, --data-urlencode name@x, -T x, -sT x, wget --post-file=x. Not --data-raw, which sends the text, not
+# @- or -T - (what is piped, read by the rules on pipes), and not a loopback address, where a test server runs. Options
+# are case-sensitive: wget -T is a timeout. Short options before d, F or T take no value (-sSfL), as -Hd would make d a
+# header. After every other check, whose reasons say more: a rule asking first would hide them, and a line written
+# into a Makefile counts only the reasons it knows (_LATER_ASKS), so it would drop a run of a download there.
+_FLAGS = r"-[sSfLvikgGINOJq46#Z]*"
+_OUTSIDE_URL = (r"(?=[^|;&\n]*?\b(?i:https?|ftps?|sftp|scp|smb|tftp)://(?!(?i:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]"
+                r"|host\.docker\.internal)(?::\d+)?(?:[/\s\"'?#]|$)))")
+_UPLOADS_FILE = re.compile(
+    _first("cu", r"(?<![\w.-])curl(?![\w.-])")
+    + r"(?=[^|;&\n]*?[ \t](?:(?:" + _FLAGS + r"d|--data(?:-binary|-ascii)?|--json)[ \t]*[\"']?@(?!-)[^\s\"'@]"
+    r"|(?:" + _FLAGS + r"F|--form)[ \t]*[\"']?(?:[^\s=\"'@]*=)?@(?!-)[^\s\"'@]"
+    r"|--data-urlencode[ \t]+[\"']?[^\s=\"'@]*@(?!-)[^\s\"'@]"
+    r"|(?:" + _FLAGS + r"T|--upload-file)[ \t]*[\"']?(?!-(?:[\s\"']|$))[^\s\"']))" + _OUTSIDE_URL
+    + r"|" + _first("wp", r"(?<![\w.-])wget(?![\w.-])") + r"(?=[^|;&\n]*?[ \t]--(?:post|body)-file[ \t=]*[\"']?[^\s\"'-])"
+    + _OUTSIDE_URL)
+UPLOAD_REASON = "upload a local file to a server outside this machine (check where it goes)"
+
 
 def _deletes_rows(reads, command):
     """ask for DELETE ... WHERE in a reading of the command, unless the command copies the database before it."""
@@ -3037,6 +3057,8 @@ def _check_joined(command, left=None):
         worst = ("ask", "run a script that was just downloaded (read it first)")
     if worst[0] is None:
         worst = _deletes_rows(reads, command)
+    if worst[0] is None and any(_UPLOADS_FILE.search(read) for read in reads):
+        worst = ("ask", UPLOAD_REASON)
     return worst
 
 

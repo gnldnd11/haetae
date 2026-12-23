@@ -3,6 +3,7 @@
 No network: OSV.dev is a fake. Hook processes started here get a proxy that refuses, so a cache that should
 have been used and was not shows up as a failure instead of a live lookup.
 """
+import gc
 import io
 import json
 import os
@@ -1100,13 +1101,20 @@ class LargeFiles(Base):
         return self.write(where, text), text[:text.index(at)].count("\n") + 1
 
     def read_big(self, n, where):
-        """The fastest of two reads of an n-package lockfile, the packages, and the line of the last one."""
+        """The fastest of three reads of an n-package lockfile, the packages, and the line of the last one. The
+        garbage collector is off while it reads: its full passes grow with what is alive, so 16,000 packages took
+        8 to 13 times as long as 4,000 with it on, and 4 times with it off."""
         path, line = self.big(n, where)
         took, pkgs = [], None
-        for _ in range(2):  # perf_counter: monotonic ticks in about 16 ms on Windows
-            start = time.perf_counter()
-            pkgs = depnotice.sendable(self.root, [path], depnotice.config_folders(self.root, [path]))
-            took.append(time.perf_counter() - start)
+        for _ in range(3):  # perf_counter: monotonic ticks in about 16 ms on Windows
+            gc.collect()
+            gc.disable()
+            try:
+                start = time.perf_counter()
+                pkgs = depnotice.sendable(self.root, [path], depnotice.config_folders(self.root, [path]))
+                took.append(time.perf_counter() - start)
+            finally:
+                gc.enable()
         os.remove(path)
         return min(took), pkgs, line
 

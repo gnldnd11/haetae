@@ -622,8 +622,11 @@ def _check(data, command, decision, reason):
     wrote_now = [([path[-MAX_PATH:], now, _name(why)] + ([CODE] if code else []), end)
                  for (path, _, end, code), why in zip(written, reasons) if why]
     verdict = (decision, reason)
-    if not decision:
+    # An upload is asked on its own; after a secret read the record says more: which file may leave with it
+    if not decision or reason == patterns.UPLOAD_REASON:
         verdict = _flow_verdict(command, state, read_now, wrote_now)
+        if not verdict[0]:
+            verdict = (decision, reason)
     if read_now or wrote_now:
         add(session, read_now, [item for item, _ in wrote_now])
     return verdict

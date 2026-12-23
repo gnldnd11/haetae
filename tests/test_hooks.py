@@ -337,7 +337,11 @@ class LongInputs(unittest.TestCase):
                           ("quoted find names", "find ." + " -name '*.py'" * (n // 13) + " -print"),
                           ("slashes after .git", "rm -r .git" + "/" * (n - 12) + "x"),
                           ("xargs short options", "find . | xargs" + " -n1" * (n // 4) + " echo"),
-                          ("curl words before the metadata address", "curl" + " a" * (n // 2) + " 169.254.169.254")):
+                          ("curl words before the metadata address", "curl" + " a" * (n // 2) + " 169.254.169.254"),
+                          # read twice, by the run after -d and by the name after it: a minute for 16,000
+                          ("= after curl -d", "curl -d" + "=" * (n - 7)),
+                          ("short options before an upload", "curl -" + "s" * (n - 30) + " https://x.example"),
+                          ("loopback addresses after an upload", "curl -d @x " + "https://localhost/" * (n // 20))):
             self.assertLess(took(cmd), limit, name)
 
     def test_short_runs_of_redirects_after_a_reader(self):
