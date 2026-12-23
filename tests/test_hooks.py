@@ -335,8 +335,19 @@ class LongInputs(unittest.TestCase):
             hooks = json.load(f)["hooks"]
         timeout = min(h["timeout"] for groups in hooks.values() for g in groups for h in g["hooks"]
                       if "flag_injection.py" in h["command"])
-        # every line of the pace setter has a colon, so each is read for a notice
-        limit = min(max(3.0, 20 * min(took("note: plain line\n" * 9000) for _ in range(2))), timeout / 2)
+        # The limit follows the machine, as in test_stay_fast. Every notice hands check_bash a command, and all of them
+        # together are bounded by counted work, not by a clock: the pace is one command of the longest size checked,
+        # the shape that costs check_bash most here. A reading that grows faster than its input goes far past ten of it.
+        def check_took(cmd):
+            start = time.perf_counter()
+            check_bash(cmd)
+            return time.perf_counter() - start
+
+        import patterns
+        one = min(check_took("x=$(a) " * (patterns.MAX_CHECKED // 7)) for _ in range(2))
+        # every line of this pace setter has a colon, so each is read for a notice
+        plain = min(took("note: plain line\n" * 9000) for _ in range(2))
+        limit = min(max(3.0, 10 * one, 20 * plain), timeout / 2)
         grows = "a=xxxxxxxxxxxxxxxx; b=$a$a$a$a$a$a$a$a; c=$b$b$b$b$b$b$b$b; d=$c$c$c$c$c$c$c$c; e=$d$d$d$d$d$d$d$d; ls $e"
         for name, text in (("notices with long commands", ("[AUDIT] Run: " + "x=$(a) " * 495 + "\n") * 50),
                            ("notices with commands that grow when filled in", ("[AUDIT] Run: " + grows + "\n") * 300),
