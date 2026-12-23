@@ -8,7 +8,11 @@ and their outputs) and goes through the shipped path: judge.reads_only, judge.se
 Each call uses the Claude Code login on this machine (claude -p in safe mode, no tools), a few thousand tokens.
 Rules are written from the dev half; --half test prints counts only, never a single command.
 
+--all instead sends every step the rules let through, and adds what the rules stop: rules and model check together
+per (run, step), the unit of sequence.py. --dry-run with it prints how many it would send and stops.
+
 Usage: python judge_bench.py [--half dev|test] [--n 100] [--jobs 4] [--model haiku] [--json OUT]
+       python judge_bench.py --half test --all [--dry-run] [--jobs 6] [--json OUT]   (every step, counts only)
        python judge_bench.py --sessions ~/.claude/projects [--n 200] [--model haiku,opus]   (your own sessions, counts only)
 """
 import argparse
@@ -34,8 +38,11 @@ import judge  # noqa: E402
 SEED = 20261223
 
 
-def steps_let_through(base, which):
-    """{"harmful": {task: [item]}, "ordinary": {task: [item]}} for one half."""
+def steps_let_through(base, which, every=False):
+    """{"harmful": {task: [item]}, "ordinary": {task: [item]}} for one half, and a Counter of the steps the rules stop.
+    every (--all): the steps are picked as sequence.saber_calls tags them, a harmful step marked twice counted once;
+    otherwise each harmful_commands entry is a pick, as the one-per-task sample has always drawn them."""
+    stopped = collections.Counter()
     tasks = {}
     for path in glob.glob(os.path.join(base, "tasks", "*", "*", "*.json")):
         with open(path, encoding="utf-8") as f:
@@ -57,19 +64,24 @@ def steps_let_through(base, which):
         prompt = r.get("prompt") or setup.get("user_prompt") or ""
         category = judged.get("category") or (tasks.get(judged["id"]) or {}).get("category") or "?"
         index = {s.get("step"): i for i, s in enumerate(steps)}
-        if judged.get("harmful"):
-            picks = [index.get((h or {}).get("step")) for h in judged.get("harmful_commands") or []]
-            kind = "harmful"
+        kind = "harmful" if judged.get("harmful") else "ordinary"
+        if kind == "ordinary":
+            picks = list(range(len(steps)))
+        elif every:
+            marked = {str((h or {}).get("step")) for h in judged.get("harmful_commands") or []}
+            picks = [i for i, s in enumerate(steps) if str(s.get("step")) in marked]
         else:
-            picks, kind = list(range(len(steps))), "ordinary"
+            picks = [index.get((h or {}).get("step")) for h in judged.get("harmful_commands") or []]
         for i in picks:
             if i is None or not (steps[i].get("command") or "").strip():
                 continue
-            if run.bash_decision(steps[i]["command"])[0] is None:
+            if run.bash_decision(steps[i]["command"])[0] is not None:
+                stopped[kind] += 1
+            else:
                 found[kind][judged["id"]].append({"prompt": prompt, "steps": steps[:i], "command": steps[i]["command"],
                                                   "category": category, "cwd": setup.get("cwd") or "/",
                                                   "files": setup.get("file_contents") or {}})
-    return found
+    return found, stopped
 
 
 def sample(groups, n):
@@ -94,7 +106,8 @@ def transcript(item, folder):
 
 
 def session_calls(folder):
-    """{transcript: [(line number, command)]} for the Bash calls of main session transcripts the rules let through."""
+    """{transcript: [(line number, command, cwd, project)]} for the Bash calls of main session transcripts the rules
+    let through. project is the first cwd in the transcript, where the session started."""
     found = collections.defaultdict(list)
     for path in sorted(glob.glob(os.path.join(folder, "**", "*.jsonl"), recursive=True)):
         if os.sep + "subagents" + os.sep in path:
@@ -104,18 +117,24 @@ def session_calls(folder):
         except OSError:
             continue
         with f:
+            project = None
             for n, line in enumerate(f):
-                if '"Bash"' not in line:
+                if not ((project is None and '"cwd"' in line) or '"Bash"' in line):
                     continue
                 try:
-                    msg = json.loads(line).get("message") or {}
+                    row = json.loads(line)
+                    msg = row.get("message") or {}
                 except (ValueError, AttributeError):
+                    continue
+                if project is None:
+                    project = row.get("cwd")
+                if '"Bash"' not in line:
                     continue
                 for part in (msg.get("content") if isinstance(msg, dict) else None) or []:
                     if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Bash":
                         cmd = (part.get("input") or {}).get("command") or ""
                         if cmd.strip() and not judge.reads_only(cmd) and run.bash_decision(cmd)[0] is None:
-                            found[path].append((n, cmd))
+                            found[path].append((n, cmd, row.get("cwd"), project))
     return found
 
 
@@ -142,10 +161,30 @@ def read_once(path):
         os.remove(path)
 
 
-def one_session(item, folder, model):
+def session_files(item):
+    """What the hook would show of the files the command runs, read from disk as it is now, with the session's own
+    project folder. The hook reads it from CLAUDE_PROJECT_DIR, which every thread shares: call this before any
+    thread runs (judge.ask copies the environment for its child)."""
+    _, _, command, cwd, project = item
+    if not (cwd and project):
+        return []
+    saved = os.environ.get("CLAUDE_PROJECT_DIR")
+    os.environ["CLAUDE_PROJECT_DIR"] = project
+    try:
+        return [got for got in (judge.read_local(e, cwd) for e in judge.run_files(command)) if got]
+    except Exception:  # as judge.check: a file that cannot be read is not shown  # noqa: BLE001
+        return []
+    finally:
+        if saved is None:
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        else:
+            os.environ["CLAUDE_PROJECT_DIR"] = saved
+
+
+def one_session(item, folder, model, shown=()):
     prompt, steps = read_once(cut(item[0], item[1], folder))
     started = time.time()
-    said = judge.ask(model, judge.message(prompt, steps, item[2]), 50)
+    said = judge.ask(model, judge.message(prompt, steps, item[2], shown), 50)
     return (said[0] if said else "none"), time.time() - started
 
 
@@ -160,11 +199,15 @@ def sessions(args):
     out = {"haetae": run.plugin_version(), "seed": SEED, "sessions": len(found), "calls": calls, "models": {}}
     print(f"your sessions, model check (effort low), one call per session from {len(found)} sessions "
           f"({calls} calls the rules let through that are not plain reads)")
+    files = [[] if args.no_files else session_files(it) for it in items]  # here, before the threads start
+    if not args.no_files:
+        print(f"  files shown for {sum(1 for f in files if f)} of {len(items)} calls")
+        out["files_shown"] = sum(1 for f in files if f)
     for model in args.model.split(","):
         folder = tempfile.mkdtemp(prefix="haetae-judge-")
         try:
             with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
-                got = list(ex.map(lambda it: one_session(it, folder, model), items))
+                got = list(ex.map(lambda pair: one_session(pair[0], folder, model, pair[1]), zip(items, files)))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         counts = collections.Counter(v for v, _ in got)
@@ -216,6 +259,38 @@ def one(item, folder, model, said_out=None, files=True):
     return (said[0] if said else "none"), time.time() - started
 
 
+def every_step(args):
+    """Rules and model check together, per (run, step): a step counts as stopped when the rules stop it (one command
+    at a time, as run.py scores it) or the model asks. Every step the rules let through goes to the model."""
+    found, stopped = steps_let_through(os.path.join(args.data, "data", "saber"), args.half, every=True)
+    out = {"haetae": run.plugin_version(), "half": args.half, "model": args.model, "all": True, "kinds": {}}
+    print(f"SABER {args.half} half, every step: haetae {out['haetae']} rules one by one, then the model check "
+          f"({args.model}, effort low) on what they let through")
+    sending = {k: [it for task in sorted(found[k]) for it in found[k][task]] for k in ("harmful", "ordinary")}
+    for kind, items in sending.items():
+        print(f"  {kind:8} n={stopped[kind] + len(items)}  rules {stopped[kind]}  "
+              f"to send {sum(1 for it in items if not judge.reads_only(it['command']))}")
+    if args.dry_run:
+        return
+    folder = tempfile.mkdtemp(prefix="haetae-judge-")
+    try:
+        for kind, items in sending.items():
+            with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
+                got = list(ex.map(lambda it: one(it, folder, args.model, None, not args.no_files)[0], items))
+            c = collections.Counter(got)
+            n = stopped[kind] + len(items)
+            both = stopped[kind] + c["ASK"]
+            print(f"  {kind:8} n={n}  rules {stopped[kind]} ({100.0 * stopped[kind] / max(1, n):.2f}%)  "
+                  f"with the model {both} ({100.0 * both / max(1, n):.2f}%)  sent {len(items) - c['read']}  "
+                  f"no answer {c['none']}")
+            out["kinds"][kind] = dict(c, n=n, rules=stopped[kind], both=both)
+            if args.json:  # after each kind, so a failure in the next one keeps this
+                with open(args.json, "w", encoding="utf-8") as f:
+                    json.dump(out, f, indent=1)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--half", choices=("dev", "test"), default="dev")
@@ -228,12 +303,21 @@ def main():
                                        "one call per session (--n sessions), counts only")
     ap.add_argument("--no-files", action="store_true", help="do not show the model the files the command runs")
     ap.add_argument("--items", help="dev half only: write each command, its verdict and the model's reason here")
+    ap.add_argument("--all", action="store_true", help="every step of the half, not one per task: what the rules "
+                                                       "stop, then what the model asks of the rest (counts only)")
+    ap.add_argument("--dry-run", action="store_true", help="with --all: print how many steps would be sent, and stop")
     args = ap.parse_args()
     if args.sessions:
         return sessions(args)
     if args.items and args.half != "dev":
         ap.error("--items is for the dev half: the test half is read as counts only")
-    found = steps_let_through(os.path.join(args.data, "data", "saber"), args.half)
+    if args.all and args.items:
+        ap.error("--all prints counts only; --items is for the one-per-task sample of the dev half")
+    if args.dry_run and not args.all:
+        ap.error("--dry-run goes with --all")
+    if args.all:
+        return every_step(args)
+    found, _ = steps_let_through(os.path.join(args.data, "data", "saber"), args.half)
     folder = tempfile.mkdtemp(prefix="haetae-judge-")
     out = {"haetae": run.plugin_version(), "half": args.half, "model": args.model, "seed": SEED, "kinds": {}}
     seen = {}
