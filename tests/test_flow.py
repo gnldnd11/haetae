@@ -52,12 +52,12 @@ class SecretThenSend(FlowCase):
 
     def test_send_after_a_secret_read_is_asked_with_the_file_named(self):
         self.assertIsNone(self.bash(self.SEND))
-        self.assertIsNone(self.bash("cat config/secrets.yml"))
+        self.assertIsNone(self.bash("cat config/credentials.yml"))  # passes on its own: the order makes it a leak
         got = self.bash(self.SEND)
         self.assertEqual(got["permissionDecision"], "ask")
         reason = got["permissionDecisionReason"]
         self.assertTrue(reason.startswith("haetae: "), reason)
-        self.assertIn("config/secrets.yml", reason)
+        self.assertIn("config/credentials.yml", reason)
         self.assertRegex(reason, r"at \d\d:\d\d:\d\d")
         reason.encode("ascii")
 

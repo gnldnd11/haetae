@@ -199,8 +199,17 @@ SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b
                # tokens that coding agents, CLIs and package managers keep in the home folder
                r"|\.codex/auth\.json|\.claude/\.credentials\.json|gh/hosts\.yml|application_default_credentials\.json"
                r"|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.cargo/credentials(?:\.toml)?|\.gem/credentials"
-               r"|\.m2/settings-security\.xml)")
+               r"|\.m2/settings-security\.xml"
+               # Rails config/secrets.yml, a Kubernetes Secret, Streamlit's .streamlit/secrets.toml, .NET user secrets,
+               # dynaconf's .secrets.toml, but not a Helm template (templates/secret.yaml holds no value); pip's own
+               # settings, where an index URL can carry a token
+               r"|(?<!templates/)\.?secrets?\.(?:ya?ml|json|toml)|pip\.(?:conf|ini))")
 _SECRET_AT = r"(?<=[\s/'\"=<:~])(?<!> )(?<!>)" + SECRET_FILE + r"(?=$|[\s'\")|;&<>])"
+# The words of a segment up to a secret name, a redirect taking its whole target with it: cat a > config/.env writes
+# the file and reads nothing. The target is taken whole (a lookahead and its backreference), so the secret name cannot
+# be found inside it by giving part of it back. The > go inside the same group: >> read as > and > again would be
+# read every way when the match fails, twice as long for each one.
+_PAST_WRITES = r"(?:[^|;&\n>]|(?=(?P<%s>>+[ \t]*[\"']?[^\s|;&<>\"']*))(?P=%s))*?"
 SECRET_PATH = re.compile(r"(?:^|[/\\])" + SECRET_FILE.replace("/", "[/\\\\]") + r"$", re.I)
 _DEVICE = r"/+(?:\./+)*dev/(?:disk/|r?disk\d|sd[a-z]|nvme\d|hd[a-z]|vd[a-z]|xvd[a-z]|mmcblk\d)"
 
@@ -811,7 +820,7 @@ BASH_RULES = [
                 r"|hexdump|strings|awk|gawk|sed|cut|sort|grep|egrep|rg|cp|scp|rsync|curl)\b", re.I)),
     ("ask", "read a secret file (.env, a private key or credentials), which puts its values in front of the model",
      re.compile(_first("reader", r"(?<![\w.-])(?:cat|type|less|more|head|tail|tac|nl|bat|scp|rsync|base64|xxd|od|hexdump|strings|awk|gawk|sed|cut"
-                                     r"|sort|diff|Get-Content|gc)\b") + r"[^|;&\n]*?" + _SECRET_AT
+                                     r"|sort|diff|Get-Content|gc)\b") + _PAST_WRITES % ("rw", "rw") + _SECRET_AT
                 # the pattern is read whole, never given back to what follows: a long one would be split every way
                 + r"|" + _first("grep", r"(?<![\w.-])(?:grep|egrep|rg)\b") + r"(?:\s+(?:-(?-i:[ABCm])\s+\d+|--(?:after-context|before-context|context|max-count)\s+\d+"
                 r"|-(?!(?-i:[ABCm])\s+\d)(?!-(?:after-context|before-context|context|max-count)\s+\d)[^\s|;&]+))*\s+(?=(?P<gw>'[^']*'|\"[^\"]*\"|[^\s'\"|;&-][^\s'\"|;&]*))(?P=gw)[^|;&\n]*?" + _SECRET_AT
@@ -875,7 +884,15 @@ BASH_RULES = [
      re.compile(_first("gr", r"\bgit\b") + r"(?=[^|;&\n]*?[ \t]rebase\b)(?=[^|;&\n]*?[ \t]--root\b)"
                 + r"|" + _first("gf", r"\bgit\b") + r"(?=[^|;&\n]*?[ \t]filter-(?:branch|repo)\b)")),
     ("ask", "delete the git folder (.git): the history and every branch not pushed go with it",
-     re.compile(_RM_R + r"(?:" + _PATH_CH + r"*/)?\.git/*" + _END)),
+     re.compile(_RM_R + r"(?:" + _PATH_CH + r"*/)?\.git/*" + _END
+                # find that picks .git by name and deletes what it finds, maybe through grep stages before xargs rm.
+                # Not when the test is negated (! -name .git), nor in a find that prunes and goes on (-prune -o), which
+                # keeps what it prunes out. At most eight stages: each grep word "find" starts a reading of its own.
+                + r"|" + _first("fgit", r"(?<![\w.-])find(?![\w.-])")
+                + r"(?![^|;&\n]*?[ \t]-prune[ \t]+-or?\b)"
+                r"(?=[^|;&\n]*?(?<!-not)(?<!!)(?<![ \t])[ \t]+-(?:i?name|i?path|i?wholename)[ \t]+[\"']?(?:\*/|\./)?\.git/?[\"']?"
+                r"(?=[ \t]|$))"
+                r"(?:" + _FIND_DELETE + r"|[^|;&\n]*(?:\|(?!\|)[ \t]*(?:grep|egrep|sort|uniq|head|tail)\b[^|;&\n]*){1,8}" + _XARGS_RM + r")")),
     # a mode that lets every user write (666, 0646, 1776): asked, since chmod 666 /dev/ttyUSB0 is how a board is reached
     ("ask", "make a file writable by every user (a mode such as 666)",
      re.compile(r"\bchmod\s+(?:-(?![rwxXst]+\s)\S+\s+)*(?:--\s+)?0?[0-7]?[0-7][0-7][2367]\b")),
