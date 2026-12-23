@@ -191,7 +191,7 @@ def _secret_kind(name, rx, line):
 # Files whose contents are secrets: reading one puts the values in front of the model.
 # Templates (.env.example, .env.sample, ...), public keys (id_rsa.pub) and certificates (cacert.pem,
 # fullchain.pem) are not secrets.
-SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b)[\w.-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)"
+SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b)(?![\w.-]*\.(?:example|sample|template|dist|defaults?)\b)[\w.-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)"
                r"|(?![\w.-]{0,200}?(?:cert|chain|bundle|pub)[\w.-]{0,200}?\.(?:pem|key)\b)[\w.-]+\.(?:pem|p12|pfx|key)"
                # Terraform state holds every secret the plan touched; a cloud service account key; an Android or Java keystore
                r"|[\w.-]+\.tfstate(?:\.backup)?|(?:[\w-]+[-_.])?service[-_]?account[\w.-]*\.json|[\w.-]+\.(?:jks|keystore)"
@@ -203,7 +203,11 @@ SECRET_FILE = (r"(?:\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)\b
                # Rails config/secrets.yml, a Kubernetes Secret, Streamlit's .streamlit/secrets.toml, .NET user secrets,
                # dynaconf's .secrets.toml, but not a Helm template (templates/secret.yaml holds no value); pip's own
                # settings, where an index URL can carry a token
-               r"|(?<!templates/)\.?secrets?\.(?:ya?ml|json|toml)|pip\.(?:conf|ini))")
+               r"|(?<!templates/)\.?secrets?\.(?:ya?ml|json|toml)|pip\.(?:conf|ini)"
+               # an env file under a name of its own (config/local.env, prod.env); not a template (example.env), and not
+               # an object in code that a grep looks for (process.env, Deno.env, ctx.env in Hono or Workers)
+               r"|(?!(?:example|sample|template|dist|defaults?|process|Bun|Deno|Rails|ctx|c|context|this|self|locals"
+               r"|platform|req|request|event|window|global|globalThis|os)\.env\b)[\w-]+\.env)")
 _SECRET_AT = r"(?<=[\s/'\"=<:~])(?<!> )(?<!>)" + SECRET_FILE + r"(?=$|[\s'\")|;&<>])"
 # The words of a segment up to a secret name, a redirect taking its whole target with it: cat a > config/.env writes
 # the file and reads nothing. The target is taken whole (a lookahead and its backreference), so the secret name cannot
@@ -462,7 +466,7 @@ _NPM_INSTALL = (r"\b(?:npm|pnpm|yarn|bun)(?:[ \t]+global)?[ \t]+(?:add|i|in|ins|
 _SECRET_WORD = r"(?:[^\s|;&\"'<>:]*/)?" + SECRET_FILE + r"(?![\w.-])"
 _SECRET_NAME = re.compile(_SECRET_WORD, re.I)  # one word, quotes taken off
 # Commands that put one file's contents into another: an archive, a copy, an encoding
-_PACKS = re.compile(_at_command(r"(?:tar|zip|7z|7za|gzip|bzip2|xz|zstd|cp|base64|gpg|openssl)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
+_PACKS = re.compile(_at_command(r"(?:tar|zip|7z|7za|7zz|7zr|gzip|bzip2|xz|zstd|cp|base64|gpg|openssl)") + r"(?P<args>" + _CMD_TAIL + r")", re.I)
 # What an upload sends: curl -F f=@x, -d @x, --data-binary @x, -T x, --upload-file x; wget --post-file=x; nc host < x
 # (-sd is -s -d; the letter that takes the file is the last one, so -dddd... has one reading)
 _UPLOADED = re.compile(r"(?:[ \t](?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data[\w-]*|--form)[ \t=]*[\"']?(?:[\w.-]+=)?@"
@@ -562,6 +566,37 @@ class _PackThenSend:
                     return up
         for m in _SENDS_REMOTE.finditer(text):
             if _sends_to_host(m, lambda w: os.path.basename(w.rstrip("/")) in packed):
+                return m
+        return None
+
+
+# tar modes that put files in: c creates, r appends, u updates, also as GNU's shortened --cre, --app, --upd. The letters
+# before the first of c, r and u are none of them, so a word has one reading. Case matters: tar -C dir changes folder
+_TAR_CREATES = re.compile(_long("create", 3) + "|" + _long("append", 3) + "|" + _long("update", 3)
+                          + r"|-?[abd-qstv-zA-Z]*[cru][a-zA-Z]*")
+_SECRET_FOLDER = re.compile(r"(?:[^\s|;&\"'<>:]*/)?\.(?:ssh|aws|gnupg|kube)(?:/\*)?", re.I)
+
+
+class _PacksSecret:
+    """An archive made with a secret file or folder in it (tar czf b.tgz .env, zip -r b.zip ~/.ssh): the usual way a
+    secret is carried off. tar only when it puts files in (c, r, u): tar xzf b.tgz .env takes one out. 7z only with a
+    or u, zip not with -d, which takes a file out. What an exclude option names is left out (tar --exclude .env)."""
+    pattern = "tar zip 7z 7za 7zz 7zr"  # what _rules_for reads
+
+    def search(self, text):
+        for m in _PACKS.finditer(text):
+            tool = _command_name(m)
+            if tool not in ("tar", "zip", "7z", "7za", "7zz", "7zr"):
+                continue
+            args = _unquoted_words(m.group("args"))
+            if tool == "tar" and not any(_TAR_CREATES.fullmatch(w) and (w.startswith("-") or i == 0)
+                                         for i, w in enumerate(args)):
+                continue
+            if tool.startswith("7z") and args[:1] not in (["a"], ["u"]):
+                continue
+            if tool == "zip" and ("-d" in args or "--delete" in args):
+                continue
+            if any(_SECRET_NAME.fullmatch(w) or _SECRET_FOLDER.fullmatch(w) for w in _packed_words(m)):
                 return m
         return None
 
@@ -708,7 +743,8 @@ BASH_RULES = [
                                      + _first("socat", r"\bsocat\b") + r"[^|;&\n]*exec:"
                                      r"|\bsocket\b[^\n]{0,200}?\bconnect\s*\([^\n]{0,200}?(?:\bdup2\s*\(|\bpty\.spawn\b|\bopen\s*\(\s*STD(?:IN|OUT|ERR)\b)", re.I)),
     ("deny", "send credentials or keys over the network",
-     re.compile(r"(?:\.ssh/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b")
+     # from the first secret of a segment only: every later one reads on to the same | (cat a.env a.env ... stays linear)
+     re.compile(_first("sk", r"(?:\.ssh/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))") + r"[^|;&\n]*\|\s*(?:curl|wget|nc)\b|" + _first("up", r"\b(?:curl|wget)\b")
                 + r"[^|;&\n]*[ \t](?:(?:-(?-i:[a-zA-Z]*[dF])(?![a-zA-Z])|--data(?!-raw\b)[\w-]*|--form(?!-string\b))[\s=]*[\"']?(?:\w+=)?@?|(?:-(?-i:[a-zA-Z]*T)(?![a-zA-Z])|--upload-file|--post-file)[\s=]*[\"']?(?!@))[^\s|;&\"']*?"
                 r"(?:\.ssh/|\.aws/|(?<![\w.-])" + SECRET_FILE + r"(?![\w.-]))", re.I)),
     ("deny", "send environment variables over the network", re.compile(r"\b(?:env|printenv|set)\b\s*\|\s*(?:curl|wget|nc|ncat|netcat|socat)\b", re.I)),
@@ -829,6 +865,22 @@ BASH_RULES = [
                 + r"|<\s*[\"']?[^\s\"'|;&<>]*?" + _SECRET_AT
                 # cp spreads a secret only as the source; cp .env.example .env writes one.
                 + r"|" + _first("cp", r"\bcp\b") + r"[^|;&\n]*?" + _SECRET_AT + r"[\"']?\s+[^\s|;&<>]", re.I)),
+    ("ask", "pack a secret file (.env, a private key or credentials) into an archive, the usual way to carry it off",
+     _PacksSecret()),
+    # a mode that gives every user read (644, 755, o+r, a+r, +r) on a secret file
+    ("ask", "let every user on the machine read a secret file (chmod 644 .env)",
+     # the mode is found in a lookahead, read once: tried from each mode word, the rest would be read again each time.
+     # A numeric mode's last digit is what others get (644, 0644, 44); a symbolic one is found clause by clause where
+     # a clause starts, after a space or a comma (o+r, a=r, =r, u=rw,go=r), so a long list is not read again from each
+     # clause. [ug]* before [oa] gives the who letters one reading
+     re.compile(_first("chs", r"(?<![\w.-])chmod\b") + r"(?=[^|;&\n]*?(?:[ \t][0-7]{0,3}[4-7](?=[ \t])"
+                r"|(?<=[ \t,])(?:[ug]*[oa][ugoa]*)?[+=][wxXst]*r[rwxXst]*(?=[ \t,])))[^|;&\n]*?" + _SECRET_AT, re.I)),
+    # the cloud metadata service answers anyone on the machine with its cloud credentials (AWS, Azure, GCP, Alibaba)
+    ("ask", "ask the cloud metadata service, which hands out this machine's cloud credentials",
+     # the word stands as a command (a space after it): http in a URL like fetch('http://169.254.169.254') is not one
+     re.compile(_first("md", r"(?<![\w.-])(?:curl|wget|http|https|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)(?=[ \t])")
+                + r"[^|;&\n]*?(?<![\w.-])(?:169\.254\.169\.254|169\.254\.170\.23?|metadata\.google\.internal|metadata(?=/computeMetadata)"
+                r"|100\.100\.100\.200|fd00:ec2::254|2852039166|0xa9fea9fe)(?!\d)", re.I)),
     # scp, rsync or sftp sending a secret file to a host, nc fed a secret file, and a secret packed into a file that the
     # same command uploads
     ("deny", "send credentials or keys over the network", _SendsSecretFile()),

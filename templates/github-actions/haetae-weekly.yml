@@ -52,7 +52,7 @@ jobs:
           # HAETAE_REF: the commit of gnldnd11/haetae this runs; change it to update haetae. It must have every
           # command the steps below call (export came in 0.9.0). haetae's tests check that when the commit
           # is in the local git.
-          ref: 7bc19f604c29c1933755aa5452b8d32a6df09af5  # 0.9.0
+          ref: bcd4c80b9a411223c1837272b42b81dd58241bed  # 0.10.2
           path: haetae
           persist-credentials: false
       - name: Scan the code for risky patterns and secrets

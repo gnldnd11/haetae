@@ -325,7 +325,15 @@ class LongInputs(unittest.TestCase):
                           ("appends after a reader", "cat x" + " >>log" * (n // 6)),
                           ("finds of .git", "find . " + "-name .git " * (n // 11) + "-delete"),
                           ("grep stages after a find of .git", "find . -name .git " + "| grep a " * (n // 9)),
-                          ("grep stages that name find", "echo xargs rm -delete; " + "| grep find -name .git " * (n // 23))):
+                          ("grep stages that name find", "echo xargs rm -delete; " + "| grep find -name .git " * (n // 23)),
+                          ("tar words", "tar czf b.tgz" + " a" * (n // 2)), ("tar options", "tar" + " -c" * (n // 3)),
+                          ("chmod modes before a secret", "chmod" + " 644" * (n // 4) + " .env"),
+                          ("chmod who letters", "chmod " + "o" * (n - 20) + "+r .env"),
+                          ("chmod who letters with no mode", "chmod " + "o" * (n - 20) + " .env"),
+                          ("chmod clauses that end in junk", "chmod " + "o+r," * (n // 4 - 5) + "! .env"),
+                          ("tar c letters with no mode", "tar " + "c" * (n - 20) + "1 .env"),
+                          ("secret names before no pipe", "cat" + " a.env" * (n // 6)),
+                          ("curl words before the metadata address", "curl" + " a" * (n // 2) + " 169.254.169.254")):
             self.assertLess(took(cmd), limit, name)
 
     def test_short_runs_of_redirects_after_a_reader(self):
