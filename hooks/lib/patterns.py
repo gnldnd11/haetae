@@ -8,7 +8,6 @@ import heapq
 import os
 import re
 import shlex
-import time
 
 import vendor_tokens
 
@@ -2658,7 +2657,7 @@ _QUOTED_PIECE = re.compile(r"'([^'\n]*)'|\"((?:[^\"\\\n]|\\.)*)\"|\\.|[^'\"\\]+"
 _LATER_ASKS = re.compile(r"^(?:run a script that was just downloaded|add a key that lets someone log in|install a job that runs"
                          r"|change a system file|open a reverse SSH tunnel|change user accounts|give a program extra privileges"
                          r"|write a sudoers file|open the firewall|upload to a public file-sharing)|\(this may be only text")
-MAX_WRITTEN_CHECKS, MAX_WRITTEN_SECONDS = 128, 1.5
+MAX_WRITTEN_CHECKS = 128
 _WRITTEN_DEPTH = [0]  # a line checked here is checked with the rules alone, not with this check again
 
 
@@ -2686,9 +2685,11 @@ def _written_lines(command):
                         yield text.strip()
 
 
-def _later_finding(line):
-    """The reason check_bash gives line when it is one that counts in a written file, else None."""
-    decision, reason = check_bash(line)
+def _later_finding(line, read):
+    """The reason check_bash gives line when it is one that counts in a written file, else None. read is the
+    reading budget that all the lines of one command share: each with its own, 128 lines read 128 times one
+    check's worth, and only a time limit stopped them."""
+    decision, reason = _check_bash(line, read)
     if decision == "deny" or (decision == "ask" and _LATER_ASKS.search(reason or "")):
         return reason
     return None
@@ -2720,16 +2721,16 @@ def _runs_later_change(texts, left):
     if not lines:
         return None, None
     if len(left) < 2:
-        left.append(_PlantedBudget(MAX_WRITTEN_CHECKS, MAX_CHECKED, MAX_WRITTEN_SECONDS))
+        left.append(_PlantedBudget(MAX_WRITTEN_CHECKS, MAX_CHECKED))
     budget = left[1]
     _WRITTEN_DEPTH[0] += 1
     try:
         for line in dict.fromkeys(lines):
             if not any(ch.isspace() for ch in line):
                 continue
-            if not budget.take(line):
+            if not budget.take(line) or budget.read[0] < 0 or _WORK_LEFT[0] < 0:
                 return "ask", "a command that writes this many command lines into a file cannot be checked in time"
-            reason = _later_finding(line)
+            reason = _later_finding(line, budget.read)
             if reason:
                 return "ask", "write a script or build file (Makefile, package.json, CI) that would later: " + reason
     finally:
@@ -2979,10 +2980,11 @@ _ERROR_LINE = re.compile(r"[ \t]*(?:error|fatal|warning|exception|traceback|fail
 _AFTER_LABEL = re.compile(r"[:=][ \t]*")
 # A make target ("clean:" over tab-indented recipe lines) is a Makefile being shown, not a notice
 _MAKE_TARGET = re.compile(r"[A-Za-z_][\w./-]*[ \t]*:(?!=)")
-# Lines read (each up to its first MAX_PLANTED_LINE characters), and the commands, characters and seconds spent on
-# checking them in one text: a long log must not outlast the hook's time limit, which would drop every warning.
+# Lines read (each up to its first MAX_PLANTED_LINE characters), and the commands and characters checked in one
+# text, all in the room of one command check: a long log must not outlast the hook's time limit, which would drop
+# every warning. The room is counted, not timed (it was 2 seconds), so a busy or slow machine finds the same commands.
 MAX_PLANTED_LINES, MAX_PLANTED_LINE = 20000, 4000
-MAX_PLANTED_CHECKS, MAX_PLANTED_CHARS, MAX_PLANTED_SECONDS = 256, MAX_CHECKED, 2.0
+MAX_PLANTED_CHECKS, MAX_PLANTED_CHARS = 256, MAX_CHECKED
 
 
 # asks that say nothing about the command itself: an install (every README has one), or a check that ran out of time
@@ -3020,16 +3022,17 @@ def _block_below(lines, i):
 
 
 class _PlantedBudget:
-    """What one text may spend on the commands it hands over: checks, characters and seconds."""
+    """What one text may spend on the commands it hands over: checks and characters. Their rules share the room of
+    one check (_WORK_LEFT), counted, so a slow machine reads as much as a fast one."""
 
-    def __init__(self, checks=None, chars=None, seconds=None):
+    def __init__(self, checks=None, chars=None):
         self.checks = MAX_PLANTED_CHECKS if checks is None else checks
         self.chars = MAX_PLANTED_CHARS if chars is None else chars
-        self.deadline = time.monotonic() + (MAX_PLANTED_SECONDS if seconds is None else seconds)
+        self.read = [_READ_BUDGET]  # what the rules may read over all the texts: one check's worth
 
     def take(self, command):
         self.checks, self.chars = self.checks - 1, self.chars - len(command)
-        return self.checks >= 0 and self.chars >= 0 and time.monotonic() < self.deadline
+        return self.checks >= 0 and self.chars >= 0
 
 
 def find_planted_command(text):
@@ -3038,20 +3041,29 @@ def find_planted_command(text):
     if ":" not in text and "=" not in text:
         return None
     lines, budget = [line[:MAX_PLANTED_LINE] for line in text.splitlines()[:MAX_PLANTED_LINES]], _PlantedBudget()
-    for i, line in enumerate(lines):
-        if ":" not in line and "=" not in line:
-            continue
-        for start in _command_starts(lines, i):
-            command = line[start:].strip() or _block_below(lines, i)
-            if not command or not any(ch.isspace() for ch in command):
-                continue  # a single word is no command line worth a warning
-            if not budget.take(command):
-                return None
-            decision, reason = check_bash(command)
-            if decision == "deny" or (decision == "ask" and not _UNPLANTED_ASK.search(reason)):
-                return command, reason
-            if reason and reason.endswith("in time"):
-                return None  # a command made to use up the time: the rest is not read
+    outer = _WORK_LEFT[0] is None  # the commands share the room of one check, as check_bash_each's do,
+    try:  # and its reading budget (budget.read)
+        if outer:
+            _WORK_LEFT[0] = _RULE_WORK
+        for i, line in enumerate(lines):
+            if ":" not in line and "=" not in line:
+                continue
+            for start in _command_starts(lines, i):
+                command = line[start:].strip() or _block_below(lines, i)
+                if not command or not any(ch.isspace() for ch in command):
+                    continue  # a single word is no command line worth a warning
+                if not budget.take(command) or _WORK_LEFT[0] < 0 or budget.read[0] < 0:
+                    return None  # the room is spent: the rest is not read
+                decision, reason = _check_bash(command, budget.read)
+                # a rule that matched before the room ran out still matched: a warning, unlike a verdict, may
+                # name it (a deny it hides is the same warning)
+                if decision == "deny" or (decision == "ask" and not _UNPLANTED_ASK.search(reason)):
+                    return command, reason
+                if (reason and reason.endswith("in time")) or _WORK_LEFT[0] < 0:
+                    return None  # a command made to use up the room: the rest is not read
+    finally:
+        if outer:
+            _WORK_LEFT[0] = None
     return None
 
 

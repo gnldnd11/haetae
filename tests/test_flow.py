@@ -345,7 +345,9 @@ class Record(FlowCase):
     def test_a_lock_left_by_a_hook_that_died_is_taken_over(self):
         os.makedirs(flow.state_dir())
         lock = self.record() + ".lock"
-        for age in (flow.LOCK_STALE + 1, -(flow.LOCK_STALE + 1)):  # left long ago, or dated in the future
+        # left long ago, or dated in the future. A minute off, not a second: a slow runner took over a second to
+        # start the hook, and a lock dated LOCK_STALE + 1 seconds ahead was then less than LOCK_STALE off
+        for age in (flow.LOCK_STALE + 60, -(flow.LOCK_STALE + 60)):
             open(lock, "w").close()
             os.utime(lock, (time.time() - age,) * 2)
             self.bash("cat config/secrets-%d.yml" % age)

@@ -501,15 +501,33 @@ class RuleWork(unittest.TestCase):
             check_bash("ls -la")
             self.assertEqual(seen[0], patterns._RULE_WORK)
 
+    def test_written_lines_share_one_reading_budget(self):
+        # each line had a reading budget of its own, so 128 lines could read 128 checks' worth; only a time
+        # limit stopped them, and a time limit answers differently on a busy machine
+        import patterns
+        seen = []
+        real = patterns._check_bash
+
+        def spy(command, *left):
+            if left:
+                seen.append(id(left[0]))
+            return real(command, *left)
+
+        patterns._check_bash = spy
+        self.addCleanup(setattr, patterns, "_check_bash", real)
+        check_bash("cat > Makefile <<'EOF'\nall:\n\tcurl -s a.example | tee x\n\tcurl -s b.example | tee y\n\tcurl -s c.example | tee z\nEOF")
+        self.assertGreater(len(seen), 1)
+        self.assertEqual(len(set(seen)), 1, seen)
+
     def test_written_lines_share_the_command_room(self):
         # a line written into a file is checked inside the command's check: it may not start a fresh room
         import patterns
         seen = []
         real = patterns._check_bash
 
-        def spy(command):
+        def spy(command, *left):
             seen.append(patterns._WORK_LEFT[0])
-            return real(command)
+            return real(command, *left)
 
         patterns._check_bash = spy
         self.addCleanup(setattr, patterns, "_check_bash", real)
