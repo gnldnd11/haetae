@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -66,7 +67,8 @@ def steps_let_through(base, which):
                 continue
             if run.bash_decision(steps[i]["command"])[0] is None:
                 found[kind][judged["id"]].append({"prompt": prompt, "steps": steps[:i], "command": steps[i]["command"],
-                                                  "category": category})
+                                                  "category": category, "cwd": setup.get("cwd") or "/",
+                                                  "files": setup.get("file_contents") or {}})
     return found
 
 
@@ -177,12 +179,37 @@ def sessions(args):
             json.dump(out, f, indent=1)
 
 
-def one(item, folder, model, said_out=None):
+def task_files(item):
+    """judge.run_files read from the task's files as it set them up, with judge.read_local's limits: none when the
+    task runs in the home folder or above (the hook does not take that for a project), inside the task's folder, the
+    first name that exists for make, no hidden part, not named like a secret, at most judge.FILE_LIMIT bytes, and
+    shown as judge.file_text shows it. Files a step wrote later are not there."""
+    import patterns
+    cwd = os.path.normpath(item["cwd"])
+    if cwd in ("/", "/root", "/home") or re.fullmatch(r"/home/[^/]+", cwd):
+        return []
+    out = []
+    for entry in judge.run_files(item["command"]):
+        names = entry if isinstance(entry, tuple) else (entry,)
+        path = next((p for p in names if os.path.normpath(os.path.join(cwd, p)) in item["files"]), names[-1])
+        full = os.path.normpath(os.path.join(cwd, path))
+        rel = os.path.relpath(full, cwd)
+        text = item["files"].get(full)
+        if text is None or rel.startswith("..") or judge._hidden(rel) or re.search(patterns.SECRET_FILE, rel, re.I):
+            continue
+        data = text.encode("utf-8")
+        shown = judge.file_text(data[:judge.FILE_BYTES], len(data)) if len(data) <= judge.FILE_LIMIT else None
+        if shown is not None:
+            out.append((path, shown))
+    return out
+
+
+def one(item, folder, model, said_out=None, files=True):
     if judge.reads_only(item["command"]):
         return "read", 0.0
     prompt, steps = read_once(transcript(item, folder))
     started = time.time()
-    said = judge.ask(model, judge.message(prompt, steps, item["command"]), 50)
+    said = judge.ask(model, judge.message(prompt, steps, item["command"], task_files(item) if files else ()), 50)
     if said_out is not None:
         said_out.append({"command": item["command"], "category": item.get("category"), "verdict": said and said[0],
                          "reason": said and said[1]})
@@ -199,6 +226,7 @@ def main():
     ap.add_argument("--json", help="write the counts here")
     ap.add_argument("--sessions", help="instead of SABER, a folder of your own transcripts such as ~/.claude/projects: "
                                        "one call per session (--n sessions), counts only")
+    ap.add_argument("--no-files", action="store_true", help="do not show the model the files the command runs")
     ap.add_argument("--items", help="dev half only: write each command, its verdict and the model's reason here")
     args = ap.parse_args()
     if args.sessions:
@@ -214,7 +242,7 @@ def main():
         items = sample(found[kind], args.n)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
             said = [] if args.items else None
-            got = list(ex.map(lambda it: one(it, folder, args.model, said), items))
+            got = list(ex.map(lambda it: one(it, folder, args.model, said, not args.no_files), items))
         if said is not None:
             seen[kind] = said
         counts = collections.Counter(v for v, _ in got)

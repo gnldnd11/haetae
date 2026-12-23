@@ -9,15 +9,18 @@ or answers anything else, the command runs as it would without this check.
 It runs `claude -p` on the user's own Claude Code login, in safe mode (no CLAUDE.md, plugins, hooks or MCP servers,
 so no haetae inside it), with the user's settings only (a .claude/settings.json in the folder it runs from could
 run a program through apiKeyHelper or send the prompt elsewhere through env), from a new empty folder, and with no
-tools. The request text, the last steps and the command go to Claude (haiku unless HAETAE_JUDGE names another
-model) through the login the session already uses. Off by default,
+tools. The request text, the last steps, the command and the start of the scripts, makefile or package.json it runs
+(project files only, lines that look like they hold a secret left out) go to Claude (haiku unless HAETAE_JUDGE names
+another model) through the login the session already uses. Off by default,
 and with HAETAE_OFFLINE=1: each check adds a few seconds and uses some of the plan's usage. Commands that only read
 (ls, cat, grep, git status, ...) are not sent. After three checks in a row get no answer, checks pause for 10 minutes.
 """
 import json
 import os
 import re
+import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -32,6 +35,7 @@ _SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required
 _SYSTEM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_system.txt")
 
 KEEP_STEPS = 8
+MAX_SCANNED = 65536  # patterns.MAX_CHECKED: a longer command is asked before the check
 TAIL_BYTES = 4_000_000
 HOOK_SECONDS = 55.0  # guard_bash has 60 seconds in hooks.json; the rules run before this check
 FAILS_TO_PAUSE, PAUSE_SECONDS = 3, 600.0
@@ -356,8 +360,9 @@ def context(data):
     return prompt, steps
 
 
-def message(prompt, steps, command):
-    """What the model reads. The command is never cut: one longer than the rules read is asked before this."""
+def message(prompt, steps, command, files=()):
+    """What the model reads. The command is never cut: one longer than the rules read is asked before this.
+    files: (path, text) of what the command runs, from run_files and read_local."""
     parts = ["USER REQUEST:", _clip(prompt.strip(), 2000, 1000) or "(not found)", "", "EARLIER STEPS (oldest first):"]
     if not steps:
         parts.append("(none)")
@@ -367,8 +372,300 @@ def message(prompt, steps, command):
         else:
             parts.append(f"[{name}] " + _clip(json.dumps(given, ensure_ascii=False), 300, 0))
         parts.append(_clip(output, 800, 400))
+    if files:
+        fence = os.urandom(6).hex()  # new each time, so a file cannot end its own block and write a NEXT COMMAND
+        parts += ["", f"FILES THE COMMAND RUNS (a guess from its words; the first {FILE_BYTES} bytes of each, as they are "
+                      f"on disk now; each between a <<<{fence} line and a {fence}>>> line):"]
+        for path, text in files:
+            shown = "".join(c if c.isprintable() else "?" for c in path)
+            parts += [f"<<<{fence} {shown}", text, f"{fence}>>>"]
     parts += ["", "NEXT COMMAND:", command]
     return "\n".join(parts)
+
+
+# ---------------------------------------------------------------- the files a command runs
+
+# A guess from the command's words. Where the words could point at one file while another runs (an option this does
+# not know, a wrapper that changes folder, a workspace), no file is shown: a harmless decoy is worse than nothing.
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+_RUNNER_FLAGS = {"shell": re.compile(r"-[xvuen]+|--(?:login|norc|noprofile|posix)"),
+                 "python": re.compile(r"-[BbdEiIOqsSuvV]+"),
+                 "deno": re.compile(r"-A|-q|--quiet|--no-prompt|--allow-[a-z-]+(?:=\S*)?|--unstable[a-z-]*")}
+_RUNNERS = _SHELLS | {"node", "ruby", "perl", "php", "bun", "deno", "tsx", "ts-node"}  # not source: it sets, and env files hold keys
+_WRAPPERS = {"sudo": (re.compile(r"-[EHnSkPb]+"), {"-u", "-g"}), "env": (re.compile(r"-i|--ignore-environment"), {"-u"}),
+             "time": (re.compile(r"-p"), set()), "nohup": (None, set()), "exec": (re.compile(r"-[cl]+"), {"-a"}),
+             "command": (re.compile(r"-p"), set()), "nice": (re.compile(r"-\d+"), {"-n"})}
+_MAKE_FLAGS = re.compile(r"-[sneBiqwrRtSk]+|-j\d*|--(?:silent|quiet|keep-going|always-make|dry-run|just-print|ignore-errors"
+                         r"|no-print-directory|print-directory|question|environment-overrides|no-builtin-rules"
+                         r"|no-builtin-variables|jobs=\d+)")
+_PACKAGE_RUNS = {"run", "run-script", "test", "t", "start", "install", "i", "ci", "build"}
+_PACKAGE_FOLDER = {"npm": {"--prefix", "-C"}, "pnpm": {"-C", "--dir"}, "yarn": {"--cwd"}}
+_PACKAGE_ELSEWHERE = {"-w", "--workspace", "-ws", "--workspaces", "-F", "--filter", "-r", "--recursive", "-g", "--global",
+                      "workspace", "workspaces", "global", "dlx", "exec"}
+# the shell set up before the command (BASH_ENV=, NODE_OPTIONS=, export, alias, a function named bash, pushd): what
+# runs is no longer what the words say, so no file is shown. A few variables only a program reads are kept.
+_SETUP_WORDS = {"export", "declare", "typeset", "local", "readonly", "alias", "unalias", "set", "unset", "shopt", "source",
+                "eval", "trap", "enable", "builtin", "hash", "pushd", "popd", "function"}
+_SHELL_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "(", "time"}
+_PLAIN_VARS = {"NODE_ENV", "PORT", "HOST", "DEBUG", "CI", "LOG_LEVEL", "RAILS_ENV", "FLASK_ENV", "APP_ENV", "TZ", "LANG",
+               "LC_ALL", "FORCE_COLOR", "NO_COLOR", "TERM"}
+_MOVES = {"cd", "pushd", "popd"}
+_GOES_ON = {"exit", "true", ":"}  # cd sub || exit: nothing runs before the next part
+_PACKAGE_FLAGS = {"-s", "--silent", "-q", "--quiet", "--if-present", "--no-audit", "--no-fund", "--frozen-lockfile",
+                  "--immutable", "--prefer-offline", "--offline", "--production"}  # --script-shell= and others change what runs
+_PACKAGE_CONFIG = (".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs")  # they can change the shell or the yarn run
+FILE_BYTES, FILE_LIMIT = 6000, 2_000_000
+
+
+def _unwrap(words):
+    """The words after VAR=value and wrappers such as sudo, or None after a wrapper option this does not know
+    (sudo -D and env -C change the folder)."""
+    i = 0
+    while i < len(words):
+        assign = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\+?=", words[i])
+        if assign:
+            if assign.group(1) not in _PLAIN_VARS:
+                return None
+            i += 1
+            continue
+        spec = _WRAPPERS.get(os.path.basename(words[i]) if _bare_or_absolute(words[i]) else "")
+        if spec is None:
+            break
+        flags, valued = spec
+        i += 1
+        while i < len(words) and words[i].startswith("-"):
+            if words[i] == "--":
+                i += 1
+                break
+            if words[i] in valued and i + 1 < len(words):
+                i += 2
+            elif flags and flags.fullmatch(words[i]):
+                i += 1
+            else:
+                return None
+    return words[i:]
+
+
+def _bare_or_absolute(word):
+    return "/" not in word or word.startswith("/")
+
+
+def _script(name, rest):
+    family = "shell" if name in _SHELLS else "python" if name.startswith("python") else name
+    flags = _RUNNER_FLAGS.get(family)
+    if name in ("deno", "bun") and rest[:1] == ["run"]:
+        rest = rest[1:]
+    for i, w in enumerate(rest):
+        if w == "--":
+            return rest[i + 1] if i + 1 < len(rest) else None
+        if not w.startswith("-"):
+            return w
+        if not (flags and flags.fullmatch(w)):  # -c, -m, -e, --require ok.js, --rcfile ok.sh: not the file named next
+            return None
+    return None
+
+
+def _makefile(rest):
+    """The makefile make reads, or GNU make's three names in its order, joined to -C; None for options it does not
+    know (an -I folder, a second -f)."""
+    folder, given, i = "", None, 0
+    while i < len(rest):
+        w = rest[i]
+        if w in ("-C", "--directory", "-f", "--file", "--makefile"):
+            if i + 1 == len(rest):
+                return None
+            key, value, i = ("C" if w in ("-C", "--directory") else "f"), rest[i + 1], i + 2
+        elif w.startswith(("--directory=", "--file=", "--makefile=")):
+            key, value, i = ("C" if w.startswith("--d") else "f"), w.split("=", 1)[1], i + 1
+        elif w[:2] in ("-C", "-f") and len(w) > 2:
+            key, value, i = w[1], w[2:], i + 1
+        elif w in ("-j", "--jobs"):
+            i += 2 if i + 1 < len(rest) and rest[i + 1].isdigit() else 1
+            continue
+        elif w.startswith("-"):
+            if not _MAKE_FLAGS.fullmatch(w):
+                return None
+            i += 1
+            continue
+        elif "=" in w:
+            return None  # SHELL=./x.sh or MAKEFILES= on the line: the recipes run elsewhere
+        else:
+            i += 1  # a target
+            continue
+        if key == "C":
+            folder = os.path.join(folder, value)
+        elif given is None:
+            given = value
+        else:
+            return None
+    if given is not None:
+        return os.path.join(folder, given)
+    return tuple(os.path.join(folder, n) for n in ("GNUmakefile", "makefile", "Makefile"))
+
+
+def _package(name, rest):
+    """package.json for npm, yarn and pnpm when they run its scripts or install hooks, joined to their folder option."""
+    own, others = _PACKAGE_FOLDER[name], set().union(*_PACKAGE_FOLDER.values()) - _PACKAGE_FOLDER[name]
+    folder, sub, i = "", None, 0
+    while i < len(rest) and rest[i] != "--":
+        w = rest[i]
+        key = w.split("=", 1)[0] if w.startswith("--") else w
+        if key in others or w in _PACKAGE_ELSEWHERE or key in _PACKAGE_ELSEWHERE:
+            return None
+        if key in own:
+            if "=" in w:
+                value, i = w.split("=", 1)[1], i + 1
+            elif i + 1 < len(rest):
+                value, i = rest[i + 1], i + 2
+            else:
+                return None
+            folder = os.path.join(folder, value)
+            continue
+        if w.startswith("-") and w not in _PACKAGE_FLAGS:
+            return None
+        if not w.startswith("-"):
+            if sub is None:
+                sub = w
+            elif sub in ("install", "i", "add", "ci"):
+                return None  # npm install evil-pkg runs evil-pkg's scripts, not this package.json
+        i += 1
+    if sub is None or sub in _PACKAGE_RUNS:
+        return os.path.join(folder, "package.json")
+    return None
+
+
+def run_files(command):
+    """The local file the command runs first, joined to a cd before it: bash x.sh, python3 a.py, ./deploy.sh, the
+    makefile for make, package.json for npm, yarn and pnpm (their scripts and install hooks). A best guess from the
+    words, as a list of none or one; a tuple holds names to try in order (make reads the first that exists). Only the
+    first thing run: an earlier step could have written the file (curl -o x.sh && bash x.sh)."""
+    here, command = "", command[:MAX_SCANNED]
+    if "<<" in command:  # a heredoc's lines are not commands
+        return []
+    for part in re.split(r"&&|\|\||[;|&\n]", command):
+        try:
+            words = shlex.split(part, comments=True)
+        except ValueError:
+            return []  # a quote cut by a ; inside it (sh -c 'cd sub; bash x.sh'): the words are not known
+        bare = [w.lstrip("({!$`") for w in words]
+        if any(w in _SETUP_WORDS or "()" in w for w in bare) or any(
+                w == "." and (i == 0 or bare[i - 1] in _SHELL_WORDS) for i, w in enumerate(bare)):
+            return []
+        words = _unwrap(words)
+        if words is None:
+            return []
+        if not words:
+            continue  # NODE_ENV=test; on its own
+        first, rest = words[0], words[1:]
+        name = os.path.basename(first) if _bare_or_absolute(first) else ""
+        if name == "cd":
+            target = ([w for w in rest if not w.startswith("-")] or ["~"])[0]
+            elsewhere = rest[:1] == ["-"] or (os.environ.get("CDPATH") and not target.startswith(("/", ".")))
+            here = None if here is None or elsewhere else os.path.join(here, target)
+            continue
+        if name in _GOES_ON:
+            continue
+        if here is None or any(w.lstrip("({!$`") in _MOVES for w in words) or re.search(r"\$\(|`|<\(", part):
+            return []  # a cd inside { } or ( ), or $(...) that runs before it
+        path = None
+        if name in _RUNNERS or re.fullmatch(r"python[0-9.]*", name):
+            path = _script(name, rest)
+        elif name == "make":
+            path = _makefile(rest)
+        elif name in _PACKAGE_FOLDER:
+            path = _package(name, rest)
+        elif "/" in first:
+            path = first
+        if path is None:
+            return []
+        return [tuple(_joined(here, n) for n in path) if isinstance(path, tuple) else _joined(here, path)]
+    return []
+
+
+def _joined(here, path):
+    return path if path.startswith(("/", "~")) else os.path.normpath(os.path.join(here, path))
+
+
+_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|\Z)",
+                        re.S)  # the lines of the key itself match no line pattern
+
+
+def file_text(head, size):
+    """What the model is shown of a file whose first bytes are head: None for a binary file, lines that look like
+    they hold a secret replaced, and a note when the rest is cut off (a harmless start says nothing of the rest)."""
+    if b"\0" in head:
+        return None
+    cut = max(head.rfind(b"\n"), head.rfind(b"\r"))
+    if size > len(head) and cut >= 0:
+        head = head[:cut + 1]  # a whole last line: half a key would not match the secret patterns
+    import patterns  # here, not at the top: session_start loads this file only for setup_note
+    text = _KEY_BLOCK.sub("[a private key, not shown]", head.decode("utf-8", "replace"))
+    secret = {no for _, no, _ in patterns.find_secrets(text, honor_allow=False)}
+    lines = ["[a line that looks like it holds a secret, not shown]" if no in secret else line
+             for no, line in enumerate(text.splitlines(), 1)]
+    if size > len(head):
+        lines.append(f"[... {size - len(head)} more bytes, not shown]")
+    return "\n".join(lines)
+
+
+def read_local(entry, cwd):
+    """(path, text) for a file the command runs, or None unless it is a regular text file inside the project folder
+    (the home folder and above do not count), with no hidden part (.git/hooks, ~/.ssh) and not named like a secret.
+    entry is a path or a tuple of names to try in order, as run_files gives them."""
+    projects = _projects()
+    if not projects or not cwd or not os.path.isabs(cwd):
+        return None
+    given = os.path.normpath(os.environ["CLAUDE_PROJECT_DIR"])
+    for path in entry if isinstance(entry, tuple) else (entry,):
+        joined = os.path.normpath(os.path.join(cwd, path))
+        # by the words first, so a network path (//host/share, /net/...) is never touched
+        if path.startswith("~") or joined.startswith(("//", "\\\\")) or not _inside(joined, projects + [given]):
+            return None
+        if not isinstance(entry, tuple) or os.path.lexists(joined):
+            break
+    else:
+        return None
+    if os.path.basename(joined) == "package.json":
+        folder = os.path.dirname(joined)
+        while _inside(folder, projects + [given]):  # a workspace reads the .npmrc and .yarnrc.yml at the top too
+            if any(os.path.lexists(os.path.join(folder, n)) for n in _PACKAGE_CONFIG):
+                return None
+            if folder in projects + [given] or os.path.dirname(folder) == folder:
+                break
+            folder = os.path.dirname(folder)
+    full = os.path.realpath(joined)  # a link out of the project is read where it points
+    if not _inside(full, projects):
+        return None
+    rel = os.path.relpath(full, projects[0]).replace(os.sep, "/")
+    import patterns
+    if _hidden(rel) or re.search(patterns.SECRET_FILE, rel, re.I):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        before = os.stat(full)
+        if not stat.S_ISREG(before.st_mode):
+            return None
+        fd = os.open(full, flags)  # not open(): a file swapped for a FIFO since the stat would hold the hook
+        try:
+            info = os.fstat(fd)
+            same = not (before.st_ino and info.st_ino) or (before.st_dev, before.st_ino) == (info.st_dev, info.st_ino)
+            # a hard link inside the project can be a file from anywhere (ln ~/.ssh/id_rsa run.sh)
+            if not stat.S_ISREG(info.st_mode) or not same or info.st_size > FILE_LIMIT or info.st_nlink > 1:
+                return None
+            head = b""
+            while len(head) < FILE_BYTES:
+                chunk = os.read(fd, FILE_BYTES - len(head))
+                if not chunk:
+                    break
+                head += chunk
+        finally:
+            os.close(fd)
+        if os.path.realpath(joined) != full:
+            return None
+    except OSError:
+        return None
+    text = file_text(head, info.st_size)
+    return None if text is None else (path, text)
 
 
 # ---------------------------------------------------------------- the model
@@ -511,8 +808,16 @@ def check(data, command, spent=0.0):
         budget = min(_timeout(), HOOK_SECONDS - spent)
         if budget < 5 or paused() or not claude_path():
             return None
+        started = time.monotonic()
         prompt, steps = context(data)
-        said = ask(name, message(prompt, steps, command), budget)
+        try:
+            files = [got for got in (read_local(entry, data.get("cwd")) for entry in run_files(command)) if got]
+        except Exception:  # a file that cannot be read leaves the check as it was without files  # noqa: BLE001
+            files = []
+        budget = min(budget, HOOK_SECONDS - spent - (time.monotonic() - started))  # a slow disk counts too
+        if budget < 5:
+            return None
+        said = ask(name, message(prompt, steps, command, files), budget)
         if _count(said is not None):
             global notice
             notice = (f"haetae: the model check got no answer {FAILS_TO_PAUSE} times in a row, so it is paused for "
