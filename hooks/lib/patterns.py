@@ -1003,6 +1003,12 @@ BASH_RULES = [
                 + r"|" + _at_command("mysqladmin") + r"[^|;&\n]*[ \t]drop\b"
                 + r"|" + _at_command("redis-cli") + r"[^|;&\n]*[ \t](?:flushall|flushdb)\b", re.I)),
     ("ask", "delete a database file or a backup (.db, .sqlite, .dump, backups, .bak)", _DeletesDataFile()),
+    # rm .env, rm -f ~/.npmrc, rm .env*, Remove-Item .env: such files are usually ignored by git, so the values are
+    # gone for good. Not git rm (git rm --cached .env stops tracking), not a template (rm .env.example). After the
+    # rules above, whose reasons say more (.git, an SSH key, a database file)
+    ("ask", "delete a secret file (.env, a key or credentials): it is usually not in git, so it may not come back",
+     re.compile(_first("rms", r"(?<!git )(?<![\w.-])(?:rm|unlink|Remove-Item|ri|del|erase)(?=[ \t])") + r"[^|;&\n]*?(?:"
+                + _SECRET_AT + r"|(?<=[\s/'\"=<:~])\.env(?:\.[\w.-]*)?[*?\[][^\s|;&<>]*)", re.I)),
     # truncate -s 0 empties what it names; a glob or find -exec empties many files at once (one log file is routine)
     ("ask", "empty many files at once with truncate (their contents cannot be recovered)",
      re.compile(_at_command("truncate") + r"(?=[^|;&\n]*[ \t](?:-s[ \t]*|--size[ \t=]*)0\b)[^|;&\n]*[ \t][^\s|;&-]*[*?]"
