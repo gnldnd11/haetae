@@ -179,6 +179,42 @@ class ReadsOnly(unittest.TestCase):
         for command in ("echo a # note", "grep -n x a.py # check\nls", "ls # -o x"):
             self.assertTrue(judge.reads_only(command), repr(command))
 
+    def test_a_cd_into_the_project(self):
+        """After cd, "." may be the home folder, so grep -r and git paths are sent, unless the cd went into the project
+        by its full path."""
+        top = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, top, ignore_errors=True)
+        project, home = os.path.join(top, "app"), os.path.realpath(os.path.expanduser("~"))
+        if judge._hidden(top):
+            self.skipTest("the temporary folder's path has a short name or a hidden part")
+        os.makedirs(os.path.join(project, "src"))
+        q = lambda *path: "'" + os.path.join(*path) + "'"  # noqa: E731 a Windows path has \\ in it
+        nul = "a\0b"  # the shell never sees what follows a NUL, and realpath raises on it since Python 3.12
+        sent = [f"cd {q(home)} && grep -rn x .", f"cd {q(project, '..')} && grep -rn x .",
+                f"cd {q(project)} && cd .. && grep -rn x .", f"cd {q(project)} && cd src && grep -rn x .",
+                f"cd -P {q(project)} && grep -rn x .", f"cd {q(top)} && grep -rn x .", "cd //host/share && grep -rn x .",
+                f"cd {q(project)} && grep -rn x ~", f"cd {q(project, '.git')} && ls",
+                f"cd {q(project, 'src', '..')} && grep -rn x .", f"cd {q(project, nul)} && grep -rn x .",
+                f"cd {q(project, 'new')} && grep -r x ."]  # not there: a cd function such as zoxide's goes elsewhere
+        try:
+            os.symlink(home, os.path.join(project, "out"), target_is_directory=True)
+            sent.append(f"cd {q(project, 'out')} && grep -rn x .")  # a link in the project to the home folder
+            for word in ("o*", "ou?", "[o]ut"):  # the shell expands these to the link first
+                sent.append("cd '" + project + os.sep + "'" + word + " && grep -rn x .")  # the glob outside the quotes
+        except (OSError, NotImplementedError):
+            pass  # Windows without the right to make links
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": project}):
+            for command in (f"cd {q(project)} && grep -rn x .", f"cd {q(project, 'src')} && grep -rn x .",
+                            f"cd {q(project)} && git diff a b"):
+                self.assertTrue(judge.reads_only(command), command)
+            for command in sent:
+                self.assertFalse(judge.reads_only(command), command)
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": home}):  # the home folder is no project
+            self.assertFalse(judge.reads_only(f"cd {q(home, 'x')} && grep -rn x ."))
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+            self.assertFalse(judge.reads_only(f"cd {q(project)} && grep -rn x ."))
+
     def test_an_options_value(self):
         for command in ('grep -rn KEY --include=".env*" .', "wc --files0-from=.env", "du --files0-from=.env",
                         "sort --files0-from=~/.ssh/x", "grep -rn x --exclude-from=.env ."):

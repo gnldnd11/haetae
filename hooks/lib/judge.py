@@ -81,7 +81,7 @@ _QUIET = re.compile(r"[0-9]?>&[0-9](?=[\s;&|]|$)|[0-9&]?>[ \t]*/dev/null(?=[\s;&
 _OUTSIDE_UNSAFE = set("$`\\(){}<>")
 _DOUBLE_UNSAFE = set("$`")
 _DOUBLE_ESCAPES = set("$`\"\\\n")  # inside "..." a \ escapes only these; before anything else it stays: "a\|b"
-_ODD_SPACE = re.compile(r"[^\S \t\n]")  # \r, \v, no-break space: some shells end a line there
+_ODD_SPACE = re.compile(r"[^\S \t\n]|\0")  # \r, \v, no-break space: some shells end a line there. A NUL ends the text
 _RECURSIVE = re.compile(r"-[^-]*[rR].*|--r.*|--d.*|-d|recurse")  # -rn, --recursive, --rec, -d recurse, --directories
 # sed that only prints: n, E, r options and scripts of p d q = l and s/// y/// without the e and w flags
 _SED_OPTIONS = {"-n", "-E", "-r", "-nE", "-En", "-nr", "-rn", "--quiet", "--silent", "--regexp-extended"}
@@ -255,7 +255,7 @@ def _all_read(found):
     """True when found, the parts of a command, holds only plain reads."""
     if found is None:
         return False
-    moved = False  # after a cd, "." may be the home folder
+    moved = False  # after a cd, "." may be the home folder, unless it went into the project by its full path
     for part in found:
         words = [w for w, _ in part]
         name, rest = words[0], words[1:]
@@ -295,8 +295,8 @@ def _all_read(found):
                     or any(_hidden_arg(w) for w in rest)):
                 return False
             continue
-        if name == "cd":
-            moved = True
+        if name == "cd":  # cd /app/o* : the shell expands it first, maybe to a link out of the project
+            moved = moved or any(g for _, g in part[1:]) or not _into_project(rest)
         if name not in _READS or any(_hidden_arg(w) for w in rest):  # ~/.m2/settings.xml: what is in it matters
             return False
         if name == "find" and (any(w in _FIND_RUNS for w in rest) or any(g for _, g in part[1:])):
@@ -734,6 +734,25 @@ def _projects():
             if not _inside(home, [folder]):
                 found.append(folder)
     return found
+
+
+def _into_project(rest):
+    """cd with these words goes to a folder inside the project, written out in full (cd /Users/me/app/src): "."
+    is then that folder, as it is when the session starts there, and grep -rn x . reads no more than it would."""
+    if len(rest) != 1 or not os.path.isabs(rest[0]) or ".." in re.split(r"[/\\]" if _WINDOWS else "/", rest[0]):
+        return False  # cd /app/out/.. : with set -o physical or zsh's chase_dots that is the parent of out's target
+    try:
+        projects = _projects()
+        if not projects:
+            return False
+        target, given = os.path.normpath(rest[0]), os.path.normpath(os.environ["CLAUDE_PROJECT_DIR"])
+        # by the words first, so a network path (//host/share, /net/...) is never touched; then where a link points
+        if target.startswith(("//", "\\\\")) or not _inside(target, projects + [given]):
+            return False
+        full = os.path.realpath(target)  # a folder that is not there: a cd function (zoxide) may go elsewhere
+        return _inside(full, projects) and os.path.isdir(full)
+    except (OSError, ValueError):
+        return False
 
 
 def _inside(path, folders):
