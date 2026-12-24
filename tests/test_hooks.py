@@ -728,7 +728,8 @@ class HookScripts(unittest.TestCase):
 
     def test_names_of_an_env_file_are_read_only_when_each_line_has_one(self):
         with tempfile.TemporaryDirectory() as root:
-            path = os.path.join(root, ".env")
+            root = root.replace("\\", "/")  # as Git Bash takes a Windows path: unquoted, C:\\Users is C:Users there
+            path = root + "/.env"
             for text, want in (("# a\nA=1\n\nexport B_C = x=y\n", None), ('A=1\nKEY="-----BEGIN\nMIIEabc\n-----END"\n', "ask")):
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(text)
