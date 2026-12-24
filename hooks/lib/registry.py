@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 TIMEOUT = 3
 MAX_PACKAGES = 8
 FEW_DOWNLOADS = 500  # per week
+WELL_KNOWN = 10_000  # downloads a week from which a clean package is installed without a question
 
 NPM_VERBS = re.compile(r"^(?:npm|pnpm|yarn|bun)$")
 SPEC_SPLIT = re.compile(r"(===|==|>=|<=|~=|!=|>|<)")
@@ -130,7 +131,7 @@ def lookup(eco, name, ver, fetch=_fetch):
     gets installed. Asking OSV about the bare name would also return malware advisories for
     single hijacked releases of well-known packages.
     """
-    info = {"exists": None, "weekly": None, "vulns": []}
+    info = {"exists": None, "weekly": None, "vulns": [], "checked": False}  # checked: OSV answered
     if eco == "npm":
         meta = "https://registry.npmjs.org/" + urllib.parse.quote(name, safe="@") + "/latest"
         stats = "https://api.npmjs.org/downloads/point/last-week/" + urllib.parse.quote(name, safe="@/")
@@ -150,6 +151,7 @@ def lookup(eco, name, ver, fetch=_fetch):
             code, d = fetch("https://api.osv.dev/v1/query",
                             json.dumps({"package": {"ecosystem": eco, "name": name}, "version": ver}).encode())
             if code == 200 and isinstance(d, dict):
+                info["checked"] = True
                 info["vulns"] = [v["id"] if v["id"].startswith("MAL-")
                                  else next((x for x in v.get("aliases") or [] if x.startswith("CVE-")), v["id"])
                                  for v in d.get("vulns") or []]
@@ -273,6 +275,103 @@ def added_in_manifest(filename, old, new):
     return [(eco, n, v) for n, v in sorted(names(new)) if n.lower() not in before][:MAX_PACKAGES]
 
 
+_LOOKED_UP = {}  # one hook run asks about a package once
+
+
+def _look_up_all(pkgs, fetch):
+    new = [p for p in dict.fromkeys(pkgs) if (p, fetch) not in _LOOKED_UP]
+    if new:
+        with ThreadPoolExecutor(len(new)) as ex:
+            for p, info in zip(new, ex.map(lambda p: lookup(*p, fetch=fetch), new)):
+                _LOOKED_UP[(p, fetch)] = info
+    return [_LOOKED_UP[(p, fetch)] for p in pkgs]
+
+
+def well_known(pkgs, folders, fetch=_fetch):
+    """True when every package is on the public registry, much used, and without a known vulnerability in the version
+    named, or in the latest when none is. folders: where the package manager reads its settings. Any answer missing
+    (offline, a private registry, a service down) is False."""
+    from hookio import folders_up
+    if (not pkgs or not folders or len(pkgs) > MAX_PACKAGES or os.environ.get("HAETAE_OFFLINE") == "1"
+            or private_registry_near([d for folder in folders for d in folders_up(folder)])):
+        return False
+    return all(i["exists"] and i["checked"] and not i["vulns"] and isinstance(i["weekly"], int) and i["weekly"] >= WELL_KNOWN
+               for i in _look_up_all(pkgs, fetch))
+
+
+_QUIET_FLAGS = {"-q", "-qq", "--quiet", "--silent", "-s", "-D", "--save-dev", "--dev", "-E", "--save-exact", "--save", "-S", "-U",
+                "--upgrade", "--no-audit", "--no-fund", "--ignore-scripts", "--no-cache-dir", "--disable-pip-version-check",
+                "--no-input", "-y", "--yes", "-g", "--global"}
+_INSTALLS = (("npm", ("npm", "pnpm", "yarn", "bun"), (("i",), ("install",), ("add",))),
+             ("PyPI", ("pip", "pip3", "pipx"), (("install",),)),
+             ("PyPI", ("uv",), (("add",), ("pip", "install"), ("tool", "install"))),
+             ("PyPI", ("poetry",), (("add",),)))
+
+
+# What may stand before an install: it cannot point the install at another registry, folder or program
+_BEFORE = re.compile(r"(?:(?:cd|ls|head|tail|grep|wc|pwd|true|which|mkdir|echo|printf|git[ \t]+status"
+                     r"|(?:npm|pnpm|yarn|bun)[ \t]+(?:run|test)|\S*python[0-9.]*[ \t]+-m[ \t]+venv)(?![\w.=/-])[^>`(]*"
+                     r"|(?!(?i:\w*(?:path|pip|npm|uv|yarn|bun|registry|index|node|home|xdg|config|proxy)))\w+=[^\s\"'`(]*)?")
+# A loop, a function or a command left running can change that after the first install and before the next
+_AGAIN = re.compile(r"(?<![\w./-])(?:for|while|until|select|function|coproc)(?![\w.=/-])|\([ \t]*\)|(?<!&)&(?!&)")
+_ONE_VERSION = {"npm": re.compile(r"(?:|latest|[~^]?\d[\w.+-]*)"), "PyPI": re.compile(r"(?:|\d[\w.+!-]*)")}
+_TO_NOWHERE = re.compile(r"(?<!\S)(?:2>&1|\d?>[ \t]*/dev/null)(?!\S)")
+
+
+def one_package(eco, word):
+    """(eco, name, version) when the word names a package and at most one version, else None: what a range or a tag
+    (django<3, react@next) installs is not what was looked up."""
+    got = (_npm_name if eco == "npm" else _pypi_name)(word)
+    if not got or not _ONE_VERSION[eco].fullmatch(got[1]) or (eco == "PyPI" and not got[1] and re.search(r"[<>=~!]", word)):
+        return None
+    return eco, got[0], "" if got[1] == "latest" else got[1].lstrip("~^")
+
+
+def plain_installs(command):
+    """(packages, folders) when each install in the command only names registry packages with ordinary options and
+    nothing before it can change where they come from, else (None, None). Stricter than parse_install: a word not
+    understood (a path, a URL, $x, another index) gives None."""
+    from patterns import QUIET_MAX, installs_aside, join_continued_lines, uncommented
+    from quiet import folder_after, pieces
+    nothing = (None, None)
+    if len(command) > QUIET_MAX:
+        return nothing
+    try:
+        command = _TO_NOWHERE.sub("", uncommented(join_continued_lines(command)))
+        out, folders = [], []
+        segments = pieces(command)
+        installs = [i for i, (_, segment) in enumerate(segments) if installs_aside(segment) != segment]
+        if not installs or _AGAIN.search(command):
+            return nothing
+        for i, (at, segment) in enumerate(segments[:installs[-1] + 1]):
+            if i not in installs:
+                if not _BEFORE.fullmatch(segment.strip()):
+                    return nothing
+                continue
+            words = shlex.split(segment)
+            tool = os.path.basename(words[0]) if words else ""
+            if tool.startswith("python") and words[1:3] == ["-m", "pip"]:
+                tool, words = "pip", words[2:]
+            eco, verb = next(((eco, v) for eco, tools, verbs in _INSTALLS if tool in tools for v in verbs
+                              if tuple(words[1:1 + len(v)]) == v), (None, ()))
+            folder = folder_after(command[:at])
+            if not eco or not folder:
+                return nothing
+            folders.append(folder)
+            rest = iter(words[1 + len(verb):])
+            for w in rest:
+                if w == "--python" and tool == "uv":
+                    next(rest, None)
+                elif w not in _QUIET_FLAGS:
+                    got = None if w.startswith("-") else one_package(eco, w)
+                    if not got:
+                        return nothing
+                    out.append(got)
+    except Exception:  # not read: the question is asked  # noqa: BLE001
+        return nothing
+    return (out, folders) if out else nothing
+
+
 def check(command, fetch=_fetch):
     """Return (notes, worst) for a shell command. worst is 'malicious', 'missing', 'risky' or None."""
     return check_packages(parse_install(command), fetch)
@@ -283,8 +382,7 @@ def check_packages(pkgs, fetch=_fetch):
         return [], None
     if not pkgs:
         return [], None
-    with ThreadPoolExecutor(len(pkgs)) as ex:
-        infos = list(ex.map(lambda p: lookup(*p, fetch=fetch), pkgs))
+    infos = _look_up_all(pkgs, fetch)
     notes, worst = [], None
     for (eco, name, ver), info in zip(pkgs, infos):
         label = (f"{name}=={ver}" if eco == "PyPI" else f"{name}@{ver}") if ver else name

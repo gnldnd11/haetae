@@ -6,6 +6,7 @@ A line that contains ALLOW_MARK is never reported.
 import bisect
 import heapq
 import os
+import posixpath
 import re
 import shlex
 
@@ -695,6 +696,9 @@ class _ReverseTunnel:
 
 
 # Shell commands. "deny" blocks the call. "ask" asks the user.
+# pip install -q -r requirements.txt, and nothing after it but options: it installs what a file of the project lists
+_PIP_QUIET_FILE = (r"(?:(?:-q+|--quiet|--no-cache-dir|--disable-pip-version-check)[ \t]+)+-r[ \t]+(?![\"']?\w+:)[^\s|;&<>]+"
+                   r"(?:[ \t]+(?:-q+|--quiet|--no-cache-dir|--disable-pip-version-check))*[ \t]*(?=$|[|;&\n)]|\d?>)")
 BASH_RULES = [
     ("deny", "pipe a download into a shell",
      re.compile(r"(?:^|(?<=[;&\n])|(?<=\|\|))(?=(?P<dl>(?:[^|;&\n]|\|(?!\|))*?" + _DL_WORD + r"))(?P=dl)"
@@ -773,7 +777,9 @@ BASH_RULES = [
     # is blanked before rules read it, so -c '...' is asked about whatever it sets. GIT_CONFIG_PARAMETERS
     # is git's own carrier for -c and always single-quoted, so setting it at all is asked about.
     ("ask", "define a git alias on the command line (it can run any command)",
-     re.compile(_first("ga", _GIT) + r"[^;&|\n]*?[ \t](?:(?-i:-c)[ \t]*|--config-env[ \t=]+)(?:[\"']?alias\.[^\s=|;&]+=|''(?=[ \t]))"
+     re.compile(_first("ga", _GIT) + r"(?:[^;&|\n]*?[ \t](?:(?-i:-c)[ \t]*|--config-env[ \t=]+)[\"']?alias\.[^\s=|;&]+="
+                # quoted text is blank here: git -c '' x sets something unread, and git grep -c '' only counts
+                r"|(?!(?:[ \t]+(?:(?-i:-C)[ \t]+[^\s;&|]+|--no-pager))*[ \t]+grep[ \t])[^;&|\n]*?[ \t](?:(?-i:-c)[ \t]*|--config-env[ \t=]+)''(?=[ \t]))"
                 r"|\bGIT_CONFIG_KEY_\d+=(?:[\"']?alias\.|''(?=[ \t]))"
                 r"|" + _first("gp", r"\bGIT_CONFIG_PARAMETERS=[^\s|;&]"), re.I)),
     # Settings that make git run a program: the ssh it connects with, a filesystem monitor, an external diff,
@@ -845,7 +851,7 @@ BASH_RULES = [
                 r"|stash\s+(?:drop|clear)\b)")),
     # npm i -D x and yarn add --dev x install as surely as npm i x: options are passed over, and with them the value of
     # those that take one (npm install --prefix web installs no new package)
-    ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(_NPM_INSTALL + r"|\bpip3?\s+install(?![ \t]+(?:--version|--help|-h|--dry-run)(?=[\s;&|)]|$))\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b)[^\s]|\bpipx\s+install\s+[^\s-]|\buv\s+(?:add|pip\s+install|tool\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
+    ("ask", "install a package (check the name, maintainer and CVEs first)", re.compile(_NPM_INSTALL + r"|\bpip3?\s+install(?![ \t]+(?:--version|--help|-h|--dry-run)(?=[\s;&|)]|$))\s+(?!-r\b|-e\s+\.|--upgrade\s+pip\b|" + _PIP_QUIET_FILE + r")[^\s]|\bpipx\s+install\s+[^\s-]|\buv\s+(?:add|pip\s+install|tool\s+install)\s|\bpoetry\s+add\s|\bcargo\s+add\s|\bgo\s+get\s|\bgem\s+install\s", re.I)),
     # An option that ends in a shell name (-/bin/sh) would start the rule again at its end. bash < <(curl ...)
     # feeds the download to bash as its input, as bash <(curl ...) gives it as a file.
     ("ask", "run a remote script without saving it", re.compile(r"(?:(?<![\w.-])(?:bash|sh|zsh|python3?|node|source)|(?:^|[;&|(]\s*)\.)"
@@ -1939,6 +1945,30 @@ def _unredirect(m):
     return " " if m.group(2) else m.group(1)
 
 
+# No = in the path: each of a run of =/=/=/ would be read to the end of the word again
+_ABSOLUTE = re.compile(r"(?<![^\s\"'=;&|(])/[^\s\"'=;&|()<>`$*?\[\]{}\\]+(?=[\s\"';&|)]|$)")
+
+
+def _climbed(text):
+    """Absolute paths that climb, as the folder they land in: rm -f /srv/app/web/../.old.js deletes
+    /srv/app/.old.js, and rm -rf /tmp/../etc is still rm -rf /etc. One that ends in .. is left to its own rule."""
+    if "/../" not in text:
+        return text
+    return _ABSOLUTE.sub(lambda m: posixpath.normpath(re.sub(r"^/+", "/", m.group(0)))
+                         if "/../" in m.group(0) and not m.group(0).endswith("/..") else m.group(0), text)
+
+
+# awk '{print $2}' f runs no text: its program is written out and has no system(), pipe, getline, file it writes, or @.
+# Neither does trap 'rm -f "$t"; kill $P' EXIT run any but its own.
+_PLAIN_AWK = re.compile(r"(?<![\w./-])[gmn]?awk(?=(?:[ \t]+-F[ \t]*(?:'[^'\n]*'|\"[^\"$`\\\n]*\"|[^\s'\"$`;&|()<>-][^\s'\"$`;&|()<>]*)"
+                        r"|[ \t]+-v[ \t]+\w+=(?:'[^'\n]*'|\"[^\"`\\\n]*\"|[\w.$]+))*[ \t]+'(?!-)(?:[^'|>@sg]|\|\||>=|s(?!ystem\b)|g(?!etline\b))*'"
+                        r"(?=[\s;&|)]|$))")
+# Harmless forms are looked for in commands up to this long, which bounds the time they take: a longer one is asked
+# about as before.
+QUIET_MAX = 8000
+_PLAIN_TRAP = re.compile(r"(?<![\w./-])trap(?=[ \t]+('(?:[ \t]*(?:rm|rmdir|kill|wait|exit|echo|cd|true|:)(?![\w.-])[^'`(;&|<\n]*(?:;|&&|\|\||(?=')))+')[ \t]+[A-Z0-9])")
+
+
 def command_variants(command, depth=0, _read=None):
     """The command, then the commands it carries inside: $'...' decoded, $(...) inside double quotes,
     heredoc bodies that are kept, and quoted text that the command runs. A text read once at this depth
@@ -1989,8 +2019,11 @@ def command_variants(command, depth=0, _read=None):
     for inner in _substitutions(outside):  # `...` and $(...) outside quotes run as commands of their own
         if inner.strip() and inner.strip() != decoded.strip():
             yield from command_variants(inner, depth + 1, _read)
-    runs = RUNS_TEXT.search(outside)
-    for kind, start, end, meta in _spans(decoded):
+    spans, runs, trapped = _spans(decoded), RUNS_TEXT.search(outside), ()
+    if runs and len(decoded) <= QUIET_MAX and ("awk" in decoded or "trap" in decoded):
+        trapped = {m.start(1) for m in _PLAIN_TRAP.finditer(decoded)}
+        runs = RUNS_TEXT.search(_outside_text(_PLAIN_TRAP.sub("true", _PLAIN_AWK.sub("cut", decoded))))
+    for kind, start, end, meta in spans:
         body = decoded[start:end]
         if kind == "double":
             for inner in _substitutions(body):
@@ -1998,7 +2031,7 @@ def command_variants(command, depth=0, _read=None):
                     yield from command_variants(inner, depth + 1, _read)
         elif kind == "heredoc":
             yield from command_variants(decoded[start:meta[3]], depth + 1, _read)
-        if runs and kind in ("single", "double"):
+        if (runs or start in trapped) and kind in ("single", "double"):
             ansi = body.startswith("$'")
             inner = body[2:] if ansi else body[1:]
             if inner and inner[-1] == ("'" if ansi else body[0]):
@@ -2393,6 +2426,7 @@ _UNREAD_NAME = re.compile(
 # find ... -exec $x -rf {} \; runs $x too
 _EXEC_START = re.compile(r"(?<!\S)-(?:exec|execdir|ok|okdir)[ \t]+")
 _GUESSED_COMMANDS = ("rm", "git", "curl", "dd")
+_LAST_PART = re.compile(r"/([\w.+-]+)[\"']?$")
 _GUESS_BUDGET = 2 * 65536
 # rm stops at an option it does not know, so a statement with one is not guessed as rm ($GREP -rn foo ..)
 _RM_OPTION = re.compile(r"-[rRfidIv]+|--(?:recursive|force|dir|verbose|interactive(?:=\S*)?|one-file-system"
@@ -2416,6 +2450,10 @@ def _unread_name_spans(command):
         if not inner:
             statement = at
         u = _UNREAD_NAME.match(command, at)
+        # $VENV/bin/python is python, whatever the folder is
+        known = _LAST_PART.search(u.group(1)) if u else None
+        if known and re.sub(r"^g(?=(?:rm|dd)$)|\.exe$", "", known.group(1).lower()) not in _GUESSED_COMMANDS:
+            continue
         if u and ("$" in u.group(1) or "`" in u.group(1)) and (not found or u.start(1) >= found[-1][2]):
             found.append((statement if inner else at, u.start(1), u.end(1)))
     ends = _statement_ends(command, [b for _, _, b in found], quoted)
@@ -2885,6 +2923,36 @@ _UPLOADS_FILE = re.compile(
 UPLOAD_REASON = "upload a local file to a server outside this machine (check where it goes)"
 
 
+_PICTURE = re.compile(r"[^\s\"'@;,]+\.(?:png|jpe?g|gif|webp|mp4|mov|webm)", re.I)
+_SENT_FILE = re.compile(r"@([^\s\"';]+)")  # with the , of a.png,b.csv, which sends both
+_SENT_OTHERWISE = re.compile(r"[ \t](?:" + _FLAGS + r"T|--upload-file|-K|--config)|\bwget\b")
+_FORM_FROM_FILE = re.compile(r"(?<!\S)(?:-[A-Za-z#0-9]*F|--form)[ \t]*[\"']?[^\s\"'=]*=[\"']?<")  # -F b='<x.csv' sends what x.csv holds
+_PART_END = re.compile(r"[|&\n]")
+
+
+def _uploads_file(read, command):
+    """True when curl or wget sends a local file out, unless every file it sends is a picture or a video: a
+    screenshot goes to a chat all day, and after a secret was read flow.py still asks."""
+    only_pictures = len(command) <= QUIET_MAX and not _FORM_FROM_FILE.search(command)
+    for m in _UPLOADS_FILE.finditer(read):
+        if not only_pictures:
+            return True
+        end = _PART_END.search(read, m.start())
+        part = read[m.start():end.start() if end else len(read)]
+        sent = _SENT_FILE.findall(part)
+        if not sent or _SENT_OTHERWISE.search(part) or not all(_PICTURE.fullmatch(f) for f in sent):
+            return True
+    return False
+
+
+INSTALL_REASON = "install a package"
+
+
+def installs_aside(command):
+    """The command with its installs out of the rules' sight, for a caller that has looked the packages up."""
+    return _INSTALL.sub("echo ", command)
+
+
 def _deletes_rows(reads, command):
     """ask for DELETE ... WHERE in a reading of the command, unless the command copies the database before it."""
     if not _NAMES_DB_CLIENT.search(command) or not any(_DELETE_ROWS.search(read) for read in reads):
@@ -2962,9 +3030,26 @@ _READ_TOO_MUCH = ("ask", "a command that reads this many ways cannot be checked 
 
 def _check_joined(command, left=None):
     """check_bash on a command whose line continuations are already taken out. left: [characters the rules
-    may still read], shared by the readings of one check."""
+    may still read], shared by the readings of one check. A question that a harmless form raised (quiet.py) is
+    dropped when nothing else in the command asks."""
     if left is None:
         left = [_READ_BUDGET]
+    found = _check_text(command, left)
+    if found[0] != "ask" or not found[1].startswith(_QUIETED) or len(command) > QUIET_MAX:
+        return found
+    try:
+        import quiet
+        rest = quiet.aside(command, lambda text, skip: _expand(text, skip)[0])
+    except Exception:  # the question stands  # noqa: BLE001
+        return found
+    return found if rest == command else _check_text(rest, left)
+
+
+# The questions quiet.py knows harmless forms of
+_QUIETED = ("discard uncommitted changes", "read a secret file")
+
+
+def _check_text(command, left):
     try:
         expanded, short = _expand(command)
         rejoined = _rejoined(expanded)  # cur'l', "-"rf, $x, {a,b}: the words as the shell reads them
@@ -2977,7 +3062,7 @@ def _check_joined(command, left=None):
     try:
         ruled = set()  # readings often meet in the same text: the rules run once on each
         for text in command_variants(command):
-            read = _outside_text(text)
+            read = _climbed(_outside_text(text))
             if read in ruled:
                 continue
             ruled.add(read)
@@ -3008,7 +3093,7 @@ def _check_joined(command, left=None):
             except Exception:  # the net reads the command as written when its own reading fails  # noqa: BLE001
                 nets.append(written)
         for net in dict.fromkeys(nets):
-            raw = _first_rule(net)
+            raw = _first_rule(_climbed(net))
             if raw[0] == "deny":
                 return "ask", raw[1] + " (this may be only text, such as a message or a comment)"
         # A variable set where the statement may not run keeps its value from before: d=/; [ -d b ] && d=b;
@@ -3018,7 +3103,7 @@ def _check_joined(command, left=None):
             if kept != expanded:
                 kept_ask = None
                 for text in command_variants(kept):
-                    read = _outside_text(text)
+                    read = _climbed(_outside_text(text))
                     if read in ruled:
                         continue
                     ruled.add(read)
@@ -3057,7 +3142,7 @@ def _check_joined(command, left=None):
         worst = ("ask", "run a script that was just downloaded (read it first)")
     if worst[0] is None:
         worst = _deletes_rows(reads, command)
-    if worst[0] is None and any(_UPLOADS_FILE.search(read) for read in reads):
+    if worst[0] is None and any(_uploads_file(read, command) for read in reads):
         worst = ("ask", UPLOAD_REASON)
     return worst
 

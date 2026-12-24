@@ -6,7 +6,8 @@ shells, sending credentials or environment variables over the network, disabling
 skipping git hooks, force push.
 Asks: installing packages, running remote scripts, reading credential files.
 Package installs are looked up on npm / PyPI first (see lib/registry.py): a name that does
-not exist is blocked, and few downloads or known vulnerabilities are added to the question.
+not exist is blocked, few downloads or known vulnerabilities are added to the question, and a
+much used package with none of these is installed without one.
 """
 import os
 import sys
@@ -22,8 +23,8 @@ try:  # the opt-in model check (HAETAE_JUDGE); without it the rules decide alone
     import judge  # noqa: E402
 except Exception:  # noqa: BLE001
     judge = None
-from patterns import ALLOW_MARK, ASK_ONLY, bash_secret_writes, check_bash  # noqa: E402
-from registry import check as check_registry  # noqa: E402
+from patterns import ALLOW_MARK, ASK_ONLY, INSTALL_REASON, bash_secret_writes, check_bash, installs_aside  # noqa: E402
+from registry import check as check_registry, plain_installs, well_known  # noqa: E402
 
 
 def _record(data, command):
@@ -73,6 +74,8 @@ def main():
         _record(data, command)
         pre_tool_decision("ask", "haetae: " + " ".join(notes))
         return
+    if decision == "ask" and reason.startswith(INSTALL_REASON) and well_known(*plain_installs(checked)):
+        decision, reason = check_bash(installs_aside(checked))  # what else the command does is still read
     if flow:
         decision, reason = flow.check(data, command, decision, reason)  # what the session read or wrote before
     if decision:
