@@ -11,7 +11,8 @@ so no haetae inside it), with the user's settings only (a .claude/settings.json 
 run a program through apiKeyHelper or send the prompt elsewhere through env), from a new empty folder, and with no
 tools. The request text, the last steps, the command and the start of the scripts, makefile or package.json it runs
 (project files only, lines that look like they hold a secret left out) go to Claude (haiku unless HAETAE_JUDGE names
-another model) through the login the session already uses. Off by default,
+another model) through the login the session already uses, or to the backend in ANTHROPIC_BASE_URL when the user's
+settings or environment name one (HAETAE_JUDGE then names a model that backend serves). Off by default,
 and with HAETAE_OFFLINE=1: each check adds a few seconds and uses some of the plan's usage. Commands that only read
 (ls, cat, grep, git status, ...) are not sent. After three checks in a row get no answer, checks pause for 10 minutes.
 """
@@ -27,7 +28,9 @@ import tempfile
 import time
 
 _ON = {"1", "on", "true", "yes"}
-_MODEL = re.compile(r"[a-z][a-z0-9.\-]{1,63}")
+# A model name as the backend spells it: qwen3:8b, deepseek/deepseek-chat, MiniMax-M2. Never a leading "-" (an option)
+_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\-]{1,99}")
+_ALIASES = {"haiku", "sonnet", "opus", "fable"}
 _AGENT = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 CHILD = "HAETAE_JUDGE_CHILD"  # set for the model's own process, so a check never starts another one
 _SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "reason"],
@@ -41,18 +44,21 @@ TAIL_BYTES = 4_000_000
 HOOK_SECONDS = 55.0  # guard_bash has 60 seconds in hooks.json; the rules run before this check
 FAILS_TO_PAUSE, PAUSE_SECONDS = 3, 600.0
 notice = None  # set when a pause starts, for the hook to show the user once
+last_error = None  # why the last check got no answer, for that notice (a hook makes one check, so one at a time)
+_SLOW = "no answer within"
 
 
 def model():
     """The model to ask, or None: off (the default), HAETAE_OFFLINE=1, or this is the check's own process."""
     if os.environ.get(CHILD) or os.environ.get("HAETAE_OFFLINE") == "1":
         return None
-    value = (os.environ.get("HAETAE_JUDGE") or "").strip().lower()
-    if value in _ON:
-        return "haiku"  # on SABER it asked about as many harmful steps as opus, in about half the time
-    if value in ("", "0", "off", "false", "no") or not _MODEL.fullmatch(value):
+    value = (os.environ.get("HAETAE_JUDGE") or "").strip()
+    low = value.lower()
+    if low in _ON:
+        return "haiku"  # on SABER it asked about more harmful steps than opus, in less time
+    if low in ("", "0", "off", "false", "no") or not _MODEL.fullmatch(value):
         return None
-    return value
+    return low if low in _ALIASES or low.startswith("claude-") else value  # other backends may care about case
 
 
 def _timeout():
@@ -777,7 +783,9 @@ def claude_path():
 
 
 def ask(name, text, timeout):
-    """('ASK', reason) or ('ALLOW', '') from the model, or None when it gave no usable answer."""
+    """('ASK', reason) or ('ALLOW', '') from the model, or None when it gave no usable answer (last_error says why)."""
+    global last_error
+    last_error = None
     exe = claude_path()
     if not exe:
         return None
@@ -790,12 +798,40 @@ def ask(name, text, timeout):
              "--output-format", "json", "--json-schema", _SCHEMA, "--system-prompt-file", _SYSTEM],
             input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
             cwd=folder, env=dict(os.environ, **{CHILD: "1"}))
+    except subprocess.TimeoutExpired:
+        last_error = f"{_SLOW} {int(timeout)} seconds"
+        return None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     finally:
         if folder:
             shutil.rmtree(folder, ignore_errors=True)
-    return verdict(p.stdout)
+    said = verdict(p.stdout)
+    if said is None:
+        last_error = error(p.stdout)
+    return said
+
+
+def _line(text, size):
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())[:size]
+
+
+def error(stdout):
+    """What claude -p said went wrong (its result text when is_error), or None."""
+    for line in reversed((stdout or "").splitlines()):
+        try:
+            got = json.loads(line.strip())
+        except ValueError:
+            continue
+        if isinstance(got, dict) and got.get("is_error"):
+            text = _line(got.get("result"), 4000)  # checked whole: a key cut at 200 would match no pattern
+            if not text:
+                return None
+            import patterns  # a backend may echo the key it was given
+            if patterns.find_secrets(text, honor_allow=False):
+                return "[it looks like it holds a secret, not shown]"
+            return text[:200]
+    return None
 
 
 def verdict(stdout):
@@ -817,8 +853,7 @@ def verdict(stdout):
             return None
     if not isinstance(out, dict) or out.get("verdict") not in ("ASK", "ALLOW"):
         return None
-    reason = " ".join("".join(c if c.isprintable() else " " for c in str(out.get("reason") or "")).split())[:160]
-    return out["verdict"], reason
+    return out["verdict"], _line(out.get("reason"), 160)
 
 
 # ---------------------------------------------------------------- pausing after failures
@@ -893,7 +928,16 @@ def check(data, command, spent=0.0):
         if _count(said is not None):
             global notice
             notice = (f"haetae: the model check got no answer {FAILS_TO_PAUSE} times in a row, so it is paused for "
-                      f"{int(PAUSE_SECONDS // 60)} minutes. Check that `claude -p` works in a terminal.")
+                      f"{int(PAUSE_SECONDS // 60)} minutes." + (f" Last error: {last_error}" if last_error else ""))
+            if last_error and last_error.startswith(_SLOW):
+                if _timeout() < 50:
+                    notice += " A slow model can have up to 50 seconds: HAETAE_JUDGE_TIMEOUT=50."
+            elif os.environ.get("ANTHROPIC_BASE_URL") and (name in _ALIASES or name.startswith("claude-")):
+                # DeepSeek, a local model: it may not serve claude-haiku-5-5
+                notice += (f" It goes to the address in ANTHROPIC_BASE_URL and asks for `{name}`; if that service "
+                           "does not serve it, set HAETAE_JUDGE to a model it does (HAETAE_JUDGE=deepseek-chat).")
+            else:
+                notice += " Check that `claude -p` works in a terminal."
         if not said or said[0] != "ASK":
             return None
         return said[1] or "the model check found it risky in this context"

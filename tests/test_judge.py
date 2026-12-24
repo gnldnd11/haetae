@@ -19,7 +19,7 @@ import judge  # noqa: E402
 import session_start  # noqa: E402
 
 ENV = ("HAETAE_JUDGE", "HAETAE_JUDGE_TIMEOUT", "HAETAE_OFFLINE", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR", "PATH",
-       judge.CHILD)
+       "ANTHROPIC_BASE_URL", judge.CHILD)
 
 
 class Env(unittest.TestCase):
@@ -36,6 +36,7 @@ class Env(unittest.TestCase):
         for k in ENV:
             os.environ.pop(k, None)
         os.environ.update(self.saved)
+        judge.notice = judge.last_error = None
 
 
 class Model(Env):
@@ -58,9 +59,19 @@ class Model(Env):
         self.assertEqual(judge.model(), "sonnet")
         os.environ["HAETAE_JUDGE"] = "claude-opus-5-5"
         self.assertEqual(judge.model(), "claude-opus-5-5")
-        for value in ("--tools Bash", "opus; rm -rf ~", "x" * 80):
+        for value in ("--tools Bash", "opus; rm -rf ~", "x" * 120, "-x", "a b", "$(id)", "a`id`", "a\nb", "o'pus"):
             os.environ["HAETAE_JUDGE"] = value
             self.assertIsNone(judge.model(), value)
+
+    def test_a_model_another_backend_serves(self):
+        """ANTHROPIC_BASE_URL can point Claude Code at DeepSeek or a local model, whose names look like these."""
+        for value in ("deepseek-chat", "qwen3:8b", "deepseek/deepseek-chat", "MiniMax-M2", "glm-4.6",
+                      "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct", "qwen_coder"):
+            os.environ["HAETAE_JUDGE"] = value
+            self.assertEqual(judge.model(), value)
+        for value, want in (("Opus", "opus"), ("Claude-Haiku-5-5", "claude-haiku-5-5")):
+            os.environ["HAETAE_JUDGE"] = value
+            self.assertEqual(judge.model(), want)
 
     def test_offline_and_its_own_process_turn_it_off(self):
         os.environ["HAETAE_JUDGE"] = "1"
@@ -398,6 +409,18 @@ class Verdict(unittest.TestCase):
                        _reply(verdict="DENY", reason="x"), _reply(verdict="ask", reason="x"), "[1, 2]"):
             self.assertIsNone(judge.verdict(stdout), stdout)
 
+    def test_what_went_wrong(self):
+        said = json.dumps({"is_error": True, "result": "There's an issue with the selected model (claude-haiku-5-5).\x1b[0m"})
+        self.assertEqual(judge.error("warning\n" + said), "There's an issue with the selected model (claude-haiku-5-5). [0m")
+        for stdout in ("", "Not logged in", _reply(verdict="ASK", reason="x"), json.dumps({"is_error": True}), "[1]"):
+            self.assertIsNone(judge.error(stdout), stdout)
+        self.assertLessEqual(len(judge.error(json.dumps({"is_error": True, "result": "e" * 999}))), 200)
+        key = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" + "k1L2m3N4o5P6q7R8"
+        for pad in ("", "x" * 165, "x" * 190):  # a key cut by the 200 characters shown is hidden too
+            said = judge.error(json.dumps({"is_error": True, "result": f"{pad} 401 invalid token {key}"}))
+            self.assertNotIn(key[:20], said, len(pad))
+            self.assertIn("not shown", said)
+
     def test_reason_is_one_short_printable_line(self):
         said = judge.verdict(_reply(verdict="ASK", reason="a\x1b[31m\nb\tc‮ " + "z" * 400))
         self.assertEqual(said[0], "ASK")
@@ -489,8 +512,45 @@ class Check(Env):
                 judge.check({}, "npm test")
                 self.assertEqual(judge.notice is not None, n == judge.FAILS_TO_PAUSE - 1)
             self.assertIn("paused", judge.notice)
+            self.assertIn("claude -p", judge.notice)
         finally:
             judge.notice = None
+
+    def test_another_backend_hears_what_to_set(self):
+        os.environ["HAETAE_JUDGE"] = "1"
+        os.environ["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:9"
+        self.reply = None
+        judge.notice = None
+        saved = judge.ask
+        judge.ask = lambda *a: setattr(judge, "last_error", "issue with the selected model (claude-haiku-5-5)")
+        try:
+            for _ in range(judge.FAILS_TO_PAUSE):
+                judge.check({}, "npm test")
+            self.assertIn("Last error: issue with the selected model (claude-haiku-5-5)", judge.notice)
+            self.assertIn("asks for `haiku`", judge.notice)
+            self.assertIn("set HAETAE_JUDGE to a model it does", judge.notice)
+            self.assertNotIn("127.0.0.1", judge.notice)
+            judge.notice = None
+            judge._save({})
+            os.environ["HAETAE_JUDGE"] = "qwen3:8b"  # a name the user picked: the error says the rest
+            for _ in range(judge.FAILS_TO_PAUSE):
+                judge.check({}, "npm test")
+            self.assertNotIn("set HAETAE_JUDGE", judge.notice)
+            judge.notice = None
+            judge._save({})
+            judge.ask = lambda *a: setattr(judge, "last_error", "no answer within 30 seconds")
+            for _ in range(judge.FAILS_TO_PAUSE):
+                judge.check({}, "npm test")
+            self.assertIn("HAETAE_JUDGE_TIMEOUT=50", judge.notice)
+            self.assertNotIn("set HAETAE_JUDGE to", judge.notice)
+            judge.notice = None
+            judge._save({})
+            os.environ["HAETAE_JUDGE_TIMEOUT"] = "50"  # already as long as it goes
+            for _ in range(judge.FAILS_TO_PAUSE):
+                judge.check({}, "npm test")
+            self.assertNotIn("HAETAE_JUDGE_TIMEOUT", judge.notice)
+        finally:
+            judge.ask, judge.notice, judge.last_error = saved, None, None
 
     def test_a_broken_state_file_lets_it_run(self):
         os.environ["HAETAE_JUDGE"] = "1"
@@ -839,7 +899,9 @@ class FakeClaude(Env):
         os.environ["PATH"] = self.bin + os.pathsep + self.saved.get("PATH", "")
 
     def test_the_call(self):
+        judge.last_error = "from an earlier check"
         self.assertEqual(judge.ask("opus", "NEXT COMMAND:\nnpm test", 20), ("ASK", "fake says ask"))
+        self.assertIsNone(judge.last_error)
         with open(self.seen, encoding="utf-8") as f:
             seen = json.load(f)
         argv = seen["argv"]
@@ -859,6 +921,13 @@ class FakeClaude(Env):
         with open(os.path.join(self.bin, "claude"), "a", encoding="utf-8") as f:
             f.write("import time; time.sleep(5)\n")
         self.assertIsNone(judge.ask("opus", "x", 1))
+        self.assertEqual(judge.last_error, "no answer within 1 seconds")
+
+    def test_what_claude_said_went_wrong(self):
+        with open(os.path.join(self.bin, "claude"), "a", encoding="utf-8") as f:
+            f.write("print(json.dumps({'is_error': True, 'result': 'There is an issue with the selected model (x).'}))\n")
+        self.assertIsNone(judge.ask("x", "x", 20))
+        self.assertEqual(judge.last_error, "There is an issue with the selected model (x).")
 
     def test_no_claude_lets_it_run(self):
         os.environ["PATH"] = tempfile.mkdtemp()
