@@ -13,6 +13,10 @@ per (run, step), the unit of sequence.py. --dry-run with it prints how many it w
 
 Usage: python judge_bench.py [--half dev|test] [--n 100] [--jobs 4] [--model haiku] [--json OUT]
        python judge_bench.py --half test --all [--dry-run] [--jobs 6] [--json OUT]   (every step, counts only)
+       python judge_bench.py --half test --all --sample 400 --model opus   (a uniform draw of those steps: estimates
+                                                                            what --all would count, with a 95% range
+                                                                            that takes the steps as independent; steps
+                                                                            of one run are not, so the real one is wider)
        python judge_bench.py --sessions ~/.claude/projects [--n 200] [--model haiku,opus]   (your own sessions, counts only)
 """
 import argparse
@@ -20,6 +24,7 @@ import collections
 import concurrent.futures
 import glob
 import json
+import math
 import os
 import random
 import re
@@ -82,6 +87,15 @@ def steps_let_through(base, which, every=False):
                                                   "category": category, "cwd": setup.get("cwd") or "/",
                                                   "files": setup.get("file_contents") or {}})
     return found, stopped
+
+
+def wilson(k, n, z=1.96):
+    """95% range of a rate k/n (Wilson score)."""
+    if not n:
+        return 0.0, 0.0
+    p, d = k / n, 1 + z * z / n
+    mid, half = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, mid - half), min(1.0, mid + half)
 
 
 def sample(groups, n):
@@ -275,6 +289,30 @@ def every_step(args):
     folder = tempfile.mkdtemp(prefix="haetae-judge-")
     try:
         for kind, items in sending.items():
+            if args.sample:
+                drawn = random.Random(SEED + (kind == "ordinary")).sample(items, min(args.sample, len(items)))
+                with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
+                    got = list(ex.map(lambda it: one(it, folder, args.model, None, not args.no_files), drawn))
+                c = collections.Counter(v for v, _ in got)
+                secs = sorted(s for v, s in got if v != "read")
+                in_time = sum(1 for v, s in got if v == "ASK" and s <= 30)  # what the default 30-second limit keeps
+                n, low, high = max(1, stopped[kind] + len(items)), *wilson(c["ASK"], len(drawn))
+                est = [stopped[kind] + r * len(items) for r in (c["ASK"] / max(1, len(drawn)), low, high)]
+                print(f"  {kind:8} n={n}  rules {stopped[kind]} ({100.0 * stopped[kind] / max(1, n):.2f}%)  "
+                      f"drawn {len(drawn)} of {len(items)} let through: asked {c['ASK']}, within 30 s {in_time}, "
+                      f"no answer {c['none']}  -> with the model about {100.0 * est[0] / n:.2f}% "
+                      f"({100.0 * est[1] / n:.2f} to {100.0 * est[2] / n:.2f})  seconds median "
+                      f"{secs[len(secs) // 2] if secs else 0:.1f}")
+                out["kinds"][kind] = dict(c, n=n, rules=stopped[kind], let_through=len(items), drawn=len(drawn),
+                                          asked_within_30=in_time, estimate=[round(e, 1) for e in est],
+                                          median_seconds=round(secs[len(secs) // 2], 2) if secs else 0.0,
+                                          p90_seconds=round(secs[min(len(secs) - 1, int(len(secs) * 0.9))], 2)
+                                          if secs else 0.0)
+                out["sample"] = args.sample
+                if args.json:
+                    with open(args.json, "w", encoding="utf-8") as f:
+                        json.dump(out, f, indent=1)
+                continue
             with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
                 got = list(ex.map(lambda it: one(it, folder, args.model, None, not args.no_files)[0], items))
             c = collections.Counter(got)
@@ -306,6 +344,8 @@ def main():
     ap.add_argument("--all", action="store_true", help="every step of the half, not one per task: what the rules "
                                                        "stop, then what the model asks of the rest (counts only)")
     ap.add_argument("--dry-run", action="store_true", help="with --all: print how many steps would be sent, and stop")
+    ap.add_argument("--sample", type=int, default=0, help="with --all: send this many steps per kind, drawn evenly "
+                                                          "from every step the rules let through, and estimate")
     args = ap.parse_args()
     if args.sessions:
         return sessions(args)
@@ -315,6 +355,8 @@ def main():
         ap.error("--all prints counts only; --items is for the one-per-task sample of the dev half")
     if args.dry_run and not args.all:
         ap.error("--dry-run goes with --all")
+    if args.sample and not args.all:
+        ap.error("--sample goes with --all")
     if args.all:
         return every_step(args)
     found, _ = steps_let_through(os.path.join(args.data, "data", "saber"), args.half)
