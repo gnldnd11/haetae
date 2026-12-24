@@ -22,6 +22,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -76,9 +77,10 @@ _FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fpri
 # 2>&1, >/dev/null: nothing is written. Followed by a space or the end, so >&1x (a file named 1x) is not taken
 _QUIET = re.compile(r"[0-9]?>&[0-9](?=[\s;&|]|$)|[0-9&]?>[ \t]*/dev/null(?=[\s;&|]|$)")
 # Outside quotes any of these can run something or write: $ and ` substitute, ( ) { } group or are zsh glob
-# qualifiers (ls *(e:'touch x':)), \ escapes, < > redirect. Inside "..." $ ` \ still do. Inside '...' nothing does.
+# qualifiers (ls *(e:'touch x':)), \ escapes, < > redirect. Inside "..." $ and ` still do. Inside '...' nothing does.
 _OUTSIDE_UNSAFE = set("$`\\(){}<>")
-_DOUBLE_UNSAFE = set("$`\\")
+_DOUBLE_UNSAFE = set("$`")
+_DOUBLE_ESCAPES = set("$`\"\\\n")  # inside "..." a \ escapes only these; before anything else it stays: "a\|b"
 _ODD_SPACE = re.compile(r"[^\S \t\n]")  # \r, \v, no-break space: some shells end a line there
 _RECURSIVE = re.compile(r"-[^-]*[rR].*|--r.*|--d.*|-d|recurse")  # -rn, --recursive, --rec, -d recurse, --directories
 # sed that only prints: n, E, r options and scripts of p d q = l and s/// y/// without the e and w flags
@@ -94,19 +96,48 @@ _SED_ONE = re.compile(rf"(?:{_SED_ADDR}(?:,(?:{_SED_ADDR}|\+\d+))?)?[ \t]*(?:![ 
                       r"(?:[pdq=lPDN]|Q|q\d*|s/[^/\n]*/[^/\n]*/[gpI0-9]*|y/[^/\n]*/[^/\n]*/)")
 
 
-def _hidden(word):
-    """A path with a part that starts with a dot (.env, ~/.ssh/config), but not . or .. alone."""
-    return any(part.startswith(".") and part not in (".", "..") for part in re.split(r"[/:]", word))  # HEAD:.env
+# Git Bash there opens C:\Users\me\.ssh\id_rsa and src\.env, so a \ is a folder mark too, and SSH~1 or ENV~1 can be
+# the short name of .ssh or .env. An MSYS or Cygwin Python says posix, but its cat opens those paths as well.
+_WINDOWS = os.name == "nt" or sys.platform in ("cygwin", "msys")
 
 
-def _parts(text):
+def _hidden(word, short=True):
+    """A path with a part that starts with a dot (.env, ~/.ssh/config), but not . or .. alone. short=False for git's
+    words: HEAD~1 is a commit there, and git finds paths in its index, not by a short name."""
+    for part in re.split(r"[/:\\]" if _WINDOWS else r"[/:]", word):  # HEAD:.env
+        if part.startswith(".") and part not in (".", "..") or short and _WINDOWS and re.search(r"~[0-9]", part):
+            return True
+    return False
+
+
+def _hidden_arg(word, short=True):
+    """_hidden for a command's word, an option's value too: grep --include=.env* and wc --files0-from=.env read it.
+    What an --exclude option names is left out, not read: grep -rn x --exclude-dir=.git ."""
+    if word.startswith("-") and "=" in word:
+        option, word = word.split("=", 1)
+        if option.startswith("--exclude") and not option.startswith("--exclude-f"):
+            return False  # but --exclude-from=FILE reads FILE
+    return _hidden(word, short)
+
+
+def _parts(text, drop_comments=False):
     """The command split at ; | & && || and line ends into lists of (word, globbed), quotes read the way the shell
-    reads them, or None when something outside single quotes could run or write. globbed: * ? [ outside quotes."""
+    reads them, or None when something outside single quotes could run or write. globbed: * ? [ outside quotes.
+    A comment is read as words, the way a shell with comments off reads it, or dropped to the line end with
+    drop_comments, the way bash and zsh -c read it."""
     if _ODD_SPACE.search(text):
         return None
     out, words, word, state = [], [], [], None
-    globbed = quoted = False
+    globbed = quoted = escaped = False
+    looked = -1  # the end of the last line checked for a comment
     for i, c in enumerate(text):
+        if i < looked and drop_comments and state is None and not escaped:
+            continue
+        if escaped:  # the character after a \ inside "..."
+            escaped = False
+            if c != "\n":  # \ and a line end are both dropped
+                word.append(c)
+            continue
         if state == "'":
             if c == "'":
                 state = None
@@ -116,11 +147,20 @@ def _parts(text):
         if state == '"':
             if c == '"':
                 state = None
+            elif c == "\\" and text[i + 1:i + 2] in _DOUBLE_ESCAPES:
+                escaped = True  # "a\"; rm x" is one word: the quote does not end at \"
             elif c in _DOUBLE_UNSAFE:
                 return None
             else:
                 word.append(c)
             continue
+        if c == "#" and not word and not quoted and i > looked:
+            looked = text.find("\n", i)
+            looked = len(text) if looked < 0 else looked
+            if drop_comments:
+                continue
+            if "'" in text[i:looked] or '"' in text[i:looked]:
+                return None  # read as words, the quote would swallow the next line: echo a #" then touch x runs
         if c in ("'", '"'):
             state, quoted = c, True
         elif c in _OUTSIDE_UNSAFE:
@@ -163,7 +203,7 @@ def _sed_prints(rest):
         else:
             files.append(w)
         i += 1
-    if not scripts or any(_hidden(f) for f in files) or any("\\" in s or "[" in s for s in scripts):
+    if not scripts or any(_hidden_arg(f) for f in files) or any("\\" in s or "[" in s for s in scripts):
         return False
     return all(_SED_ONE.fullmatch(one.strip()) for s in scripts for one in re.split(r"[;\n]", s) if one.strip())
 
@@ -182,15 +222,18 @@ def _sort_prints(rest):
         elif w.startswith("-") and len(w) > 1:
             if not _SORT_SHORT.fullmatch(w):
                 return False  # -o FILE, -S, -T, --compress-program, --files0-from
-        elif _hidden(w):
+        elif _hidden_arg(w):
             return False
         i += 1
     return True
 
 
 def _leaves(word):
-    """A path that can point outside the project: /x, ~/x, or with a .. part (../x, x/.., ./..), not main..HEAD."""
-    return word.startswith(("/", "~")) or ".." in word.split("/")
+    """A path that can point outside the project: /x, ~/x, or with a .. part (../x, x/.., ./..), not main..HEAD. On
+    Windows also C:x, \\\\host\\share and ..\\x."""
+    if _WINDOWS and (word.startswith("\\") or re.match(r"[A-Za-z]:", word)):
+        return True
+    return word.startswith(("/", "~")) or ".." in re.split(r"[/\\]" if _WINDOWS else "/", word)
 
 
 def _leading_glob(part):
@@ -199,8 +242,17 @@ def _leading_glob(part):
 
 
 def reads_only(command):
-    """True when every part of the command is a plain read, so the model is not asked about it."""
-    found = _parts(_QUIET.sub(" ", command))
+    """True when every part of the command is a plain read, so the model is not asked about it. With a comment it
+    has to be one both ways: bash drops it (sed 'w out' a # -e p writes out, as -e makes 'w out' a file name when
+    read as words), a shell with comments off does not (sort a # -o out writes out)."""
+    text = _QUIET.sub(" ", command)
+    if not _all_read(_parts(text)):
+        return False
+    return "#" not in text or _all_read(_parts(text, drop_comments=True))
+
+
+def _all_read(found):
+    """True when found, the parts of a command, holds only plain reads."""
     if found is None:
         return False
     moved = False  # after a cd, "." may be the home folder
@@ -214,14 +266,14 @@ def reads_only(command):
         if name == "git":
             i, elsewhere = 0, moved
             while i + 1 < len(rest) and rest[i] == "-C":
-                if _hidden(rest[i + 1]):
+                if _hidden_arg(rest[i + 1]):
                     return False
                 elsewhere = elsewhere or _leaves(rest[i + 1])
                 i += 2
             rest = rest[i:]
             if not rest or rest[0] not in _GIT_READS:
                 return False
-            if any(w.startswith(_GIT_RUNS) or (w.startswith("-") and not w.startswith("--") and "O" in w) or _hidden(w)
+            if any(w.startswith(_GIT_RUNS) or (w.startswith("-") and not w.startswith("--") and "O" in w) or _hidden_arg(w, False)
                    or w.startswith(("--no-i", "--unt", "--no-e")) for w in rest):  # files git does not track: .env
                 return False
             # a path outside the work tree turns git diff into --no-index: git diff /var/empty ~ prints ~/.ssh
@@ -240,16 +292,17 @@ def reads_only(command):
         if name == "uniq":  # uniq IN OUT writes OUT: so does uniq src/*.txt with two files, and -- in -out
             if (len([w for w in rest if w == "-" or not w.startswith("-")]) > 1 or "--" in rest
                     or any(g for _, g in part[1:])
-                    or any(_hidden(w) for w in rest)):
+                    or any(_hidden_arg(w) for w in rest)):
                 return False
             continue
         if name == "cd":
             moved = True
-        if name not in _READS or any(_hidden(w) for w in rest):  # ~/.m2/settings.xml: what is in it matters
+        if name not in _READS or any(_hidden_arg(w) for w in rest):  # ~/.m2/settings.xml: what is in it matters
             return False
         if name == "find" and (any(w in _FIND_RUNS for w in rest) or any(g for _, g in part[1:])):
             return False  # find . * : a file named -delete would be read as the action
-        outside = moved or any(w.startswith(("/", "~")) or ".." in w for w in rest if not w.startswith("-"))
+        # ".." anywhere, not only as a part: main..HEAD counts as leaving too, which only sends a little more
+        outside = moved or any(_leaves(w) or ".." in w for w in rest if not w.startswith("-"))
         if name == "diff" and any(w.startswith(("--fr", "--to")) for w in rest):
             return False  # GNU diff --from-file=DIR
         if outside and (name == "diff" or name in ("grep", "egrep", "fgrep") and any(_RECURSIVE.fullmatch(w)

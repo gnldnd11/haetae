@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "hooks"))
@@ -125,11 +126,65 @@ class ReadsOnly(unittest.TestCase):
     def test_quotes_are_read_as_the_shell_reads_them(self):
         """Inside '...' nothing runs, so a pattern's $ ( | is not a reason to ask the model."""
         for command in ("grep -n 'a$' f.py | head", "grep -E '(foo|bar)' src/a.py", 'grep -n "a(b)<c>" f',
-                        "head 'a;rm -rf x'", "grep -c '`id`' log.txt", "cat 'a'\"b\"", "grep -n '\\.env' a.py"):
+                        "head 'a;rm -rf x'", "grep -c '`id`' log.txt", "cat 'a'\"b\""):
             self.assertTrue(judge.reads_only(command), command)
-        for command in ('grep "$HOME" f', 'grep "`id`" f', 'cat "a\\"b"', "cat 'open", 'cat "open', "echo 'a' > f",
+        for command in ('grep "$HOME" f', 'grep "`id`" f', "cat 'open", 'cat "open', "echo 'a' > f",
                         "grep x f | 'sh'", "'rm' -rf x", "cat a\"\"; rm -rf x"):
             self.assertFalse(judge.reads_only(command), command)
+
+    def test_a_backslash_inside_double_quotes(self):
+        """Inside "..." a \\ escapes only $ ` " \\ and a line end, so grep "a\\|b" is a read, and \\" does not end the
+        quote."""
+        for command in ('grep -n "foo\\|bar" src/a.py', 'grep -rn "a\\|b" src | head -5', 'cat "a\\"b"',
+                        'echo "a\\"; rm -rf x; echo \\""', 'echo "\\$HOME"', 'echo "\\`id\\`"', 'echo "a\\\nb"',
+                        'echo -e "\\n---"'):
+            self.assertTrue(judge.reads_only(command), command)
+        for command in ('echo "a\\\\"; rm -rf x', 'grep "x" "a\\', 'echo "\\\\$HOME"', 'echo "\\\\`id`"',
+                        'grep -r "BEGIN" ~'):
+            self.assertFalse(judge.reads_only(command), command)
+
+    def test_windows_paths(self):
+        """Git Bash on Windows opens C:\\Users\\me\\.ssh\\id_rsa and src\\.env: there a \\ is a folder mark."""
+        with mock.patch.object(judge, "_WINDOWS", True):
+            for command in ("cat 'C:\\Users\\me\\.ssh\\id_rsa'", 'cat "C:\\Users\\me\\.ssh\\id_rsa"', 'head "src\\.env"',
+                            'grep -r BEGIN "C:\\Users\\me"', 'grep -r BEGIN "\\\\host\\share"', "grep -r k '..\\..'",
+                            "grep -n '\\.env' a.py", "git -C 'D:\\work' diff a b"):
+                self.assertFalse(judge.reads_only(command), command)
+            for command in ('grep -n "foo\\|bar" "src\\a.py"', "cat 'src\\app.py'"):
+                self.assertTrue(judge.reads_only(command), command)
+            for command in ("cat ENV~1", "cat ~/SSH~1/id_rsa", "cat 'C:\\Users\\me\\SSH~1\\id_rsa'"):
+                self.assertFalse(judge.reads_only(command), command)  # the short names of .env and .ssh
+        with mock.patch.object(judge, "_WINDOWS", False):  # elsewhere a \\ in a pattern is no folder mark
+            for command in ("grep -n '\\.env' a.py", 'grep -n "\\.env" a.py', 'grep -rn "C:\\|D:" src', "cat ENV~1"):
+                self.assertTrue(judge.reads_only(command), command)
+            self.assertFalse(judge.reads_only('cat ".\\env"'))  # a file whose name starts with a dot
+        with mock.patch.object(judge, "_WINDOWS", True):
+            self.assertTrue(judge.reads_only('cat ".\\env"'))  # ./env
+            for command in ("git diff HEAD~1 -- README.md", "git log HEAD~3..HEAD", "git show HEAD~2:src/a.py"):
+                self.assertTrue(judge.reads_only(command), command)  # a commit, not a short name
+
+    def test_a_comment_that_holds_a_quote(self):
+        """The shell drops a comment to the line end, so a quote in it does not swallow the next line."""
+        for command in ('echo a #"\ntouch m\n#"', "echo a #'\ntouch m\n#'", 'grep -n x f #"\\"\ntouch m\n#"',
+                        'echo "a\\\n" #"\ntouch m\n#"', 'ls # "x"', "ls;#'\nrm -rf x\n'"):
+            self.assertFalse(judge.reads_only(command), repr(command))
+        for command in ("ls a#'b'", 'grep -n "#" a.py', "ls '#'\"x\""):
+            self.assertTrue(judge.reads_only(command), repr(command))
+
+    def test_a_comment_must_be_a_read_both_ways(self):
+        """bash drops a comment, a shell with comments off reads it as words: a read either way, or it is sent."""
+        for command in ("sed 'w out' a # -e p", "sed -n 's/x/y/w out' a # -e p", "sort a # -o out", "find . # -delete",
+                        "# list\nls"):
+            self.assertFalse(judge.reads_only(command), repr(command))
+        for command in ("echo a # note", "grep -n x a.py # check\nls", "ls # -o x"):
+            self.assertTrue(judge.reads_only(command), repr(command))
+
+    def test_an_options_value(self):
+        for command in ('grep -rn KEY --include=".env*" .', "wc --files0-from=.env", "du --files0-from=.env",
+                        "sort --files0-from=~/.ssh/x", "grep -rn x --exclude-from=.env ."):
+            self.assertFalse(judge.reads_only(command), command)
+        for command in ("grep -rn foo --exclude-dir=.git .", "grep -rn x --exclude=.env src", "ls --color=auto"):
+            self.assertTrue(judge.reads_only(command), command)
 
     def test_sed_sort_and_uniq_that_only_print(self):
         for command in ("sed -n '10,20p' a.py", "sed -n '$p' a.txt", "sed 's/a/b/g' a.txt | head", "sed '1d' a",
@@ -164,7 +219,8 @@ class ReadsOnly(unittest.TestCase):
                      "cat " + "/" * 60000, "grep -r " + "-r " * 20000, "sed '" + "1p;" * 20000 + "'",
                      "sed '" + " " * 60000 + "x'", "sed '1" + " " * 60000 + "x'", "sed '1" + "!" * 60000 + "'",
                      "sed 's/" + "a" * 60000, "cat '" + "a" * 60000, "sed -e " * 20000, "'" * 60000,
-                     "sort " + "-k " * 20000, "sed -n '" + "/" * 60000 + "'"):
+                     "sort " + "-k " * 20000, "sed -n '" + "/" * 60000 + "'", "ls" + " #" * 30000,
+                     "ls #\n" * 15000, "ls #" + "#" * 60000):
             started = time.time()
             judge.reads_only(text)
             self.assertLess(time.time() - started, 2.0, text[:20])
